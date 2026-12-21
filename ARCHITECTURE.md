@@ -2,6 +2,8 @@
 
 Live cricket site: scores, match telemetry, momentum, series stats and client-side alerts.
 Last verified against source: 2026-10-26; Security section 2026-11-11.
+Reference, not a read-through: list sections with `grep -n '^## ' ARCHITECTURE.md` and read only the ones
+your task touches. Edit sections in place when the code changes.
 
 ## System overview
 
@@ -482,8 +484,6 @@ imported only by the route, so none of it ships to the browser:
   `@include mown-stripes` paints a layer behind it. Tokens built with `var()` resolve where they're
   declared, so `on-pitch` restates the derived ones (`*-soft`, `--sk-*`, `--glow-signal`); add any
   new derived token there too.
-- Note: `design-standards.md` describes a generic 4-file `src/styles/` layout; this repo's actual
-  layout is `scss/{component,global,main}.scss` + per-component modules. Follow the repo.
 - Phones (2026-10-30 audit at 375px: no page scrolls sideways): `$fs-2xs` (11px) is the floor for
   text people read, chips included; 9–10px stays only inside fixed-size badges (captain mark,
   form dots, notification count, kbd hints) and the 27px player-form bars. Small text links get
@@ -497,6 +497,9 @@ imported only by the route, so none of it ships to the browser:
   a 34px pill on phones; the toaster shows one toast at a time on phones. Hiding a class passed to a
   shared component (`className` on `Segmented`) needs a scoped selector — production CSS order can
   let the shared module's `display` win (home's type filter showed on phones in prod only).
+- Enforced by `npm run lint:css` (`stylelint.config.mjs`): no hex in modules (fixed colours `$white`,
+  `$black`, `$warn-ink`), font sizes from `$fs-*` (`em` allowed), no `!important`, no accent bars.
+  Deliberate exceptions carry `stylelint-disable-line` on the line.
 - Banned patterns (CLAUDE.md): accent bars beside headings; tiny muted "View all"-style links;
   explanatory/provenance captions beside labels.
 - Filters on phones (< 768px): each page keeps its inline `Segmented` filters for tablet and up
