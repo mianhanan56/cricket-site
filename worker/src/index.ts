@@ -27,8 +27,8 @@ export interface Env {
   WORKER_PROXY_SECRET?: string;
 }
 
-export const PROXY_SECRET_HEADER = 'x-pulse-proxy-secret';
-export const CLIENT_IP_HEADER = 'x-pulse-client-ip';
+const PROXY_SECRET_HEADER = 'x-pulse-proxy-secret';
+const CLIENT_IP_HEADER = 'x-pulse-client-ip';
 const ADDRESS = /^[0-9A-Fa-f:.]{2,45}$/;
 
 // How long past its TTL a cached body may still be served when upstream fails.
