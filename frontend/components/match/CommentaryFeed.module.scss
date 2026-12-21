@@ -248,7 +248,7 @@
   padding-inline: 4px;
   border-radius: 50%;
   @include data-num;
-  font-size: 11px;
+  font-size: $fs-2xs;
   font-weight: 700;
   background: $surface-3;
   border: 1px solid $line-2;
@@ -273,7 +273,7 @@
 
 .tW {
   background: $wicket;
-  color: #fff;
+  color: $white;
   border-color: transparent;
 }
 

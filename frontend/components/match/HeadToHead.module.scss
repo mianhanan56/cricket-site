@@ -33,7 +33,7 @@
 
 .wins {
   @include display-num;
-  font-size: 30px;
+  font-size: 30px; // stylelint-disable-line declaration-property-value-disallowed-list
   color: $text-3;
 }
 

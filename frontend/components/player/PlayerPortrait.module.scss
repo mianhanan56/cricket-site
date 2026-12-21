@@ -34,6 +34,24 @@
   }
 }
 
+.md {
+  &,
+  &.portrait {
+    width: 56px;
+    height: 56px;
+    border-radius: $r-md;
+
+    @include tablet {
+      width: 80px;
+      height: 80px;
+    }
+  }
+
+  &.fallback {
+    font-size: $fs-lg;
+  }
+}
+
 .sm {
   &,
   &.portrait {
@@ -67,6 +85,6 @@
   color: $text-2;
 
   @include tablet {
-    font-size: 40px;
+    font-size: 40px; // stylelint-disable-line declaration-property-value-disallowed-list
   }
 }

@@ -36,7 +36,7 @@
 }
 
 .ball {
-  fill: #fff;
+  fill: $white;
   opacity: 0;
   filter: drop-shadow(0 0 4px rgb(255 255 255 / 70%));
   transform-box: fill-box;
@@ -87,7 +87,7 @@
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--pitch-deep);
-  background: #fff;
+  background: $white;
   white-space: nowrap;
   box-shadow: 0 10px 24px -10px rgb(0 0 0 / 60%);
 }

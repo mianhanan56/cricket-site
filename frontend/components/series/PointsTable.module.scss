@@ -150,7 +150,7 @@
   border-radius: $r-xs;
   border: 1px solid $line-2;
   @include data-num;
-  font-size: 10px;
+  font-size: 10px; // stylelint-disable-line declaration-property-value-disallowed-list
   font-weight: 700;
   color: $text-3;
   vertical-align: 1px;
@@ -278,7 +278,7 @@
   height: 20px;
   border-radius: $r-xs;
   @include data-num;
-  font-size: 10px;
+  font-size: 10px; // stylelint-disable-line declaration-property-value-disallowed-list
   font-weight: 700;
   color: $text-3;
   background: $surface-3;
@@ -297,7 +297,7 @@
 .formInline .formDot {
   width: 16px;
   height: 16px;
-  font-size: 9px;
+  font-size: 9px; // stylelint-disable-line declaration-property-value-disallowed-list
 }
 
 .legend {

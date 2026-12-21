@@ -164,7 +164,7 @@
   white-space: nowrap;
 
   @include phone-only {
-    font-size: 10px;
+    font-size: 10px; // stylelint-disable-line declaration-property-value-disallowed-list
   }
 }
 
@@ -193,7 +193,7 @@
   @include truncate;
 
   @include phone-only {
-    font-size: 10px;
+    font-size: $fs-2xs;
   }
 }
 

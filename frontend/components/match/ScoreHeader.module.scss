@@ -47,8 +47,8 @@
   inset: 0;
   z-index: -1;
   @include grid-texture(36px);
-  mask-image: radial-gradient(60% 80% at 50% 0%, #000, transparent 80%);
-  -webkit-mask-image: radial-gradient(60% 80% at 50% 0%, #000, transparent 80%);
+  mask-image: radial-gradient(60% 80% at 50% 0%, $black, transparent 80%);
+  -webkit-mask-image: radial-gradient(60% 80% at 50% 0%, $black, transparent 80%);
 }
 
 .top {
@@ -243,7 +243,7 @@ a.venue {
 .score {
   grid-area: score;
   @include display-num;
-  font-size: 26px;
+  font-size: 26px; // stylelint-disable-line declaration-property-value-disallowed-list
   letter-spacing: -0.04em;
   white-space: nowrap;
 
@@ -347,7 +347,7 @@ a.venue {
   height: 64px;
   border-radius: 50%;
   @include data-num;
-  font-size: 26px;
+  font-size: 26px; // stylelint-disable-line declaration-property-value-disallowed-list
   font-weight: 700;
   color: $text;
   background: $surface-3;
@@ -356,7 +356,7 @@ a.venue {
   @include tablet {
     width: 84px;
     height: 84px;
-    font-size: 34px;
+    font-size: 34px; // stylelint-disable-line declaration-property-value-disallowed-list
   }
 
   @include motion {
@@ -365,10 +365,10 @@ a.venue {
 }
 
 .long {
-  font-size: 17px;
+  font-size: 17px; // stylelint-disable-line declaration-property-value-disallowed-list
 
   @include tablet {
-    font-size: 22px;
+    font-size: $fs-xl;
   }
 }
 
@@ -398,7 +398,7 @@ a.venue {
 
 .k_wicket {
   background: $wicket;
-  color: #fff;
+  color: $white;
   border-color: transparent;
 
   @include motion {

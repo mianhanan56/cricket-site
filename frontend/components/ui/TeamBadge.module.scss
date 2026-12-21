@@ -42,8 +42,8 @@
 
 // A 2px white ring; the faint outer line keeps a white crest's edge on a white card.
 .crest {
-  background: #fff;
-  border: 2px solid #fff;
+  background: $white;
+  border: 2px solid $white;
   box-shadow: 0 0 0 1px $line;
 }
 
@@ -62,7 +62,7 @@
   font-weight: 800;
   font-size: calc(var(--size) * 0.3);
   letter-spacing: -0.02em;
-  color: #fff;
+  color: $white;
   border: 1px solid rgb(255 255 255 / 12%);
 }
 

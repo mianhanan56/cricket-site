@@ -189,7 +189,7 @@
 
 .dayName {
   @include eyebrow;
-  font-size: 11px;
+  font-size: $fs-2xs;
   color: inherit;
   white-space: nowrap;
 

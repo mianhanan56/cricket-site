@@ -112,7 +112,7 @@ $balloons: 7;
 
 .countNum {
   @include display-num;
-  font-size: 40px;
+  font-size: 40px; // stylelint-disable-line declaration-property-value-disallowed-list
 
   @include tablet {
     font-size: $fs-live-score;

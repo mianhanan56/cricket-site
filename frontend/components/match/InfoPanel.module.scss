@@ -185,7 +185,7 @@
 
 .temp {
   @include display-num;
-  font-size: 34px;
+  font-size: 34px; // stylelint-disable-line declaration-property-value-disallowed-list
 }
 
 .cond {

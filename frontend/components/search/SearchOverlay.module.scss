@@ -319,6 +319,6 @@
     padding-inline: 3px;
     border-radius: $r-xs;
     border: 1px solid $line-2;
-    font-size: 10px;
+    font-size: 10px; // stylelint-disable-line declaration-property-value-disallowed-list
   }
 }

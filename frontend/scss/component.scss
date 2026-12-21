@@ -28,6 +28,10 @@ $data: var(--data);
 $data-soft: var(--data-soft);
 // Text on a `$data` fill (a four).
 $data-ink: var(--data-ink);
+// Fixed in both themes: crest backings, pitch markings, masks, ink on the no-ball stripes.
+$white: #fff;
+$black: #000;
+$warn-ink: #1c1300;
 $warn: var(--warn);
 $warn-soft: var(--warn-soft);
 $wicket: var(--wicket);

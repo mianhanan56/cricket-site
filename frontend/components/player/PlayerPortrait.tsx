@@ -20,8 +20,8 @@ export default function PlayerPortrait({
 }: {
   name: string;
   src?: string | null;
-  /** `lg` at the head of a profile, `sm` in a card rail, `xs` in a search row. */
-  size?: 'xs' | 'sm' | 'lg';
+  /** `lg` at the head of a profile, `md` heading a comparison column, `sm` in a card rail, `xs` in a search row. */
+  size?: 'xs' | 'sm' | 'md' | 'lg';
 }) {
   // Keyed by src: a reused instance (LiveLeaders) must try each new portrait afresh.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);

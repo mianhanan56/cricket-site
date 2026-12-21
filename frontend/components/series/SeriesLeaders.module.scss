@@ -156,7 +156,7 @@
 
   .card[data-featured] & {
     @include desktop {
-      font-size: 40px;
+      font-size: 40px; // stylelint-disable-line declaration-property-value-disallowed-list
     }
   }
 }
