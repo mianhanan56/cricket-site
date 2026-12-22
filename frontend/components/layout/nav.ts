@@ -16,7 +16,6 @@ export const PRIMARY_NAV: NavLink[] = [
   { href: '/rankings', label: 'Rankings', icon: 'rankings' },
   { href: '/records', label: 'Records', icon: 'signal' },
   { href: '/fixtures', label: 'Fixtures', icon: 'calendar' },
-  { href: '/teams', label: 'Teams', icon: 'teams' },
   { href: '/players/compare', label: 'Compare', icon: 'compare' },
 ];
 

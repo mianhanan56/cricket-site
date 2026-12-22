@@ -6,7 +6,7 @@
 }
 
 .lead {
-  max-width: 60ch;
+  max-width: 80ch;
   font-size: $fs-lg;
   line-height: $leading-relaxed;
   color: $text-2;
@@ -15,7 +15,6 @@
 .body {
   display: grid;
   gap: $space-8;
-  max-width: 720px;
 
   @include tablet {
     gap: $space-10;
@@ -46,6 +45,10 @@
   font-size: $fs-body;
   line-height: $leading-relaxed;
   color: $text-2;
+
+  > p {
+    max-width: 80ch;
+  }
 
   ul:not([class]) {
     display: grid;
