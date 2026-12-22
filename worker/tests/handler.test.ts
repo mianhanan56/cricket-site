@@ -179,3 +179,24 @@ test('the live socket refuses other sites, and localhost in production', async (
   assert.equal(await (await dial(SITE)).text(), 'hub');
   assert.equal(await (await dial('http://localhost:3005', 'http://localhost:8788')).text(), 'hub');
 });
+
+test('with the secret set, data reaches only the site; health stays open', async () => {
+  const locked = { WORKER_PROXY_SECRET: SECRET };
+  const direct = await get('/match/info?key=13Q6', { env: locked, headers: { Origin: SITE } });
+  assert.equal(direct.status, 403);
+  assert.deepEqual(await direct.json(), { error: 'Forbidden' });
+  assert.equal((await get('/match/info?key=13Q6', { env: locked, headers: { 'x-pulse-proxy-secret': 'guess' } })).status, 403);
+  assert.equal((await get('/nope', { env: locked })).status, 403);
+  assert.equal(calls.length, 0);
+
+  assert.equal((await get('/match/info?key=13Q6', { env: locked, headers: { 'x-pulse-proxy-secret': SECRET } })).status, 200);
+  assert.equal((await get('/health', { env: locked })).status, 200);
+  // Without a secret (a local Worker) nothing is locked.
+  assert.equal((await get('/match/info?key=13Q6')).status, 200);
+});
+
+test('a locked live socket refuses a dial with no origin', async () => {
+  const dial = (extra: object) => get('/live', { env: extra, headers: { Upgrade: 'websocket' } });
+  assert.equal((await dial({ WORKER_PROXY_SECRET: SECRET })).status, 403);
+  assert.equal(await (await dial({})).text(), 'hub');
+});

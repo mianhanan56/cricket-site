@@ -70,6 +70,9 @@ commands inside `frontend/` or `worker/`.
   Policy: no bot-protection circumvention — if the upstream adds a challenge, stop.
 - No KV. The allowlist is what keeps it from being an open relay. One secret, `WORKER_PROXY_SECRET`
   (2026-11-21): set in the Worker (`wrangler secret put`) and in Vercel (server-only, no `NEXT_PUBLIC_`).
+  With it set the Worker is locked to the site (2026-12-22): data routes 403 without the secret
+  header, `/health` and preflights stay open, and `/live` also refuses a dial with no `Origin`.
+  Rollout order and local dev: `worker/README.md` › Rate limits and the site lock.
 - Callers are told little (2026-11-11): `/health` is `{status:'ok'}`, an unknown path `{error:'Not found'}`,
   a failed upstream call `{error, status}` — the upstream's URL and error text go to the log only. An
   upstream 400/404 is held 60s in the edge cache (not 401/403/408/429/5xx, which are outages, and never
@@ -258,6 +261,7 @@ pair's stand a ball after the wicket.
 `/` home · `/fixtures` · `/matches/[id]` · `/series` · `/series/[id]` (tabs incl. stats) ·
 `/series/[id]/stats/[kind]` · `/teams` · `/teams/[key]` · `/venues/[key]` · `/players` ·
 `/players/[id]` · `/players/compare` · `/rankings` · `/search` · `/insights` · `/automations` · `/my` ·
+`/about` · `/privacy` · `/terms` ·
 `/api/search-index` · `sitemap.ts` · `robots.ts`. Data source and freshness per page: README table.
 
 `/players/compare` (batter v bowler; `components/player/compare`, `hooks/useMatchup.ts`, rules in
@@ -627,6 +631,8 @@ Audit and remediation 2026-11-11: `SECURITY_AUDIT_2026-11-11.md` (findings PC-01
 - One h1 per document: a loading skeleton streams into the same HTML as the page, so skeleton headers use
   `PageHeader titleAs="p"` (same look, no second h1).
 - `robots.ts` disallows `/api/` and `/search` (internal search results); everything else relies on `noindex`.
+  AI-training and scraper crawlers (`BLOCKED_CRAWLERS`: GPTBot, CCBot, Bytespider…) are disallowed
+  site-wide; search engines are not. `/terms` forbids automated collection.
 - Search Console / Bing verification tags come from `GOOGLE_SITE_VERIFICATION` and `BING_SITE_VERIFICATION`
   (root layout `verification`), so verifying is a Vercel env var, not a code change. OG locale is `en_GB`.
 - `noindex`: `/my`, `/automations`, `/search`, `/insights`.

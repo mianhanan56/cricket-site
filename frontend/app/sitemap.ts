@@ -67,7 +67,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...['/fixtures', '/series', '/teams', '/players'].map((p) => entry(p, 0.8, { changeFrequency: 'daily' })),
     entry('/players/compare', 0.6, { changeFrequency: 'monthly' }),
     ...allRankingsQueries().map((q) => entry(rankingsPath(q), 0.7, { changeFrequency: 'weekly' })),
-    ...['/about', '/privacy'].map((p) => entry(p, 0.3, { changeFrequency: 'yearly' })),
+    ...['/about', '/privacy', '/terms'].map((p) => entry(p, 0.3, { changeFrequency: 'yearly' })),
   ];
 
   // Each source is optional: a failed read drops its URLs, never the whole sitemap.

@@ -42,6 +42,9 @@ cd frontend && npm run check:live               # audits today's live feed (netw
 - No root package.json; the README's `--workspace` commands don't work from root.
 - Env vars are optional (`NEXT_PUBLIC_WORKER_URL`, `NEXT_PUBLIC_SITE_URL`, `GEMINI_API_KEY`,
   `WORKER_PROXY_SECRET`). Never put a localhost Worker URL in `.env.local` — production builds throw on it.
+- Once the deployed Worker has `WORKER_PROXY_SECRET` it is locked to the site: local `npm run dev`
+  (and `npm run check:live`) against it needs the same value in `frontend/.env.local`. Rollout: Vercel secret + site redeploy
+  first, then the Worker (`worker/README.md`).
 
 ## Gotchas
 

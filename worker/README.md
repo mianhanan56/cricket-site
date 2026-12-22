@@ -62,7 +62,6 @@ cacheable and the frontend stays simple.
 | `/series/squads` | `POST oc /seriesInside/getSqaudForSeriesID` | 1h | `key` — series f_key. Squads by team, players as f_keys |
 | `/series/overview` | `POST stats /series/getSeriesOverview` | 30s | `key` — series f_key. Series overview; `i4` holds the tournament leaders — see below |
 | `/team/matches` | `POST oc /teamInside/getMatchForTeamID` | 5m | `key` — team f_key. The team's fixtures, grouped by series |
-
 Params are typed and bounded. Unknown params (`utm_source` and friends) are
 dropped rather than rejected, so a decorated URL still hits the same cache
 entry. Bad values get a 400 that names the param, never the value sent:
@@ -353,7 +352,7 @@ front of the Worker, which means serving it from a custom domain instead of
 `workers.dev`. If a deploy rejects the binding, remove the `[[ratelimits]]` block —
 the code runs without it.
 
-### Rate limits behind the site
+### Rate limits and the site lock
 
 Browsers reach the Worker through the site's `/api/worker` rewrite and server renders
 call it from Vercel functions, so on its own the limiter sees Vercel's addresses and
@@ -362,8 +361,14 @@ every reader shares one bucket. With a shared secret the site says who is callin
 (`x-pulse-client-ip`) to every `/api/worker/*` request, and server-side reads
 (`frontend/lib/api/client.ts`) add the secret alone. The Worker then counts a proxied
 request against the reader's address and leaves a server read unlimited (one shared
-bucket for renders would let anyone drain it with uncached pages). A request without a matching secret is counted by its own address,
-as before. The live socket dials the Worker directly and is unaffected.
+bucket for renders would let anyone drain it with uncached pages).
+
+Once the Worker has the secret it is also **locked to the site**: every data route answers
+403 `{error:'Forbidden'}` without a matching `x-pulse-proxy-secret`, so a script calling
+`workers.dev` directly gets nothing. `/health` and CORS preflights stay open. The live
+socket dials the Worker from the browser and can't carry the secret; it keeps its origin
+check and now also refuses a dial with no `Origin` (browsers always send one). A Worker
+without the secret (`wrangler dev`) is not locked.
 
 ```bash
 openssl rand -hex 32                       # the secret
@@ -372,7 +377,18 @@ npx wrangler secret put WORKER_PROXY_SECRET   # paste it
 #   WORKER_PROXY_SECRET = the same value (Production + Preview; never NEXT_PUBLIC_)
 ```
 
-Set it on the Worker first, then redeploy the site. Until both have it, nothing changes.
+Order matters, because the Worker locks as soon as it has the secret: set it in Vercel and
+redeploy the site first, then `wrangler secret put`, then deploy the Worker. The other way
+round, every page fails until the site catches up. Right after locking, check both paths:
+`curl https://<site>/api/worker/matches/live` must be 200 (the browser path: middleware headers
+through the rewrite), and the same route on `workers.dev` must be 403. If the site path is 403,
+roll back with `npx wrangler secret delete WORKER_PROXY_SECRET`. Running the site or
+`npm run check:live` locally against the deployed Worker then needs the same value as
+`WORKER_PROXY_SECRET` in `frontend/.env.local`.
+
+The lock closes `workers.dev`, not the site's own `/api/worker/*` proxy: a scraper can still read
+through it, rate-limited per address but billed to Vercel. Vercel Firewall rate limits on
+`/api/*` (TODO.md) are what cap that.
 
 The first deploy with the live hub applies the `v1` migration in `wrangler.toml`,
 which creates the `LiveHub` Durable Object class (SQLite-backed, so it works on

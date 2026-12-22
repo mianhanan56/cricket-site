@@ -9,7 +9,7 @@
     "start": "next start -p 3005",
     "lint": "next lint",
     "test": "node --test --import tsx \"tests/**/*.test.ts\"",
-    "check:live": "tsx scripts/check-live.mts",
+    "check:live": "tsx --env-file-if-exists=.env.local scripts/check-live.mts",
     "lint:css": "stylelint \"**/*.module.scss\"",
     "ui:check": "node scripts/ui-check.mjs"
   },

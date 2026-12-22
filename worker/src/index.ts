@@ -1,6 +1,7 @@
 // Edge proxy in front of the upstream's internal APIs: allowlisted GET routes (routes.ts),
 // an edge cache, CORS, and stale data rather than an error when the upstream hiccups.
 // No bot-protection circumvention: if the upstream adds a challenge, stop (README).
+// With WORKER_PROXY_SECRET set, data routes answer only the site (its proxy and its renders).
 
 import { UPSTREAMS } from './upstreams';
 import { fetchUpstream, UPSTREAM_TIMEOUT_MS } from './upstream';
@@ -23,7 +24,10 @@ export interface Env {
   LIVE_HUB: DurableObjectNamespace;
   /** Per-address request ceiling (wrangler.toml `ratelimits`). Absent in a deploy without the binding. */
   RATE_LIMITER?: RateLimit;
-  /** Shared with the site (`wrangler secret put`); proves a call came through it, so its client-IP header can be trusted. */
+  /**
+   * Shared with the site (`wrangler secret put`): proves a call came through it. When set, data
+   * routes refuse anything without it, and the client-IP header is trusted only with it.
+   */
   WORKER_PROXY_SECRET?: string;
 }
 
@@ -78,7 +82,8 @@ export default {
         return json({ error: 'Expected a WebSocket upgrade' }, 426, cors);
       }
       const origin = request.headers.get('Origin');
-      if (origin && !originAllowed(origin, env, url)) {
+      // Browsers always send Origin on a socket; once locked to the site, a dial without one is a script.
+      if (origin ? !originAllowed(origin, env, url) : Boolean(env.WORKER_PROXY_SECRET)) {
         return json({ error: 'Origin not allowed' }, 403, cors);
       }
       return env.LIVE_HUB.get(env.LIVE_HUB.idFromName('live')).fetch(request);
@@ -91,6 +96,10 @@ export default {
     // Nothing here names a route or an upstream: both are in the source, not on the wire.
     if (url.pathname === '/' || url.pathname === '/health') {
       return json({ status: 'ok' }, 200, cors);
+    }
+
+    if (env.WORKER_PROXY_SECRET && !fromSite(request, env)) {
+      return json({ error: 'Forbidden' }, 403, cors);
     }
 
     const route = matchRoute(url.pathname);
@@ -117,12 +126,16 @@ export default {
  */
 function rateBucket(request: Request, env: Env): { limiter?: RateLimit; key: string } {
   const direct = { limiter: env.RATE_LIMITER, key: request.headers.get('CF-Connecting-IP') ?? 'unknown' };
-  const sent = request.headers.get(PROXY_SECRET_HEADER);
-  if (!env.WORKER_PROXY_SECRET || !sent || !sameSecret(sent, env.WORKER_PROXY_SECRET)) return direct;
+  if (!fromSite(request, env)) return direct;
   const client = request.headers.get(CLIENT_IP_HEADER)?.trim();
   // The site's own render: one shared bucket would let anyone exhaust it with uncached pages.
   if (!client) return { key: 'server' };
   return { limiter: env.RATE_LIMITER, key: ADDRESS.test(client) ? client : 'unknown' };
+}
+
+function fromSite(request: Request, env: Env): boolean {
+  const sent = request.headers.get(PROXY_SECRET_HEADER);
+  return Boolean(env.WORKER_PROXY_SECRET && sent && sameSecret(sent, env.WORKER_PROXY_SECRET));
 }
 
 function sameSecret(a: string, b: string): boolean {
