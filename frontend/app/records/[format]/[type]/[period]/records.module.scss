@@ -7,3 +7,8 @@
   margin-bottom: $space-8;
   min-width: 0;
 }
+
+// The menu lines up with its own button, not the full row.
+.period {
+  align-self: flex-start;
+}

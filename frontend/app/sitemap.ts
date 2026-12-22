@@ -1,6 +1,6 @@
 import type { MetadataRoute } from 'next';
 import type { Match } from '@/types';
-import { getApiFixtureRange, getApiMatchList, parseScheduledMatchId } from '../lib/api';
+import { getApiFixtureRange, getApiMatchList, getRecordYears, parseScheduledMatchId } from '../lib/api';
 import { getRankings } from '../lib/rankings';
 import { rankedDirectory } from '../lib/directory';
 import { allRankingsQueries, rankingsPath } from '../lib/rankingsPages';
@@ -11,6 +11,8 @@ import { SITE_URL as SITE } from '../lib/site';
 export const revalidate = 3600;
 
 const STAT_SLUGS = ['most-runs', 'most-wickets'];
+/** Year lists in the sitemap: the most recent this many per format, every record type. */
+const RECORD_SITEMAP_YEARS = 10;
 
 type Entry = MetadataRoute.Sitemap[number];
 
@@ -75,10 +77,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   ];
 
   // Each source is optional: a failed read drops its URLs, never the whole sitemap.
-  const [live, corpus, rankings] = await Promise.all([
+  const [live, corpus, rankings, recordYears] = await Promise.all([
     getApiMatchList({ revalidate: 3600 }).catch(() => [] as Match[]),
     getApiFixtureRange().catch(() => [] as Match[]),
     getRankings().catch(() => null),
+    getRecordYears().catch(() => null),
   ]);
 
   const directory = rankings ? rankedDirectory(rankings) : { players: [], teams: [] };
@@ -88,5 +91,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...matchEntries([...live, ...corpus]),
     ...directory.teams.map((t) => entry(`/teams/${t.id}`, 0.6, { changeFrequency: 'weekly' })),
     ...directory.players.map((p) => entry(`/players/${p.id}`, 0.5, { changeFrequency: 'weekly' })),
+    ...RECORD_FORMATS.flatMap((f) =>
+      (recordYears?.[f.format] ?? [])
+        .slice(0, RECORD_SITEMAP_YEARS)
+        .flatMap((y) => RECORD_KINDS.map((k) => entry(recordsPath(f.slug, k.slug, y), 0.4, { changeFrequency: 'monthly' })))
+    ),
   ]);
 }

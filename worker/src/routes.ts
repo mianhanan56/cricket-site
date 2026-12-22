@@ -524,7 +524,7 @@ export function matchRoute(pathname: string): RouteDef | null {
  * a browser referrer should not 400 the request, and dropping keeps the cache
  * key stable across callers that decorate their URLs.
  */
-export function readParams(route: RouteDef, search: URLSearchParams): Record<string, ParamValue> {
+export function readParams(route: Pick<RouteDef, 'params'>, search: URLSearchParams): Record<string, ParamValue> {
   const out: Record<string, ParamValue> = {};
 
   for (const [name, spec] of Object.entries(route.params ?? {})) {

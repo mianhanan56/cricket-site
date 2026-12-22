@@ -52,6 +52,11 @@ export default function FilterMenu<T extends string>({
     return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [open]);
 
+  // A long menu scrolls: keep the option the keys move to in view.
+  useEffect(() => {
+    if (open) document.getElementById(`${id}-${active}`)?.scrollIntoView({ block: 'nearest' });
+  }, [open, active, id]);
+
   const show = () => {
     setActive(index);
     setOpen(true);

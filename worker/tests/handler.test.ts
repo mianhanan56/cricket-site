@@ -249,3 +249,37 @@ test('a GraphQL answer with no data is a failure, and a refresh that gets one ke
     assert.equal(await (await get('/records/top?type=0&format=3')).text(), served, JSON.stringify(bad));
   }
 });
+
+test('year records come from the builder, checked and cached; a year not built yet is a 404, held briefly', async () => {
+  const asked: string[] = [];
+  const records = {
+    idFromName: () => 'records',
+    get: () => ({
+      fetch: async (url: string) => {
+        asked.push(url);
+        return url.includes('year=1999') ? Response.json({ error: 'Not built' }, { status: 404 }) : Response.json({ batting: [{ player: 'MZH' }] });
+      },
+    }),
+  };
+  const ask = (path: string) => get(path, { env: { RECORDS_BUILDER: records } });
+
+  for (const bad of ['/records/year', '/records/year?year=2009&type=5', '/records/year?year=1800', '/records/year?year=2009&format=4']) {
+    assert.equal((await ask(bad)).status, 400, bad);
+  }
+  assert.deepEqual(asked, []);
+
+  const first = await ask('/records/year?year=2009&format=3&utm_source=x');
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), { batting: [{ player: 'MZH' }] });
+  await settle();
+  const again = await ask('/records/year?format=3&year=2009');
+  assert.equal(again.headers.get('X-Worker-Cache'), 'HIT');
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0], 'https://records.builder/year?format=3&page=1&type=0&year=2009');
+
+  assert.equal((await ask('/records/year?year=1999')).status, 404);
+  await settle();
+  assert.equal((await ask('/records/year?year=1999')).status, 404);
+  assert.equal(asked.length, 2, 'a missing year is held for a minute');
+  assert.equal(calls.length, 0, 'the upstream is never called');
+});

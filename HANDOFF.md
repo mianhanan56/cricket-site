@@ -21,11 +21,11 @@ the data source "the upstream" — never name it (user rule); only `worker/src` 
 - Vercel paused the team on 2026-11-21 for the Hobby plan's 4h/month Fluid Active CPU; the pause lifts
   2026-12-21. Pages are now static/ISR (ARCHITECTURE › Caching / freshness › Rendering mode). After the
   deploy, watch Vercel Usage → Fluid Active CPU for a few days.
-- Owed user actions (TODO.md, High): Worker deploy, `WORKER_PROXY_SECRET`, dashboard rate limits,
+- Owed user actions (TODO.md, High): `WORKER_PROXY_SECRET`, dashboard rate limits,
   custom domain + Search Console.
-- Records (2026-12-22): all-time lists built and verified against a local Worker; not deployed
-  (the Worker's `/records/top` must ship before the site, and `wrangler` login has expired).
-  Phase 2, calendar years, is the next agreed step (TODO.md).
+- Records (2026-12-22): all-time lists live. Phase 2: the Worker's records builder is deployed and
+  filling every year from 1950 (~1.5 days; `/api/worker/records/status`). The site's year pages are
+  built but not pushed: check the years first (TODO.md), then ship.
 - Redesign: home and match centre have had their layout pass; next pages are the user's pick
   (series, fixtures, rankings, teams, players).
 

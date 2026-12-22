@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, it, mock } from 'node:test';
-import { getApiRecords } from '../lib/api';
-import { recordCells } from '../lib/records';
+import { getApiRecords, getRecordYears } from '../lib/api';
+import { parsePeriod, recordCells, recordsPath } from '../lib/records';
 
 const urls: string[] = [];
 
@@ -62,7 +62,7 @@ it('reads the bowling list for wickets and stops at the last page', async () => 
   assert.equal(page.rows[0].value, 800);
   assert.equal(page.rows[0].batting, null);
   assert.equal(page.hasMore, false);
-  assert.deepEqual(recordCells(page.rows[0]), { Mat: '133', Wkts: '800', Avg: '22.73', Econ: '2.48', SR: '55.1', '5w': '67' });
+  assert.deepEqual(recordCells(page.rows[0]), { Mat: '133', Wkts: '800', Avg: '22.73', Econ: '2.48', SR: '55.1', '5w': '67', BBI: '—' });
   assert.match(urls[0], /type=1&format=-1&page=1$/);
 });
 
@@ -86,4 +86,25 @@ it('in the browser shows the keys when names cannot be read, and a missing figur
 it('stops offering more at the hundredth player', async () => {
   serve({ batting: Array.from({ length: 10 }, (_, i) => bat(`RZ${i}`, 100 - i)) }, {});
   assert.equal((await getApiRecords('SIXES', 't20i', 10)).hasMore, false);
+});
+
+it('reads a calendar year from the year list, with unbeaten best scores and best bowling', async () => {
+  serve({ batting: [{ ...bat('RJ1', 1556), highScore: 262, highScoreNotOut: true }] }, {});
+  const page = await getApiRecords('RUNS', 'test', 1, {}, 2024);
+  assert.match(urls[0], /\/records\/year\?type=0&format=3&page=1&year=2024$/);
+  assert.equal(recordCells(page.rows[0]).HS, '262*');
+
+  serve({ bowling: [{ player: 'RB9', team: 'O', matches: 13, wickets: 71, bestBowling: '6/45', average: 14.92, strikeRate: 30.1, economy: 2.96, fiveWickets: 5 }] }, {});
+  const wickets = await getApiRecords('WICKETS', 'test', 1, {}, 2024);
+  assert.equal(recordCells(wickets.rows[0]).BBI, '6/45');
+});
+
+it('lists the finished years per format, newest first, and reads a period from its slug', async () => {
+  serve({ years: { '-1': [2025, 2026], 3: [1950, 2026], 1: ['x', 2026], 2: null } }, {});
+  assert.deepEqual(await getRecordYears(), { all: [2026, 2025], test: [2026, 1950], odi: [2026], t20i: [] });
+
+  assert.equal(parsePeriod('all-time'), 'all-time');
+  assert.equal(parsePeriod('2009'), 2009);
+  for (const bad of ['209', '20091', '1700', 'latest', '2009.5']) assert.equal(parsePeriod(bad), null, bad);
+  assert.equal(recordsPath('test', 'most-runs', 2009), '/records/test/most-runs/2009');
 });

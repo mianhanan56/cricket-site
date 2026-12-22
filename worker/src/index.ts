@@ -13,15 +13,19 @@ import {
   ParamError,
   readParams,
   upstreamTarget,
+  type ParamSpec,
   type ParamValue,
   type RouteDef,
 } from './routes';
 
 export { LiveHub } from './live';
+export { RecordsBuilder } from './records/builder';
 
 export interface Env {
   ALLOWED_ORIGINS: string;
   LIVE_HUB: DurableObjectNamespace;
+  /** Builds the calendar-year records (src/records/builder.ts). */
+  RECORDS_BUILDER: DurableObjectNamespace;
   /** Per-address request ceiling (wrangler.toml `ratelimits`). Absent in a deploy without the binding. */
   RATE_LIMITER?: RateLimit;
   /**
@@ -102,6 +106,9 @@ export default {
       return json({ error: 'Forbidden' }, 403, cors);
     }
 
+    const built = BUILT[url.pathname];
+    if (built) return serveBuilt(url, built, env, cors, ctx);
+
     const route = matchRoute(url.pathname);
     if (!route) return json({ error: 'Not found' }, 404, cors);
 
@@ -117,7 +124,77 @@ export default {
       ? serveMapping(route, params, cors, ctx)
       : serve(route, params, cors, ctx);
   },
+
+  // Hourly: a builder that stopped scheduling itself (an alarm lost to an outage) starts again.
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(builder(env).fetch('https://records/kick').then(() => undefined));
+  },
 } satisfies ExportedHandler<Env>;
+
+const builder = (env: Env) => env.RECORDS_BUILDER.get(env.RECORDS_BUILDER.idFromName('records'));
+
+const NOT_BUILT_HEADER = 'x-records-not-built';
+const NOT_BUILT_TTL_SECONDS = 60;
+
+/** Routes the records builder answers from its own store rather than the upstream. */
+const BUILT: Record<string, { params: Record<string, ParamSpec>; ttl: (p: Record<string, ParamValue>) => number }> = {
+  '/records/year': {
+    params: {
+      year: { type: 'int', required: true, min: 1877, max: 2100 },
+      format: { type: 'int', enum: [-1, 1, 2, 3], default: -1 },
+      type: { type: 'int', enum: [0, 1, 2, 3, 4, 6], default: 0 },
+      page: { type: 'int', default: 1, min: 1, max: 10 },
+    },
+    // A finished year only changes when a late card lands; the current one changes daily.
+    ttl: (p) => (Number(p.year) < new Date().getUTCFullYear() ? 86_400 : 600),
+  },
+  '/records/years': { params: {}, ttl: () => 600 },
+  '/records/status': { params: {}, ttl: () => 60 },
+};
+
+async function serveBuilt(
+  url: URL,
+  spec: (typeof BUILT)[string],
+  env: Env,
+  cors: Headers,
+  ctx: ExecutionContext
+): Promise<Response> {
+  let params: Record<string, ParamValue>;
+  try {
+    params = readParams(spec, url.searchParams);
+  } catch (err) {
+    if (err instanceof ParamError) return json({ error: err.message, path: url.pathname }, 400, cors);
+    throw err;
+  }
+  const query = new URLSearchParams(Object.entries(params).sort().map(([k, v]) => [k, String(v)]));
+  const path = url.pathname.slice('/records'.length);
+  const cacheKey = new Request(`https://records.builder${path}?${query}`, { method: 'GET' });
+  const ttl = spec.ttl(params);
+
+  const cached = await caches.default.match(cacheKey);
+  if (cached?.headers.has(NOT_BUILT_HEADER)) return json({ error: 'Not found' }, 404, cors);
+  if (cached) return withHeaders(cached, cors, 'HIT', ttl);
+
+  let res: Response;
+  try {
+    res = await builder(env).fetch(cacheKey.url);
+  } catch (err) {
+    console.warn('records builder unreachable', String(err));
+    return json({ error: 'Records unavailable' }, 502, cors);
+  }
+  if (res.status === 404) {
+    // Held briefly: during the build every unfinished year is a 404, and each miss wakes the builder.
+    const marker = new Response(null, { headers: { [NOT_BUILT_HEADER]: '1', 'Cache-Control': `public, max-age=${NOT_BUILT_TTL_SECONDS}` } });
+    ctx.waitUntil(caches.default.put(cacheKey, marker));
+    return json({ error: 'Not found' }, 404, cors);
+  }
+  if (!res.ok) return json({ error: 'Records unavailable' }, 502, cors);
+
+  const body = await res.arrayBuffer();
+  const headers = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${ttl}` });
+  ctx.waitUntil(caches.default.put(cacheKey, new Response(body, { headers })));
+  return withHeaders(new Response(body, { headers }), cors, 'MISS', ttl);
+}
 
 /**
  * What a request is counted against. Browsers reach the Worker through the site's rewrite and

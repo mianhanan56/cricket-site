@@ -1,0 +1,619 @@
+// Builds calendar-year records from every men's international scorecard, a few dozen upstream
+// calls every 5 minutes until the history is in (about a day), then an hourly look for new
+// results. It stops for good on a challenge (401/403, Cloudflare's challenge header, or a web
+// page where JSON should be): that is not something this Worker gets past (README). Bump
+// BUILDER_EPOCH to start again after one.
+//
+// A match counts when its fixture row is a finished Test, ODI or T20I (`fo` is blank on most
+// older rows) and both sides are international teams by the upstream's own records, which
+// leaves out A sides, XIs, U19 and the women's sides that appear in the men's list.
+
+import { DurableObject } from 'cloudflare:workers';
+import type { ParamValue, RouteDef } from '../routes';
+import { fetchUpstream, READ_DEADLINE_MS } from '../upstream';
+import { isCard, readCard, type PlayerMatch } from './card';
+import { packMatch, rankYear, unpackMatch } from './totals';
+
+export const BUILDER_EPOCH = 1;
+
+/** The upstream's `ft` codes: 3 Test, 1 ODI, 2 T20I. */
+export const FORMATS = [3, 1, 2] as const;
+const LABELS = new Set(['', 'null', 'Test', 'ODI', 'T20I']);
+const FIRST_YEAR = 1877;
+// Where each format's list runs out (Tests from Dec 1949, ODIs 1971, T20Is 2005): an empty page
+// before then is a hiccup, not the end, unless it keeps coming back.
+const WALK_ENDS: Record<number, number> = { 3: Date.UTC(1953, 0, 1), 1: Date.UTC(1975, 0, 1), 2: Date.UTC(2006, 0, 1) };
+const EMPTY_PAGES_TO_END = 3;
+/** Empty pages count towards the end of a walk at most this often, so a brief outage of `[]` can't end it. */
+const EMPTY_PAGE_GAP_MS = 30 * 60_000;
+
+// The free plan allows 50 subrequests an invocation.
+const CALLS_PER_TICK = 40;
+const PAGES_PER_FORMAT = 4;
+const WIDTH = 4;
+const TICK_MS = 5 * 60_000;
+const UPKEEP_MS = 60 * 60_000;
+const PAUSE_MS = 60 * 60_000;
+const RETRY_MS = [10 * 60_000, 60 * 60_000, 6 * 60 * 60_000];
+const DAY_MS = 86_400_000;
+/** Upkeep reads back until it is this far behind the newest result it had already seen. */
+const UPKEEP_OVERLAP_MS = 7 * DAY_MS;
+// Rows written are the free plan's tightest daily limit (100k, account-wide), and LiveHub's
+// alarms spend them too. Past this many in a UTC day the builder waits for the next one.
+const WRITES_PER_DAY = 40_000;
+/** A finished match with no innings this long after it started was abandoned, not slow to fill. */
+const EMPTY_AFTER_MS = 3 * DAY_MS;
+
+const FIXTURES: RouteDef = { match: 'records:fixtures', base: 'stats', path: '/fixture/getFixture', method: 'POST', ttl: 0,
+  buildBody: (p) => ({ tl: [5, p.format, 7], page: p.page, wise: '1', type: '0', lang: 'en', formatType: '' }) };
+const CARD: RouteDef = { match: 'records:card', base: 'php', path: '/getSC4', method: 'GET', ttl: 0 };
+const TEAM_QUERY =
+  'query getFinalData($team: String) { getFinalData(ty: 0, sea: "-1", stid: 1, is_t: 0, v: "-1", tf: $team, ' +
+  'gst: 1, gnvt: 1, gfs: 1, page: 1, f: -1) { Bt { fk } } }';
+const TEAM: RouteDef = { match: 'records:team', base: 'graphql', path: '/graphql', method: 'POST', ttl: 0,
+  buildBody: (p) => ({ operationName: 'getFinalData', query: TEAM_QUERY, variables: { team: p.team } }) };
+
+class Halt extends Error {}
+class Busy extends Error {}
+const stops = (reason: unknown) => reason instanceof Halt || reason instanceof Busy;
+
+/**
+ * One upstream body as JSON. Throws Halt on a challenge, Busy on a 429. An HTML error page with a
+ * 5xx is an outage, not a challenge; HTML in a 200 is. The deadline also covers the body read.
+ */
+async function read(route: RouteDef, params: Record<string, ParamValue>): Promise<unknown> {
+  const stop = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      stop.abort();
+      reject(new Error(`no answer on ${route.match}`));
+    }, READ_DEADLINE_MS);
+  });
+  const work = (async () => {
+    const res = await fetchUpstream(route, params, stop.signal);
+    if (!res.ok) await res.body?.cancel();
+    if (res.status === 401 || res.status === 403 || res.headers.has('cf-mitigated')) {
+      throw new Halt(`upstream ${res.status} on ${route.match}`);
+    }
+    if (res.status === 429) throw new Busy();
+    if (!res.ok) throw new Error(`upstream ${res.status} on ${route.match}`);
+    const text = await res.text();
+    if ((res.headers.get('Content-Type') ?? '').includes('text/html') || text.trimStart().startsWith('<')) {
+      throw new Halt(`a web page on ${route.match}`);
+    }
+    return JSON.parse(text) as unknown;
+  })();
+  work.catch(() => {});
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+type Outcome<R> = { ok: true; value: R } | { ok: false; reason: unknown };
+
+/**
+ * Runs `work` over `items`, `width` at a time. After a Halt or Busy no lane starts another
+ * item, so a challenge costs at most the calls already in flight; the rest stay undefined.
+ */
+async function pool<T, R>(items: T[], width: number, work: (item: T) => Promise<R>): Promise<Array<Outcome<R> | undefined>> {
+  const out: Array<Outcome<R> | undefined> = new Array(items.length).fill(undefined);
+  let next = 0;
+  let stopped = false;
+  const lane = async () => {
+    while (!stopped && next < items.length) {
+      const i = next++;
+      try {
+        out[i] = { ok: true, value: await work(items[i]) };
+      } catch (reason) {
+        out[i] = { ok: false, reason };
+        if (stops(reason)) stopped = true;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, lane));
+  return out;
+}
+
+/** The Halt or Busy a batch ran into, if any. */
+const stopIn = (results: Array<Outcome<unknown> | undefined>) =>
+  results.find((r): r is { ok: false; reason: unknown } => r !== undefined && !r.ok && stops(r.reason))?.reason;
+
+const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10);
+const describe = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/https?:\/\/\S+/g, '').slice(0, 160);
+
+export interface FixtureRow {
+  mf?: unknown;
+  status?: unknown;
+  ft?: unknown;
+  fo?: unknown;
+  t1f?: unknown;
+  t2f?: unknown;
+  date?: unknown;
+  t?: unknown;
+}
+
+/** A finished international-format match from a fixture row, or null. Year is the local start date's. */
+export function fixtureMatch(row: FixtureRow, format: number) {
+  if (typeof row.mf !== 'string' || !row.mf || row.status !== 2 || row.ft !== format) return null;
+  if (!LABELS.has(row.fo === undefined || row.fo === null ? '' : String(row.fo))) return null;
+  if (typeof row.t1f !== 'string' || typeof row.t2f !== 'string' || !row.t1f || !row.t2f) return null;
+  if (typeof row.t !== 'number' || !Number.isFinite(row.t)) return null;
+  const year = Number(String(row.date ?? '').split('/')[2]) || new Date(row.t).getUTCFullYear();
+  if (!Number.isInteger(year) || year < FIRST_YEAR || year > 2100) return null;
+  return { key: row.mf, format, year, t: row.t, t1: row.t1f, t2: row.t2f };
+}
+
+type Row = Record<string, SqlStorageValue>;
+type Budget = { left: number };
+
+export class RecordsBuilder extends DurableObject<unknown> {
+  private sql: SqlStorage;
+  /** Rows written this invocation. */
+  private written = 0;
+  /** What went wrong this tick, for /status. */
+  private failures: string[] = [];
+
+  constructor(ctx: DurableObjectState, env: unknown) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    // matches.state: 0 waiting for its card, 1 counted, 2 not counted (no play, or not international).
+    // Keyed by year first, so a year's rebuild reads only its own rows without a second index.
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+      CREATE TABLE IF NOT EXISTS teams (key TEXT PRIMARY KEY, intl INTEGER);
+      CREATE TABLE IF NOT EXISTS matches (
+        year INTEGER, format INTEGER, key TEXT, t INTEGER, t1 TEXT, t2 TEXT,
+        state INTEGER DEFAULT 0, tries INTEGER DEFAULT 0, next_at INTEGER DEFAULT 0, data TEXT,
+        PRIMARY KEY (year, format, key)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS waiting ON matches(t) WHERE state = 0;
+      CREATE TABLE IF NOT EXISTS lists (
+        format INTEGER, year INTEGER, matches INTEGER, waiting INTEGER, stuck INTEGER, noplay INTEGER, body TEXT,
+        PRIMARY KEY (format, year));
+    `);
+  }
+
+  private run(query: string, ...bindings: SqlStorageValue[]): number {
+    const cursor = this.sql.exec(query, ...bindings);
+    cursor.toArray();
+    this.written += cursor.rowsWritten;
+    return cursor.rowsWritten;
+  }
+
+  private meta(k: string): string | null {
+    const row = this.sql.exec('SELECT v FROM meta WHERE k = ?', k).toArray()[0];
+    return row ? String(row.v) : null;
+  }
+
+  private num(k: string): number | null {
+    const v = this.meta(k);
+    return v === null ? null : Number(v);
+  }
+
+  private setMeta(k: string, v: string | number | null): void {
+    if (v === null) this.run('DELETE FROM meta WHERE k = ?', k);
+    else this.run('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, String(v));
+  }
+
+  /** Rows written so far on `now`'s UTC day. */
+  private writesToday(now: number): number {
+    const [day, n] = (this.meta('writes') ?? '').split(':');
+    return day === dayOf(now) ? Number(n) || 0 : 0;
+  }
+
+  private halted(): string | null {
+    const raw = this.meta('halted');
+    if (!raw) return null;
+    const { epoch, reason } = JSON.parse(raw) as { epoch: number; reason: string };
+    return epoch === BUILDER_EPOCH ? reason : null;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    await this.ensureAlarm();
+    const q = url.searchParams;
+    switch (url.pathname) {
+      case '/year':
+        return this.year(Number(q.get('format')), Number(q.get('year')), Number(q.get('type')), Number(q.get('page')));
+      case '/years':
+        return Response.json(this.years());
+      case '/status':
+        return Response.json(this.status());
+      default:
+        return Response.json({ ok: true });
+    }
+  }
+
+  private async ensureAlarm(): Promise<void> {
+    if (this.halted()) return;
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 1_000);
+  }
+
+  // Never throws: a thrown alarm is retried by the runtime within seconds, which would repeat a
+  // whole tick's calls. Whatever happens, the next alarm is set in `finally` (none once halted).
+  async alarm(): Promise<void> {
+    const now = Date.now();
+    let next: number | null = now + TICK_MS;
+    try {
+      if (this.halted()) {
+        next = null;
+        return;
+      }
+      const paused = this.num('paused_until') ?? 0;
+      if (paused > now) {
+        next = paused;
+        return;
+      }
+      if (this.writesToday(now) >= WRITES_PER_DAY) {
+        next = Math.ceil((now + 1) / DAY_MS) * DAY_MS + TICK_MS;
+        return;
+      }
+      this.written = 0;
+      this.failures = [];
+      const touched = new Set<string>();
+      const budget = { left: CALLS_PER_TICK };
+      try {
+        await this.list(now, budget, touched);
+        await this.checkTeams(budget);
+        await this.readCards(now, budget, touched);
+      } catch (err) {
+        if (err instanceof Halt) {
+          console.warn('records builder halted', err.message);
+          this.setMeta('halted', JSON.stringify({ epoch: BUILDER_EPOCH, reason: err.message, at: now }));
+        } else if (err instanceof Busy) {
+          this.setMeta('paused_until', now + PAUSE_MS);
+        } else {
+          this.failures.push(describe(err));
+        }
+      }
+      try {
+        this.rebuild(touched);
+        this.publish();
+      } catch (err) {
+        this.failures.push(`rebuild: ${describe(err)}`);
+      }
+      this.setMeta('last_tick', now);
+      this.setMeta('last_error', this.failures.length ? `${new Date(now).toISOString()} ${this.failures.slice(0, 3).join('; ')}` : null);
+      this.setMeta('writes', `${dayOf(now)}:${this.writesToday(now) + this.written + 1}`);
+      next = this.halted() ? null : this.nextTick(now);
+    } catch (err) {
+      console.warn('records builder tick failed', describe(err));
+    } finally {
+      if (next !== null) await this.ctx.storage.setAlarm(next).catch(() => undefined);
+    }
+  }
+
+  private nextTick(now: number): number {
+    const paused = this.num('paused_until') ?? 0;
+    if (paused > now) return paused;
+    const listing = FORMATS.some((f) => !this.meta(`walked:${f}`) || this.meta(`up:${f}`) !== null);
+    const due = this.sql.exec('SELECT 1 FROM matches WHERE state = 0 AND next_at <= ? LIMIT 1', now).toArray().length > 0;
+    const unknown = this.sql.exec('SELECT 1 FROM teams WHERE intl IS NULL LIMIT 1').toArray().length > 0;
+    if (listing || due || unknown) return now + TICK_MS;
+    const upkeep = Math.min(...FORMATS.map((f) => this.num(`upkeep_at:${f}`) ?? now));
+    const retry = Number(this.sql.exec('SELECT MIN(next_at) AS at FROM matches WHERE state = 0').one().at ?? Infinity);
+    return Math.max(now + TICK_MS, Math.min(upkeep, retry));
+  }
+
+  /**
+   * Each format's results, newest first. The first walk goes back to the start of the list;
+   * after it, an hourly upkeep pass reads back from today until it overlaps the newest result
+   * the last pass saw, so a gap of any length (an outage, a halt) is caught up.
+   * Pages count back from today, so a new day shifts them: each tick re-reads its last page.
+   */
+  private async list(now: number, budget: Budget, touched: Set<string>): Promise<void> {
+    const jobs: Array<{ format: number; page: number; walking: boolean }> = [];
+    for (const f of FORMATS) {
+      const walking = !this.meta(`walked:${f}`);
+      const upkeepDue = (this.num(`upkeep_at:${f}`) ?? 0) <= now;
+      const from = walking ? this.num(`walk:${f}`) ?? 0 : this.num(`up:${f}`) ?? (upkeepDue ? 0 : null);
+      if (from === null) continue;
+      for (let i = 0; i < PAGES_PER_FORMAT && jobs.length < budget.left; i++) jobs.push({ format: f, page: from - i, walking });
+    }
+    if (!jobs.length) return;
+    budget.left -= jobs.length;
+
+    const results = await pool(jobs, WIDTH, (j) => read(FIXTURES, { format: j.format, page: j.page }));
+    const halt = stopIn(results);
+
+    // Pages are taken in order per format: each format stops at its first failed or empty page.
+    const stopped = new Set<number>();
+    results.forEach((r, i) => {
+      const { format, page, walking } = jobs[i];
+      if (stopped.has(format)) return;
+      if (!r || !r.ok || !Array.isArray(r.value)) {
+        if (r && !r.ok && !stops(r.reason)) this.failures.push(`list ${format}: ${describe(r.reason)}`);
+        if (r?.ok) this.failures.push(`list ${format}: not a list`);
+        stopped.add(format);
+        return;
+      }
+      const rows = r.value as FixtureRow[];
+      const more = walking ? this.walked(format, page, rows, now, touched) : this.upkept(format, page, rows, now, touched);
+      if (!more) stopped.add(format);
+    });
+    if (halt) throw halt;
+  }
+
+  /** One page of the first walk. False when the walk stops here (its end, or a page to retry). */
+  private walked(format: number, page: number, rows: FixtureRow[], now: number, touched: Set<string>): boolean {
+    if (!rows.length) {
+      // Page 0 is today on: empty when nothing is scheduled, with the results behind it.
+      if (page === 0) return true;
+      const ended = (this.num(`reach:${format}`) ?? Infinity) < WALK_ENDS[format];
+      // Before anything is listed an empty page is an upstream fault, never the end.
+      const counts = this.num(`walk:${format}`) !== null && now - (this.num(`empty_at:${format}`) ?? 0) >= EMPTY_PAGE_GAP_MS;
+      const empties = (this.num(`empties:${format}`) ?? 0) + (counts ? 1 : 0);
+      if (ended || empties >= EMPTY_PAGES_TO_END) {
+        this.setMeta(`walked:${format}`, now);
+        this.setMeta(`upkeep_at:${format}`, now + UPKEEP_MS);
+        this.setMeta(`empties:${format}`, null);
+        this.setMeta(`empty_at:${format}`, null);
+      } else if (counts) {
+        this.setMeta(`empties:${format}`, empties);
+        this.setMeta(`empty_at:${format}`, now);
+      }
+      return false;
+    }
+    // The page re-read for overlap says nothing about what lies past the end.
+    if (page < (this.num(`walk:${format}`) ?? 1) && this.meta(`empties:${format}`) !== null) this.setMeta(`empties:${format}`, null);
+    const { oldest, newest } = this.take(rows, format, touched);
+    if (oldest < (this.num(`reach:${format}`) ?? Infinity)) this.setMeta(`reach:${format}`, oldest);
+    if (newest > (this.num(`mark:${format}`) ?? -Infinity)) this.setMeta(`mark:${format}`, newest);
+    this.setMeta(`walk:${format}`, page);
+    return true;
+  }
+
+  /** One page of an upkeep pass. False when the pass is over or must resume here next tick. */
+  private upkept(format: number, page: number, rows: FixtureRow[], now: number, touched: Set<string>): boolean {
+    if (!rows.length) {
+      if (page === 0) return true;
+      // History doesn't run out behind the newest results: an empty page here is a fault, and the
+      // pass resumes from it rather than moving its mark past a gap it never read.
+      this.failures.push(`list ${format}: empty page ${page} in upkeep`);
+      this.setMeta(`up:${format}`, page + 1);
+      return false;
+    }
+    const mark = this.num(`mark:${format}`) ?? -Infinity;
+    const { newest, earliest } = this.take(rows, format, touched);
+    const passNewest = Math.max(this.num(`upmax:${format}`) ?? -Infinity, newest);
+    if (earliest < mark - UPKEEP_OVERLAP_MS) {
+      if (passNewest > mark) this.setMeta(`mark:${format}`, passNewest);
+      this.setMeta(`up:${format}`, null);
+      this.setMeta(`upmax:${format}`, null);
+      this.setMeta(`upkeep_at:${format}`, now + UPKEEP_MS);
+      return false;
+    }
+    this.setMeta(`up:${format}`, page);
+    if (passNewest > -Infinity) this.setMeta(`upmax:${format}`, passNewest);
+    return true;
+  }
+
+  /** Inserts a page's finished matches. `earliest` is the page's earliest start of any row. */
+  private take(rows: FixtureRow[], format: number, touched: Set<string>) {
+    let oldest = Infinity;
+    let newest = -Infinity;
+    let earliest = Infinity;
+    for (const row of rows) {
+      if (typeof row.t === 'number') earliest = Math.min(earliest, row.t);
+      const m = fixtureMatch(row, format);
+      if (!m) continue;
+      newest = Math.max(newest, m.t);
+      if (this.insert(m, touched)) oldest = Math.min(oldest, m.t);
+    }
+    return { oldest, newest, earliest };
+  }
+
+  private insert(m: NonNullable<ReturnType<typeof fixtureMatch>>, touched: Set<string>): boolean {
+    const added = this.run(
+      'INSERT OR IGNORE INTO matches (year, format, key, t, t1, t2) VALUES (?, ?, ?, ?, ?, ?)',
+      m.year, m.format, m.key, m.t, m.t1, m.t2
+    );
+    if (!added) return false;
+    touched.add(`${m.format}:${m.year}`);
+    this.run('INSERT OR IGNORE INTO teams (key, intl) VALUES (?, NULL), (?, NULL)', m.t1, m.t2);
+    return true;
+  }
+
+  /** Whether each new side is an international team, by whether the upstream lists any international batting for it. */
+  private async checkTeams(budget: Budget): Promise<void> {
+    if (budget.left <= 0) return;
+    const keys = this.sql.exec('SELECT key FROM teams WHERE intl IS NULL LIMIT ?', budget.left).toArray().map((r) => String(r.key));
+    if (!keys.length) return;
+    budget.left -= keys.length;
+    const results = await pool(keys, WIDTH, (team) => read(TEAM, { team }));
+    results.forEach((r, i) => {
+      if (!r) return;
+      if (!r.ok) {
+        if (!stops(r.reason)) this.failures.push(`team: ${describe(r.reason)}`);
+        return;
+      }
+      const data = (r.value as { data?: { getFinalData?: { Bt?: unknown } | null } } | null)?.data?.getFinalData;
+      if (!data || !Array.isArray(data.Bt)) {
+        this.failures.push('team: no answer in the body');
+        return;
+      }
+      this.run('UPDATE teams SET intl = ? WHERE key = ?', data.Bt.length ? 1 : 0, keys[i]);
+    });
+    const halt = stopIn(results);
+    if (halt) throw halt;
+  }
+
+  private async readCards(now: number, budget: Budget, touched: Set<string>): Promise<void> {
+    if (budget.left <= 0) return;
+    const intl = new Map(
+      this.sql.exec('SELECT key, intl FROM teams WHERE intl IS NOT NULL').toArray().map((r) => [String(r.key), r.intl === 1])
+    );
+    const due = this.sql
+      .exec('SELECT key, format, year, t, t1, t2, tries FROM matches WHERE state = 0 AND next_at <= ? ORDER BY t DESC LIMIT ?',
+        now, budget.left * 3)
+      .toArray();
+
+    const fetchable: Row[] = [];
+    for (const m of due) {
+      const a = intl.get(String(m.t1));
+      const b = intl.get(String(m.t2));
+      if (a === undefined || b === undefined) continue;
+      if (!a || !b) {
+        this.setMatch(m, 'state = 2');
+        touched.add(`${m.format}:${m.year}`);
+        continue;
+      }
+      if (fetchable.length < budget.left) fetchable.push(m);
+    }
+    if (!fetchable.length) return;
+    budget.left -= fetchable.length;
+
+    const results = await pool(fetchable, WIDTH, (m) => read(CARD, { key: String(m.key) }));
+    let failed = 0;
+    results.forEach((r, i) => {
+      if (!r) return;
+      const m = fetchable[i];
+      const tries = Number(m.tries) + 1;
+      const old = now - Number(m.t) > EMPTY_AFTER_MS;
+      touched.add(`${m.format}:${m.year}`);
+      if (r.ok) {
+        const lines = readCard(r.value, [String(m.t1), String(m.t2)], Number(m.format) !== 3);
+        if (lines) return this.setMatch(m, 'state = 1, data = ?', packMatch(lines));
+        // A card with sides but no innings total was abandoned. An empty body is most likely the
+        // same on an old match, but is given its retries first; anything else is an error.
+        const empty = Array.isArray(r.value) ? !r.value.length : !!r.value && typeof r.value === 'object' && !Object.keys(r.value).length;
+        if (old && (isCard(r.value) || (empty && tries >= RETRY_MS.length))) return this.setMatch(m, 'state = 2');
+      } else if (stops(r.reason)) {
+        return;
+      } else {
+        failed++;
+      }
+      this.setMatch(m, 'tries = ?, next_at = ?', tries, now + (RETRY_MS[tries - 1] ?? DAY_MS));
+    });
+    if (failed) this.failures.push(`cards: ${failed} failed`);
+    const halt = stopIn(results);
+    if (halt) throw halt;
+  }
+
+  private setMatch(m: Row, set: string, ...values: SqlStorageValue[]): void {
+    this.run(`UPDATE matches SET ${set} WHERE year = ? AND format = ? AND key = ?`, ...values, m.year, m.format, m.key);
+  }
+
+  /** Recomputes the lists of every year that changed, per format and for all three together. */
+  private rebuild(touched: Set<string>): void {
+    const years = new Set<number>();
+    for (const t of touched) {
+      const [format, year] = t.split(':').map(Number);
+      years.add(year);
+      this.store(format, year, this.sql.exec('SELECT state, tries, data FROM matches WHERE year = ? AND format = ? ORDER BY t', year, format).toArray());
+    }
+    for (const year of years) {
+      this.store(-1, year, this.sql.exec('SELECT state, tries, data FROM matches WHERE year = ? AND state = 1 ORDER BY t', year).toArray());
+    }
+  }
+
+  private store(format: number, year: number, rows: Row[]): void {
+    const counted: PlayerMatch[][] = [];
+    let waiting = 0;
+    let stuck = 0;
+    let noplay = 0;
+    for (const r of rows) {
+      if (r.state === 1 && typeof r.data === 'string') counted.push(unpackMatch(r.data));
+      else if (r.state === 2) noplay++;
+      else if (r.state === 0) Number(r.tries) >= RETRY_MS.length ? stuck++ : waiting++;
+    }
+    const body = JSON.stringify(rankYear(counted));
+    const was = this.sql.exec('SELECT matches, waiting, stuck, noplay, body FROM lists WHERE format = ? AND year = ?', format, year).toArray()[0];
+    if (was && was.body === body && was.matches === counted.length && was.waiting === waiting && was.stuck === stuck && was.noplay === noplay) return;
+    this.run(
+      `INSERT INTO lists (format, year, matches, waiting, stuck, noplay, body) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(format, year) DO UPDATE SET matches = excluded.matches, waiting = excluded.waiting,
+       stuck = excluded.stuck, noplay = excluded.noplay, body = excluded.body`,
+      format, year, counted.length, waiting, stuck, noplay, body
+    );
+  }
+
+  /**
+   * Per format, the years published: every year that has once had all its results in. A year
+   * stays listed after that while a new or late match waits (the site keeps its pages), and its
+   * lists keep moving as cards land. -1 is a year finished in all three formats.
+   */
+  years(): { years: Record<string, number[]>; building: boolean } {
+    const live = this.finished();
+    const ready = this.ready();
+    const years: Record<string, number[]> = {};
+    for (const f of [...FORMATS, -1]) years[f] = [...new Set([...live.years[f], ...(ready[f] ?? [])])].sort((a, b) => b - a);
+    return { years, building: live.building };
+  }
+
+  private ready(): Record<string, number[]> {
+    return JSON.parse(this.meta('ready') ?? '{}') as Record<string, number[]>;
+  }
+
+  /** Records the years finished for the first time, so they stay published. */
+  private publish(): void {
+    const live = this.finished().years;
+    const ready = this.ready();
+    let changed = false;
+    for (const [f, list] of Object.entries(live)) {
+      const have = new Set(ready[f] ?? []);
+      for (const y of list) if (!have.has(y)) (changed = true), have.add(y);
+      ready[f] = [...have];
+    }
+    if (changed) this.setMeta('ready', JSON.stringify(ready));
+  }
+
+  /** Per format, the years whose every result is in now. */
+  private finished(): { years: Record<string, number[]>; building: boolean } {
+    const rows = this.sql.exec('SELECT format, year, matches, waiting FROM lists WHERE format <> -1').toArray();
+    const reach = new Map(
+      FORMATS.map((f): [number, number] => [f, this.meta(`walked:${f}`) ? -Infinity : this.num(`reach:${f}`) ?? Infinity])
+    );
+    const listedTo = (f: number, year: number) => (reach.get(f) ?? Infinity) < Date.UTC(year, 0, 1);
+    const done = new Map<number, Set<number>>(FORMATS.map((f): [number, Set<number>] => [f, new Set<number>()]));
+    const open = new Set<number>();
+    for (const r of rows) {
+      const f = Number(r.format);
+      const y = Number(r.year);
+      if (Number(r.waiting) > 0 || !listedTo(f, y)) open.add(y);
+      else if (Number(r.matches) > 0) done.get(f)?.add(y);
+    }
+    const out: Record<string, number[]> = {};
+    for (const f of FORMATS) out[f] = [...done.get(f)!].sort((a, b) => b - a);
+    const all = new Set(FORMATS.flatMap((f) => out[f]));
+    out[-1] = [...all].filter((y) => !open.has(y) && FORMATS.every((f) => listedTo(f, y))).sort((a, b) => b - a);
+    return { years: out, building: FORMATS.some((f) => !this.meta(`walked:${f}`)) || open.size > 0 };
+  }
+
+  private year(format: number, year: number, type: number, page: number): Response {
+    const ready = this.years().years[format]?.includes(year);
+    const row = ready ? this.sql.exec('SELECT body FROM lists WHERE format = ? AND year = ?', format, year).toArray()[0] : undefined;
+    if (!row) return Response.json({ error: 'Not built' }, { status: 404 });
+    const lists = JSON.parse(String(row.body)) as ReturnType<typeof rankYear>;
+    const slice = <T>(list: T[] | undefined) => (list ?? []).slice((page - 1) * 10, page * 10);
+    return Response.json(type === 1 ? { bowling: slice(lists.bowling[1]) } : { batting: slice(lists.batting[type]) });
+  }
+
+  private status() {
+    const sum = this.sql
+      .exec('SELECT SUM(matches) AS counted, SUM(waiting) AS waiting, SUM(stuck) AS stuck, SUM(noplay) AS noplay FROM lists WHERE format <> -1')
+      .one();
+    const teams = this.sql.exec('SELECT intl, COUNT(*) AS n FROM teams GROUP BY intl').toArray();
+    const at = (k: string) => this.num(k) || null;
+    return {
+      epoch: BUILDER_EPOCH,
+      halted: this.halted(),
+      lastTick: at('last_tick'),
+      lastError: this.meta('last_error'),
+      pausedUntil: at('paused_until'),
+      writesToday: this.writesToday(Date.now()),
+      formats: Object.fromEntries(
+        FORMATS.map((f) => [
+          f,
+          { walked: Boolean(this.meta(`walked:${f}`)), page: this.num(`walk:${f}`) ?? 0, reach: at(`reach:${f}`), newest: at(`mark:${f}`),
+            nextUpkeep: at(`upkeep_at:${f}`) },
+        ])
+      ),
+      matches: { counted: Number(sum.counted ?? 0), waiting: Number(sum.waiting ?? 0), stuck: Number(sum.stuck ?? 0), noPlay: Number(sum.noplay ?? 0) },
+      teams: Object.fromEntries(teams.map((r) => [r.intl === null ? 'unchecked' : r.intl ? 'international' : 'other', Number(r.n)])),
+      years: this.years().years,
+    };
+  }
+}

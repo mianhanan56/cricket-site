@@ -94,7 +94,9 @@ commands inside `frontend/` or `worker/`.
   `/fixtures` 5m · `/match/info` 5m · `/match/scorecard` 5s · `/match/commentary` 5s ·
   `/player/overview` 1h · `/player/matches` 1h · `/series/matches` 5m · `/series/table` 5m · `/series/squads` 1h ·
   `/series/overview` 30s · `/team/matches` 5m · `/records/top` 1h (GraphQL on `crickapi.com`; a 200
-  carrying `errors`, or no `getFinalData`, is a 502 via the route's `failed` check, never cached). Full detail and wire formats: `worker/README.md`
+  carrying `errors`, or no `getFinalData`, is a 502 via the route's `failed` check, never cached) ·
+  `/records/year` 1d (this year 10m) · `/records/years` 10m — those two from the records builder, not the
+  upstream. Full detail and wire formats: `worker/README.md`
   and `worker/src/routes.ts`.
 - **Response shapes** (`src/shape.ts`, `src/shapes/*.ts`, 2026-10-28): the upstream's single-letter
   keys are renamed to camelCase (`c1` → `headline`, `t1f` → `team1Key`) and unread fields dropped,
@@ -282,16 +284,20 @@ News was removed from the site (user, 2026-11-19): no `/news` pages, nav/footer 
 
 ## Records
 
-`/records/[format]/[type]/[period]` (2026-12-22): international leaders. `format` all/test/odi/t20i,
-`type` most-runs/-wickets/-hundreds/-fifties/-sixes/-fours, `period` only `all-time` so far (a year
-404s until the year lists exist). Slugs and labels in `lib/records.ts`; `/records`, `/records/:format`
-and `/records/:format/:type` redirect (`next.config.js`). Source: Worker `/records/top`
-(`lib/api/records.ts`), names through `/mapping`. ISR 1h, `generateStaticParams() { return [] }`;
-an outage, an empty first page or a failed name read throws (ISR keeps the last good page) — only the browser's
-"Load more" (`components/records/RecordsTable`, pages 2–10) falls back to keys. Layout shares
-`components/stats/statBoard.module.scss` with `/series/[id]/stats/[kind]`. Nav: top bar, phone
-More sheet, footer. Calendar-year lists are phase 2: a Durable Object that builds year totals
-from every international scorecard (plan in TODO.md).
+`/records/[format]/[type]/[period]`: international leaders. `format` all/test/odi/t20i, `type`
+most-runs/-wickets/-hundreds/-fifties/-sixes/-fours, `period` `all-time` or a year. Slugs, labels and
+`parsePeriod` in `lib/records.ts`; `/records`, `/records/:format` and `/records/:format/:type`
+redirect (`next.config.js`). All-time comes from the Worker's `/records/top`; a year from
+`/records/year`, built by the Worker's records builder (worker/README › Year records builder), and
+only years `/records/years` lists exist — any other year is a 404, and the Period menu
+(`components/records/RecordsPeriod`, `FilterMenu`) offers only those. A format switch on a year page
+falls back to all-time where that format has no such year. Names through `/mapping`. ISR 1h,
+`generateStaticParams() { return [] }`; an outage, an empty all-time list or a failed name read throws
+(ISR keeps the last good page), while a finished year with nobody in a list (no T20I hundreds in 2005)
+shows an empty state — only the browser's "Load more" (`components/records/RecordsTable`, pages
+2–10) falls back to keys. Year tables add BBI and mark an unbeaten best score with `*`. Layout shares
+`components/stats/statBoard.module.scss` with `/series/[id]/stats/[kind]`. Nav: top bar, phone More
+sheet, footer. Sitemap: all-time lists plus the newest 10 years per format.
 
 ## Player series performance
 

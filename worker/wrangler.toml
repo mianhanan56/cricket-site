@@ -35,5 +35,18 @@ class_name = "LiveHub"
 tag = "v1"
 new_sqlite_classes = ["LiveHub"]
 
+# Builds the calendar-year records from every international scorecard (src/records/builder.ts).
+[[durable_objects.bindings]]
+name = "RECORDS_BUILDER"
+class_name = "RecordsBuilder"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["RecordsBuilder"]
+
+# Restarts the records builder if its own schedule was lost.
+[triggers]
+crons = ["23 * * * *"]
+
 [observability]
 enabled = true

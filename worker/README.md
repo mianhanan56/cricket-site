@@ -72,6 +72,9 @@ SQL error, and the bowling `inns` and `t` fields are wrong against known careers
 are left out. The query also filters by series (`sea` = series key, `stid`/`is_t`), team and
 venue; only internationals across all seasons are wired up.
 
+`/records/year`, `/records/years` and `/records/status` don't reach the upstream: the
+records builder answers them from its own store (see "Year records builder").
+
 Params are typed and bounded. Unknown params (`utm_source` and friends) are
 dropped rather than rejected, so a decorated URL still hits the same cache
 entry. Bad values get a 400 that names the param, never the value sent:
@@ -445,6 +448,59 @@ Cost: while anyone is connected, the hub wakes on an alarm about every 2s, which
 is up to ~43k alarms a day and close to continuous Durable Object duration. That
 fits the free plan's daily limits but not with much room; watch the Durable
 Objects usage graph after deploying.
+
+## Year records builder
+
+The upstream has no per-year records, so a Durable Object (`src/records/builder.ts`,
+`RECORDS_BUILDER`, SQLite) builds them from every men's international scorecard.
+
+| Route | TTL | Answers |
+| --- | --- | --- |
+| `/records/year` | 1d past years, 10m this year | `year`, `format` (-1 all, 1 ODI, 2 T20I, 3 Test), `type` (as `/records/top`), `page` 1–10 → `{batting}` or `{bowling}` in `/records/top`'s row shape, plus `notOuts`, `highScoreNotOut`, `innings`, `balls`, `runs`, `bestBowling`. 404 until the year is finished (held 60s) |
+| `/records/years` | 10m | `{years: {"-1": [...], "1": [...], "2": [...], "3": [...]}, building}` — the finished years per format, newest first |
+| `/records/status` | 1m | progress: walk and upkeep per format, matches counted/waiting/stuck/no play, team checks, writes today, halt reason, last error |
+
+How it works, one alarm every 5 minutes, 40 upstream calls at most (the free plan allows 50):
+
+1. **List.** Walks each format's date-wise fixture list (`stats /fixture/getFixture`, `wise=1`,
+   `tl [5, format, 7]`) from today back to the first page, newest first, re-reading the last
+   page each tick because pages count back from today. The walk ends at an empty page once it is
+   past the format's start (Tests Dec 1949, ODIs 1971, T20Is 2005), or after three empty pages at
+   least 30 minutes apart once it has listed something; an empty page 0 (nothing scheduled) is
+   passed over. In upkeep an empty page is a fault: the pass resumes there. A row becomes a match when it is
+   finished (`status` 2), its `ft` is the format, and `fo` is `Test`/`ODI`/`T20I` or blank
+   (blank on most rows before ~2010). Year = the year of the row's local `date`.
+2. **Check the sides.** The men's international list also holds A sides, XIs, U19 and women's
+   sides. A team counts when the upstream's own international records list any batting for it
+   (`getFinalData` with `tf` = the team): 108 of 145 teams did, 2026-12.
+3. **Read cards.** `php /getSC4` per match, newest first; `src/records/card.ts` turns it into
+   each player's match. Retired hurt is unbeaten, absent hurt is no innings, a bare key played
+   but didn't bat, 0 balls on an old card is unknown (left out of strike rate), and in an ODI or
+   T20I a third innings on is a super over and not counted. A card with both sides but no
+   innings total is no play (abandoned); an empty body counts as that only after its retries,
+   and any other body is an error. A failed card is tried again after 10m, 1h, 6h, then daily;
+   after three tries it no longer holds its year back (`stuck` in status).
+4. **Rebuild** each year/format a tick touched: top 100 per list, and the all-formats year.
+
+A year is finished for a format when the walk has passed its 1 January and none of its matches
+is still waiting. After the walk, an hourly upkeep per format reads back from today until it is a
+week behind the newest result it had already listed, over as many ticks as that takes, so a gap
+of any length (an outage, a halt) is caught up.
+
+Limits it keeps to: a full build is ~570 pages, ~145 team checks and ~10.6k cards: about a day and a half (28 cards a tick while the walk runs, 40 after).
+Rows written are the tightest free-plan limit (100k a day, account-wide, and every LiveHub
+alarm is one), so the builder counts its own and stops for the UTC day at 40k. It is idle
+between alarms with nothing open, so it isn't billed for duration then.
+
+**Stops for good** on a challenge (see "Read this first"): a 401/403, Cloudflare's
+`cf-mitigated` header, or a web page in a 200 where JSON should be. Calls not yet started in
+that tick are dropped, and no new alarm is set. To start again after checking, bump
+`BUILDER_EPOCH` and deploy. An HTML 5xx is an outage and is retried; a 429 pauses it for an
+hour. An alarm never throws (a thrown alarm is retried by the runtime within seconds); the
+hourly cron (`[triggers]` in `wrangler.toml`) restarts the schedule if it was lost.
+
+Checked 2026-12-22 against published figures: 2024 Tests, Root 1,556 runs in 17, Jaiswal 1,478,
+Bumrah 71 wickets in 13.
 
 ## Adding an endpoint
 

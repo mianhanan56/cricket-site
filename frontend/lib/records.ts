@@ -1,4 +1,4 @@
-import type { RecordFormat, RecordKind, RecordRow } from './api/records';
+import type { RecordFormat, RecordKind, RecordPeriod, RecordRow } from './api/records';
 
 export interface RecordKindSpec {
   kind: RecordKind;
@@ -35,13 +35,18 @@ export const RECORD_FORMATS: RecordFormatSpec[] = [
   { format: 't20i', slug: 't20i', tab: 'T20Is', phrase: 'T20Is' },
 ];
 
-/** Periods: only all-time until the year lists are built. */
-export const RECORD_PERIODS = ['all-time'] as const;
+/** `all-time` or a four-digit year; whether that year is built is the Worker's to say. */
+export function parsePeriod(slug: string): RecordPeriod | null {
+  if (slug === 'all-time') return slug;
+  return /^(18|19|20)\d\d$/.test(slug) ? Number(slug) : null;
+}
+
+export const periodLabel = (period: RecordPeriod) => (period === 'all-time' ? 'All-time' : String(period));
 
 export const recordKindBySlug = (slug: string) => RECORD_KINDS.find((k) => k.slug === slug) ?? null;
 export const recordFormatBySlug = (slug: string) => RECORD_FORMATS.find((f) => f.slug === slug) ?? null;
 
-export const recordsPath = (format: string, kind: string, period = 'all-time') => `/records/${format}/${kind}/${period}`;
+export const recordsPath = (format: string, kind: string, period: RecordPeriod | string = 'all-time') => `/records/${format}/${kind}/${period}`;
 
 export const RECORDS_HOME = recordsPath('all', 'most-runs');
 
@@ -60,6 +65,7 @@ export function recordCells(row: RecordRow): Record<string, string> {
       Econ: fig(w.economy),
       SR: fig(w.strikeRate, 1),
       '5w': whole(w.fiveWickets),
+      BBI: w.best ?? '—',
     };
   }
   if (!b) return {};
@@ -67,7 +73,7 @@ export function recordCells(row: RecordRow): Record<string, string> {
     Mat: whole(b.matches),
     Inns: whole(b.innings),
     Runs: whole(b.runs),
-    HS: whole(b.highScore),
+    HS: b.highScore === null ? '—' : `${whole(b.highScore)}${b.highScoreNotOut ? '*' : ''}`,
     Avg: fig(b.average),
     SR: fig(b.strikeRate),
     '100s': whole(b.hundreds),

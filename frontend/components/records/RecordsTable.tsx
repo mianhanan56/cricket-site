@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { getApiRecords, type RecordFormat, type RecordKind, type RecordPage } from '@/lib/api';
+import { getApiRecords, type RecordFormat, type RecordKind, type RecordPage, type RecordPeriod } from '@/lib/api';
 import { ON_INTENT } from '@/lib/intentPrefetch';
 import { recordCells, whole } from '@/lib/records';
 import TableScroll from '@/components/ui/TableScroll';
@@ -12,28 +12,32 @@ import styles from './RecordsTable.module.scss';
 
 const BATTING = ['Mat', 'Inns', 'Runs', 'HS', 'Avg', 'SR', '100s', '50s', '4s', '6s'] as const;
 const BOWLING = ['Mat', 'Wkts', 'Avg', 'Econ', 'SR', '5w'] as const;
+// Year lists also carry each bowler's best innings.
+const BOWLING_YEAR = [...BOWLING, 'BBI'] as const;
 
 interface Props {
   kind: RecordKind;
   format: RecordFormat;
+  period: RecordPeriod;
   /** Column head of the ranked figure, which is dropped from the supporting columns. */
   head: string;
   label: string;
   initial: RecordPage;
 }
 
-export default function RecordsTable({ kind, format, head, label, initial }: Props) {
+export default function RecordsTable({ kind, format, period, head, label, initial }: Props) {
   const [rows, setRows] = useState(initial.rows);
   const [hasMore, setHasMore] = useState(initial.hasMore);
   const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle');
 
-  const columns = (kind === 'WICKETS' ? BOWLING : BATTING).filter((c) => c !== head);
+  const bowling = period === 'all-time' ? BOWLING : BOWLING_YEAR;
+  const columns = (kind === 'WICKETS' ? bowling : BATTING).filter((c) => c !== head);
   const [nextPage, setNextPage] = useState(2);
 
   const loadMore = async () => {
     setState('loading');
     try {
-      const page = await getApiRecords(kind, format, nextPage);
+      const page = await getApiRecords(kind, format, nextPage, {}, period);
       setRows((prev) => [...prev, ...page.rows.filter((r) => !prev.some((p) => p.playerKey === r.playerKey))]);
       setHasMore(page.hasMore);
       setNextPage((n) => n + 1);

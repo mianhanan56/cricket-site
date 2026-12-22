@@ -1,9 +1,12 @@
-// All-time international leaders from the Worker's /records/top, names resolved through /mapping.
+// International leaders, names resolved through /mapping: all-time from the Worker's /records/top,
+// a calendar year from /records/year (built by the Worker from every scorecard).
 import type { Team } from '@/types';
 import { apiGet, type FetchOpts } from './client';
 import { playerImageUrl, resolveKeys, toTeam, type NameCache } from './names';
 
 export type RecordFormat = 'all' | 'test' | 'odi' | 't20i';
+/** 'all-time' or a calendar year. */
+export type RecordPeriod = 'all-time' | number;
 export type RecordKind = 'RUNS' | 'WICKETS' | 'HUNDREDS' | 'FIFTIES' | 'SIXES' | 'FOURS';
 
 const FORMAT_CODES: Record<RecordFormat, number> = { all: -1, test: 3, odi: 1, t20i: 2 };
@@ -20,6 +23,8 @@ interface ApiRecordBatting {
   innings: number;
   runs: number;
   highScore: number;
+  /** Year lists only. */
+  highScoreNotOut?: boolean;
   average: number | null;
   strikeRate: number | null;
   hundreds: number;
@@ -33,6 +38,8 @@ interface ApiRecordBowling {
   team: string;
   matches: number;
   wickets: number;
+  /** Year lists only: best innings figures, "6/45". */
+  bestBowling?: string;
   average: number | null;
   strikeRate: number | null;
   economy: number | null;
@@ -49,6 +56,7 @@ export interface RecordBatting {
   innings: number;
   runs: number;
   highScore: number | null;
+  highScoreNotOut: boolean;
   average: number | null;
   strikeRate: number | null;
   hundreds: number;
@@ -60,6 +68,8 @@ export interface RecordBatting {
 export interface RecordBowling {
   matches: number;
   wickets: number;
+  /** Best innings figures; year lists only. */
+  best: string | null;
   average: number | null;
   strikeRate: number | null;
   economy: number | null;
@@ -101,6 +111,7 @@ function toBatting(r: ApiRecordBatting): RecordBatting {
     innings: count(r.innings),
     runs: count(r.runs),
     highScore: num(r.highScore),
+    highScoreNotOut: r.highScoreNotOut === true,
     average: num(r.average),
     strikeRate: num(r.strikeRate),
     hundreds: count(r.hundreds),
@@ -114,6 +125,7 @@ function toBowling(r: ApiRecordBowling): RecordBowling {
   return {
     matches: count(r.matches),
     wickets: count(r.wickets),
+    best: typeof r.bestBowling === 'string' ? r.bestBowling : null,
     average: num(r.average),
     strikeRate: num(r.strikeRate),
     economy: num(r.economy),
@@ -121,15 +133,21 @@ function toBowling(r: ApiRecordBowling): RecordBowling {
   };
 }
 
-/** One page (10 players) of an all-time list. Throws when the Worker can't answer. */
+const thisYear = () => new Date().getUTCFullYear();
+
+/** One page (10 players) of a list. Throws when the Worker can't answer. */
 export async function getApiRecords(
   kind: RecordKind,
   format: RecordFormat,
   page = 1,
-  opts: FetchOpts = {}
+  opts: FetchOpts = {},
+  period: RecordPeriod = 'all-time'
 ): Promise<RecordPage> {
   const qs = new URLSearchParams({ type: String(KIND_CODES[kind]), format: String(FORMAT_CODES[format]), page: String(page) });
-  const body = await apiGet<ApiRecords>(`/records/top?${qs}`, { revalidate: 3600, ...opts });
+  if (period !== 'all-time') qs.set('year', String(period));
+  // A finished year only moves when a late card lands; the current one moves with every result.
+  const revalidate = period === 'all-time' ? 3600 : period < thisYear() ? 86_400 : 600;
+  const body = await apiGet<ApiRecords>(`/records/${period === 'all-time' ? 'top' : 'year'}?${qs}`, { revalidate, ...opts });
 
   const source: Array<ApiRecordBatting | ApiRecordBowling> = kind === 'WICKETS' ? body.bowling ?? [] : body.batting ?? [];
   // Ranked by position in the upstream's page, so a skipped row doesn't shift the rest.
@@ -163,4 +181,15 @@ export async function getApiRecords(
   });
 
   return { rows, hasMore: source.length === RECORD_PAGE_SIZE && page < RECORD_MAX_PAGE };
+}
+
+/** The calendar years with a finished list, newest first, per format. */
+export async function getRecordYears(opts: FetchOpts = {}): Promise<Record<RecordFormat, number[]>> {
+  // Hourly: a page's lowest fetch revalidate becomes the page's, and a year only appears once.
+  const body = await apiGet<{ years?: Record<string, unknown> }>('/records/years', { revalidate: 3600, ...opts });
+  const years = (code: number) => {
+    const list = body.years?.[String(code)];
+    return Array.isArray(list) ? list.filter((y): y is number => Number.isInteger(y)).sort((a, b) => b - a) : [];
+  };
+  return { all: years(-1), test: years(3), odi: years(1), t20i: years(2) };
 }

@@ -1,0 +1,362 @@
+import { beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readCard } from '../src/records/card';
+import { packMatch, rankYear, unpackMatch } from '../src/records/totals';
+import { fixtureMatch, RecordsBuilder } from '../src/records/builder';
+
+// A 1950 Test as the upstream sends it (trimmed): Australia (Q) v England (S).
+const CARD_1950 = [
+  {
+    a: ['MZU.28.72.4.3', 'MZN.45.101.4.4'],
+    b: ['BCN.1.0.0.0..228.2.MZN.MZJ/11.38-0.00/', 'BCK.41.0.5.0..226.2.MZU.MZN/21.15-0.00/', 'MZG.1.0.0.0/-'],
+    c: 'Q',
+    d: '228/10(335',
+  },
+  {
+    a: ['BCN.35.66.2.5', 'BCK.1.6.0.0'],
+    b: ['MZJ.8.0.0.0/-', 'MZN/-', 'MZH.12.0.0.0..49.1.BCN/-/'],
+    c: 'S',
+    d: '68/7(132',
+  },
+  { a: ['MZN.9.41.2.3'], b: ['BCN/11.38-0.00', 'BCK.0.0.0.0/21.15-0.00'], c: 'Q', d: '32/7(83' },
+  {
+    a: ['BCN.30.66.2.2'],
+    b: ['MZJ.62.0.7.0/-', 'MZN.0.0.0.0..23.2.MZG.MSK/-/', 'MZH.101.180.9.2.300.150.11/-/', 'MZU.5.9.1.0.0.0.13/-/'],
+    c: 'S',
+    d: '122/10(228',
+  },
+];
+
+const byKey = (lines: ReturnType<typeof readCard>) => new Map((lines ?? []).map((p) => [p.player, p]));
+
+test('a card gives each player their match: unbeaten innings, did-not-bat and bowling', () => {
+  const p = byKey(readCard(CARD_1950, ['Q', 'S']));
+  const mzj = p.get('MZJ')!;
+  assert.deepEqual([mzj.team, mzj.inns, mzj.notOuts, mzj.runs, mzj.high, mzj.highNotOut, mzj.fifties, mzj.fours], ['S', 2, 2, 70, 62, true, 1, 7]);
+  // No balls on a 1950 card: the runs stay, the strike rate has nothing to go on.
+  assert.deepEqual([mzj.balls, mzj.ballsRuns], [0, 0]);
+
+  const bcn = p.get('BCN')!;
+  assert.deepEqual([bcn.team, bcn.inns, bcn.runs], ['Q', 1, 1], 'a bare key in the third innings is no innings');
+  assert.deepEqual([bcn.bowlInns, bcn.bowlBalls, bcn.bowlRuns, bcn.wickets, bcn.maidens, bcn.fiveWickets], [2, 132, 65, 7, 4, 1]);
+  assert.deepEqual([bcn.bestWickets, bcn.bestRuns], [5, 35]);
+
+  const mzn = p.get('MZN')!;
+  assert.deepEqual([mzn.team, mzn.inns, mzn.notOuts, mzn.runs, mzn.wickets, mzn.bestWickets, mzn.bestRuns], ['S', 1, 0, 0, 7, 4, 45]);
+});
+
+test('retired hurt is an unbeaten innings and absent hurt is none; a hundred counts with its balls', () => {
+  const p = byKey(readCard(CARD_1950, ['Q', 'S']));
+  const mzh = p.get('MZH')!;
+  assert.deepEqual([mzh.inns, mzh.notOuts, mzh.runs, mzh.hundreds, mzh.balls, mzh.ballsRuns, mzh.sixes], [2, 1, 113, 1, 180, 101, 2]);
+  const mzu = p.get('MZU')!;
+  assert.deepEqual([mzu.inns, mzu.runs, mzu.wickets], [0, 0, 3]);
+});
+
+test('a card with no innings started is no match', () => {
+  assert.equal(readCard([], ['Q', 'S']), null);
+  assert.equal(readCard({ 0: { b: ['A', 'B'], c: 'Q' } }, ['Q', 'S']), null);
+  assert.equal(readCard('nope', ['Q', 'S']), null);
+});
+
+test('a year adds matches up and ranks each list, packed and unpacked on the way', () => {
+  const one = readCard(CARD_1950, ['Q', 'S'])!;
+  const two = unpackMatch(packMatch(one));
+  assert.deepEqual(two, one);
+
+  const year = rankYear([two, two]);
+  assert.equal(year.matches, 2);
+  const runs = year.batting[0];
+  assert.equal(runs[0].player, 'MZH');
+  assert.deepEqual([runs[0].matches, runs[0].innings, runs[0].runs, runs[0].highScore, runs[0].highScoreNotOut], [2, 4, 226, 101, true]);
+  assert.equal(runs[0].strikeRate, 56.11);
+
+  const mzj = runs.find((r) => r.player === 'MZJ')!;
+  assert.equal(mzj.average, null, 'never out');
+  assert.equal(mzj.strikeRate, null, 'no balls recorded');
+
+  const wickets = year.bowling[1];
+  // Level on wickets: fewer runs conceded ranks first.
+  assert.deepEqual(wickets.map((r) => [r.player, r.wickets]), [['MZN', 14], ['BCN', 14], ['MZU', 6]]);
+  assert.equal(wickets[1].bestBowling, '5/35');
+  assert.equal(wickets[1].economy, 2.95);
+
+  assert.deepEqual(year.batting[6].map((r) => r.player), ['MZH'], 'only players with a hundred');
+});
+
+test('only finished international-format rows with both sides become matches', () => {
+  const row = { mf: 'ZN8', status: 2, ft: 3, fo: 'Test', t1f: 'Q', t2f: 'S', date: '12/1/1950', t: -602281800000 };
+  assert.deepEqual(fixtureMatch(row, 3), { key: 'ZN8', format: 3, year: 1950, t: -602281800000, t1: 'Q', t2: 'S' });
+  assert.equal(fixtureMatch({ ...row, fo: undefined }, 3)?.year, 1950, 'old rows carry no label');
+  for (const bad of [{ status: 0 }, { ft: 1 }, { fo: 'Multi Day' }, { fo: 'Youth ODI' }, { mf: undefined }, { t2f: '' }]) {
+    assert.equal(fixtureMatch({ ...row, ...bad }, 3), null, JSON.stringify(bad));
+  }
+});
+
+// The builder against an in-memory SQLite and a scripted upstream.
+class Sql {
+  db = new DatabaseSync(':memory:');
+  exec(query: string, ...bindings: unknown[]) {
+    if (!bindings.length && query.trim().split(';').filter((s) => s.trim()).length > 1) {
+      this.db.exec(query);
+      return this.cursor([], 0);
+    }
+    const st = this.db.prepare(query);
+    if (/^\s*(SELECT|WITH)/i.test(query)) return this.cursor(st.all(...(bindings as never[])) as never[], 0);
+    return this.cursor([], Number(st.run(...(bindings as never[])).changes));
+  }
+  private cursor(rows: Record<string, unknown>[], rowsWritten: number) {
+    return {
+      toArray: () => rows.map((r) => ({ ...r })),
+      one: () => {
+        if (!rows.length) throw new Error('no rows');
+        return { ...rows[0] };
+      },
+      rowsWritten,
+    };
+  }
+}
+
+const DAY = 86_400_000;
+const NOW = Date.UTC(2026, 11, 22);
+const fixture = (mf: string, t1f: string, t2f: string, date: string, extra: object = {}) => ({
+  mf, t1f, t2f, date, t: Date.parse(date), status: 2, ft: 3, fo: 'Test', ...extra,
+});
+let pages: Record<string, unknown[]>;
+let cards: Record<string, () => Response>;
+let teams: Record<string, number>;
+let calls: string[];
+
+Object.assign(globalThis, {
+  fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+    if (url.includes('/fixture/getFixture')) {
+      calls.push(`page ${body.tl[1]} ${body.page}`);
+      return Response.json(pages[`${body.tl[1]}:${body.page}`] ?? []);
+    }
+    if (url.includes('/graphql')) {
+      calls.push(`team ${body.variables.team}`);
+      return Response.json({ data: { getFinalData: { Bt: Array(teams[body.variables.team] ?? 0).fill({ fk: 'X' }) } } });
+    }
+    const key = new URL(url).searchParams.get('key')!;
+    calls.push(`card ${key}`);
+    return cards[key]?.() ?? Response.json([]);
+  },
+});
+console.warn = () => {};
+
+function builder() {
+  let alarm: number | null = null;
+  const ctx = {
+    storage: {
+      sql: new Sql(),
+      getAlarm: async () => alarm,
+      setAlarm: async (at: number) => void (alarm = at),
+    },
+  };
+  const b = new RecordsBuilder(ctx as never, {});
+  return { b, alarm: () => alarm, sql: ctx.storage.sql };
+}
+
+// The fake lists end in 2025, well after each format's real start, so a walk only ends after
+// three empty pages half an hour apart.
+const WALK_TICKS = 3;
+const WALK_GAP = 30 * 60_000;
+async function walk(b: RecordsBuilder, t: { mock: { timers: { setTime(ms: number): void } } }, from = NOW) {
+  for (let i = 0; i < WALK_TICKS; i++) {
+    t.mock.timers.setTime(from + i * WALK_GAP);
+    await b.alarm();
+  }
+  return from + (WALK_TICKS - 1) * WALK_GAP;
+}
+
+const ask = async (b: RecordsBuilder, path: string) => (await b.fetch(new Request(`https://records${path}`))).json() as Promise<any>;
+
+beforeEach(() => {
+  calls = [];
+  teams = { Q: 5, S: 5, '1MB': 0 };
+  pages = {
+    '3:0': [fixture('T1', 'Q', 'S', '12/1/2026'), fixture('T0', 'Q', 'S', '12/30/2026', { status: 0 })],
+    '3:-1': [fixture('W1', '1MB', 'S', '11/20/2025'), fixture('T2', 'Q', 'S', '11/25/2025'), fixture('A1', 'Q', 'S', '11/1/2025', { fo: 'Multi Day' })],
+    '1:-1': [fixture('O1', 'Q', 'S', '10/5/2025', { ft: 1, fo: 'ODI' })],
+    '2:-1': [fixture('I1', 'Q', 'S', '9/5/2025', { ft: 2, fo: 'T20I' })],
+  };
+  cards = { T1: () => Response.json(CARD_1950), T2: () => Response.json(CARD_1950), O1: () => Response.json(CARD_1950), I1: () => Response.json(CARD_1950) };
+});
+
+test('the builder lists, checks the sides, reads the cards and serves finished years', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const { b, alarm } = builder();
+  await ask(b, '/kick');
+  assert.ok(alarm(), 'a request starts the schedule');
+
+  const walked = await walk(b, t);
+  assert.ok(calls.includes('card T1') && calls.includes('card T2'));
+  assert.ok(!calls.includes('card W1'), 'a warm-up against an XI is never read');
+  assert.ok(!calls.some((c) => c === 'card A1' || c === 'card T0'), 'unofficial and unfinished matches are not listed');
+
+  const { years, building } = await ask(b, '/years');
+  assert.deepEqual(years, { 3: [2026, 2025], 1: [2025], 2: [2025], '-1': [2026, 2025] });
+  assert.equal(building, false);
+
+  const top = await ask(b, '/year?format=3&year=2025&type=0&page=1');
+  assert.equal(top.batting[0].player, 'MZH');
+  assert.equal((await ask(b, '/year?format=-1&year=2026&type=1&page=1')).bowling[0].player, 'MZN');
+  assert.equal((await b.fetch(new Request('https://records/year?format=1&year=2026&type=0&page=1'))).status, 404);
+
+  // Everything is in: the next look is the hourly upkeep, which reads back to the newest result it had.
+  assert.equal(alarm(), walked + 60 * 60_000);
+  calls = [];
+  t.mock.timers.setTime(walked + 60 * 60_000);
+  pages['3:0'].push(fixture('T3', 'Q', 'S', '12/20/2026'));
+  cards.T3 = () => Response.json(CARD_1950);
+  await b.alarm();
+  assert.equal(calls.filter((c) => c.startsWith('page')).length, 12, 'four pages a format, read together');
+  assert.ok(calls.includes('card T3'));
+  assert.equal((await ask(b, '/year?format=3&year=2026&type=0&page=1')).batting[0].matches, 2);
+});
+
+test('a failed card is retried later and holds its year back until then', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  cards.T2 = () => new Response('busy', { status: 503 });
+  const { b } = builder();
+  const walked = await walk(b, t);
+  assert.deepEqual((await ask(b, '/years')).years[3], [2026]);
+
+  cards.T2 = () => Response.json(CARD_1950);
+  t.mock.timers.setTime(walked + 6 * 60 * 60_000);
+  await b.alarm();
+  assert.deepEqual((await ask(b, '/years')).years[3], [2026, 2025]);
+});
+
+test('a challenge stops the builder for good', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  cards.T1 = () => new Response('<html>verify you are human</html>', { status: 403, headers: { 'Content-Type': 'text/html' } });
+  const { b, alarm } = builder();
+  await b.alarm();
+  const status = await ask(b, '/status');
+  assert.match(status.halted, /403/);
+  const before = alarm();
+  calls = [];
+  await b.alarm();
+  assert.deepEqual(calls, [], 'no upstream call once halted');
+  assert.equal(alarm(), before, 'and no new schedule');
+});
+
+test('past its daily write budget the builder waits for the next UTC day', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW + 5 * 60 * 60_000 });
+  const { b, alarm, sql } = builder();
+  await b.alarm();
+  const [day, writes] = String(sql.exec("SELECT v FROM meta WHERE k = 'writes'").one().v).split(':');
+  assert.equal(day, '2026-12-22');
+  assert.ok(Number(writes) > 10, 'a tick counts what it wrote');
+
+  sql.exec("UPDATE meta SET v = '2026-12-22:40000' WHERE k = 'writes'");
+  calls = [];
+  await b.alarm();
+  assert.deepEqual(calls, []);
+  assert.equal(alarm(), NOW + DAY + 5 * 60_000);
+});
+
+test('a super over is no part of a one-day or T20 record', () => {
+  const superOver = [...CARD_1950.slice(0, 2), { a: ['BCN.20.6.0.2'], b: ['MZH.15.4.1.1/-'], c: 'Q', d: '15/0(6' }];
+  const p = byKey(readCard(superOver, ['Q', 'S'], true));
+  assert.equal(p.get('BCN')!.wickets, 5);
+  assert.equal(p.get('MZH')!.runs, 12);
+  assert.equal(byKey(readCard(superOver, ['Q', 'S'], false)).get('BCN')!.wickets, 7, 'a Test counts every innings');
+});
+
+test('a challenge mid-batch stops the calls not yet started', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  pages['3:0'] = Array.from({ length: 20 }, (_, i) => fixture(`C${i}`, 'Q', 'S', `11/${i + 1}/2026`));
+  cards = { C19: () => new Response('denied', { status: 403 }) };
+  const { b } = builder();
+  await b.alarm();
+  const read = calls.filter((c) => c.startsWith('card')).length;
+  assert.ok(read <= 4, `only the calls already in flight, got ${read}`);
+  assert.match((await ask(b, '/status')).halted, /403/);
+});
+
+test('HTML in a 200 is a challenge; an HTML 503 is an outage to retry', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  cards.T1 = () => new Response('<!doctype html><title>Just a moment</title>', { status: 200 });
+  let { b } = builder();
+  await b.alarm();
+  assert.match((await ask(b, '/status')).halted, /web page/);
+
+  cards.T1 = () => new Response('<html>Bad gateway</html>', { status: 503, headers: { 'Content-Type': 'text/html' } });
+  ({ b } = builder());
+  await b.alarm();
+  const status = await ask(b, '/status');
+  assert.equal(status.halted, null);
+  assert.match(status.lastError, /cards: 1 failed/);
+});
+
+test('an odd card body is retried, never taken for an abandoned match', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  cards.T2 = () => Response.json({ error: 'temporarily unavailable' });
+  const { b, sql } = builder();
+  await walk(b, t);
+  const kept = sql.exec("SELECT state, tries FROM matches WHERE key = 'T2'").one();
+  assert.equal(kept.state, 0);
+  assert.ok(Number(kept.tries) >= 1);
+
+  cards.T2 = () => Response.json([{ b: ['A', 'B'], c: 'Q' }, { b: ['C'], c: 'S' }]);
+  t.mock.timers.setTime(NOW + DAY);
+  await b.alarm();
+  assert.equal(sql.exec("SELECT state FROM matches WHERE key = 'T2'").one().state, 2, 'a real card with no play');
+  assert.equal((await ask(b, '/status')).matches.noPlay, 2, 'and the warm-up');
+});
+
+test('after a long gap, upkeep reads back until it meets what it had already listed', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const { b, sql } = builder();
+  const walked = await walk(b, t);
+
+  // Six weeks later: 8 new pages of Tests, the old ones pushed back behind them.
+  const fresh = Array.from({ length: 8 }, (_, p) => [fixture(`N${p}`, 'Q', 'S', `2/${20 - p * 2}/2027`)]);
+  const old = [pages['3:0'], pages['3:-1']];
+  pages = Object.fromEntries([...fresh, ...old].map((rows, i) => [`3:${-i}`, rows]));
+  for (const k of Object.keys(pages)) if (k !== '3:-8' && k !== '3:-9') for (const r of pages[k] as any[]) cards[r.mf] = () => Response.json(CARD_1950);
+
+  for (let i = 1; i <= 4; i++) {
+    t.mock.timers.setTime(walked + 42 * DAY + i * 5 * 60_000);
+    await b.alarm();
+  }
+  const listed = sql.exec("SELECT COUNT(*) AS n FROM matches WHERE key LIKE 'N%'").one().n;
+  assert.equal(listed, 8);
+  assert.equal(sql.exec("SELECT v FROM meta WHERE k = 'up:3'").toArray().length, 0, 'the pass finished');
+});
+
+test('an empty page in upkeep is a fault: the pass resumes there and its mark stays put', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const { b, sql } = builder();
+  const walked = await walk(b, t);
+  const mark = () => sql.exec("SELECT v FROM meta WHERE k = 'mark:3'").one().v;
+  const before = mark();
+
+  pages['3:0'] = [fixture('N1', 'Q', 'S', '2/1/2027')];
+  pages['3:-1'] = [];
+  t.mock.timers.setTime(walked + 42 * DAY);
+  await b.alarm();
+  assert.equal(mark(), before);
+  assert.equal(sql.exec("SELECT v FROM meta WHERE k = 'up:3'").one().v, '0');
+  assert.match((await ask(b, '/status')).lastError, /empty page -1 in upkeep/);
+});
+
+test('a published year stays listed while a new match in it waits for its card', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const { b } = builder();
+  const walked = await walk(b, t);
+  assert.ok((await ask(b, '/years')).years[3].includes(2026));
+
+  pages['3:0'].push(fixture('T9', 'Q', 'S', '12/21/2026'));
+  cards.T9 = () => new Response('busy', { status: 503 });
+  t.mock.timers.setTime(walked + 60 * 60_000);
+  await b.alarm();
+  const { years } = await ask(b, '/years');
+  assert.ok(years[3].includes(2026) && years[-1].includes(2026));
+  assert.equal((await ask(b, '/year?format=3&year=2026&type=0&page=1')).batting[0].matches, 1);
+});

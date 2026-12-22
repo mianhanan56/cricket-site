@@ -19,8 +19,9 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 - **Players / teams / venues**: profiles; player Form (Recent / By series, live figures every 30s),
   Career (International / Domestic); directories; rankings (Gender · Format · Ranking); batter v
   bowler matchups (`/players/compare`, derived from ball-by-ball feeds).
-- **Records**: all-time international leaders (`/records/[format]/[type]/all-time`): runs, wickets,
-  100s, 50s, 6s, 4s by format, top 100 with "Load more". Calendar years are phase 2 (TODO).
+- **Records**: international leaders (`/records/[format]/[type]/[period]`): runs, wickets, 100s, 50s,
+  6s, 4s by format, top 100 with "Load more"; all-time, or a calendar year from the Worker's records
+  builder (years being built and checked, TODO).
 - **Search**: overlay + `/search`; teams, ~14k players, ~1.3k series, abbreviations.
 - **Follows, alerts, notifications**: multi-moment alerts, "Live match" scope, notification centre;
   delivery only while a tab is open (no push server).
@@ -31,10 +32,10 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 
 ## Health
 
-- Tests: frontend 257 pass (2026-12-22); worker 38 pass. tsc and lint clean.
+- Tests: frontend 259 pass (2026-12-22); worker 54 pass. tsc and lint clean.
 - Build: production `next build` passes from an isolated copy on Next 15.5.29.
-- Deploy: frontend on Vercel (team paused 2026-11-21, lifts 2026-12-21); Worker on Cloudflare —
-  several Worker changes still owed a deploy (TODO.md). The user deploys.
+- Deploy: frontend on Vercel (team paused 2026-11-21, lifts 2026-12-21); Worker on Cloudflare,
+  deployed 2026-12-22 (records builder included); `WORKER_PROXY_SECRET` not set yet (TODO.md).
 
 ## Known open issues
 
