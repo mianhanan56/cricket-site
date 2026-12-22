@@ -17,7 +17,8 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 - **Series**: list (status / competition), detail with match cards, points table, leaders, squads,
   stat pages (The Hundred at 5-ball sets).
 - **Players / teams / venues**: profiles; player Form (Recent / By series, live figures every 30s),
-  Career (International / Domestic); directories; rankings (Gender · Format · Ranking).
+  Career (International / Domestic); directories; rankings (Gender · Format · Ranking); batter v
+  bowler matchups (`/players/compare`, derived from ball-by-ball feeds).
 - **Search**: overlay + `/search`; teams, ~14k players, ~1.3k series, abbreviations.
 - **Follows, alerts, notifications**: multi-moment alerts, "Live match" scope, notification centre;
   delivery only while a tab is open (no push server).

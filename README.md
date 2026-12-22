@@ -56,6 +56,7 @@ client bundle, and a production build refuses it.
 | `/teams/[key]` | Worker `/team/matches` + `/series/squads` + `/rankings` + the schedule corpus | ISR 1800s |
 | `/venues/[key]` | the schedule corpus only | ISR 1800s |
 | `/players/[id]` | Worker `/player/overview`; series performance from `/player/matches` | ISR 1h |
+| `/players/compare` | Worker `/player/overview`, `/player/matches`, `/match/commentary`, read in the browser | Static |
 | `/rankings` | Worker `/rankings/players` × 15 lists + `/mapping` | ISR 1h |
 | `/search` | client-side over the match list + `/api/search-index` | 60s corpus cache |
 | `/teams`, `/players` | the live ICC ranking lists (`lib/directory.ts`) | ISR 1h |

@@ -1,0 +1,243 @@
+@use 'component' as *;
+
+.root {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: $space-5;
+
+  @include tablet {
+    gap: $space-6;
+  }
+}
+
+// ---------------------------------------------------------------- Face-off
+
+.faceoff {
+  @include panel;
+  outline: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: stretch;
+  gap: $space-3;
+  padding: $space-5 $space-4;
+
+  // Side by side once a search box has room beside the other.
+  @include sm {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: start;
+    gap: $space-4;
+  }
+
+  @include tablet {
+    gap: $space-6;
+    padding: $space-6 $space-8;
+  }
+}
+
+.side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: $space-2;
+  min-width: 0;
+  text-align: center;
+}
+
+.role {
+  @include eyebrow;
+  color: $signal-text;
+}
+
+.name {
+  max-width: 100%;
+  font-size: $fs-base;
+  font-weight: 700;
+  font-stretch: $stretch-wide;
+  line-height: $leading-snug;
+  color: $text;
+  @include fluid-text;
+  @include focus-ring;
+  @include tap-area;
+
+  &:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  @include tablet {
+    font-size: $fs-lg;
+  }
+}
+
+.meta {
+  display: inline-flex;
+  align-items: center;
+  gap: $space-1-5;
+  font-size: $fs-xs;
+  font-weight: 700;
+  color: $text-2;
+}
+
+.well {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border: 1px dashed $line-3;
+  border-radius: $r-md;
+  color: $text-3;
+
+  @include tablet {
+    width: 80px;
+    height: 80px;
+  }
+}
+
+.problem {
+  font-size: $fs-sm;
+  font-weight: 600;
+  color: $text-2;
+}
+
+.remove {
+  @include icon-button;
+  position: absolute;
+  top: -$space-2;
+  right: -$space-1;
+  width: 32px;
+  height: 32px;
+}
+
+.swap {
+  @include icon-button;
+  justify-self: center;
+  align-self: center;
+  width: 44px;
+  height: 44px;
+  border-radius: $r-pill;
+  // Stacked sides swap top and bottom.
+  rotate: 90deg;
+
+  @include sm {
+    rotate: none;
+  }
+
+  @include motion {
+    transition: transform $dur-3 $ease-snap;
+  }
+
+  &:active:not(:disabled) {
+    transform: rotate(180deg);
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+}
+
+.retry {
+  @include button-secondary;
+  min-height: 32px;
+  padding-inline: $space-2-5;
+  font-size: $fs-xs;
+}
+
+// ---------------------------------------------------------------- Result
+
+.result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: $space-4;
+}
+
+.filter {
+  justify-self: start;
+}
+
+.lead {
+  font-family: $font-display;
+  font-size: $fs-lg;
+  font-weight: 700;
+  line-height: $leading-snug;
+  color: $text;
+  @include fluid-text;
+
+  @include tablet {
+    font-size: $fs-xl;
+  }
+}
+
+.figures {
+  display: grid;
+  gap: $space-2;
+
+  @include tablet {
+    gap: $space-3;
+  }
+}
+
+.progress {
+  font-size: $fs-md;
+  color: $text-2;
+  @include data-num;
+}
+
+.gaps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $space-1 $space-4;
+  font-size: $fs-sm;
+  color: $text-2;
+}
+
+.failed {
+  display: inline-flex;
+  align-items: center;
+  gap: $space-2;
+}
+
+.out {
+  @include chip;
+  color: $wicket;
+  border-color: color-mix(in oklab, var(--wicket) 40%, transparent);
+}
+
+.srOnly {
+  @include visually-hidden;
+}
+
+// ---------------------------------------------------------------- Skeletons
+
+.skPortrait {
+  width: 56px;
+  height: 56px;
+  border-radius: $r-md;
+
+  @include tablet {
+    width: 80px;
+    height: 80px;
+  }
+}
+
+.skPicker {
+  width: 100%;
+  height: 44px;
+  border-radius: $r-sm;
+
+  @include sm {
+    max-width: 360px;
+  }
+}
+
+.skFaceoff {
+  width: 100%;
+  height: 200px;
+  border-radius: $r-md;
+
+  @include tablet {
+    height: 248px;
+  }
+}

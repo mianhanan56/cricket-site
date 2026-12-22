@@ -65,6 +65,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticRoutes: Entry[] = [
     entry('', 1, { changeFrequency: 'always' }),
     ...['/fixtures', '/series', '/teams', '/players'].map((p) => entry(p, 0.8, { changeFrequency: 'daily' })),
+    entry('/players/compare', 0.6, { changeFrequency: 'monthly' }),
     ...allRankingsQueries().map((q) => entry(rankingsPath(q), 0.7, { changeFrequency: 'weekly' })),
     ...['/about', '/privacy'].map((p) => entry(p, 0.3, { changeFrequency: 'yearly' })),
   ];

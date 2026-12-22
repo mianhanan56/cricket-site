@@ -6,6 +6,8 @@ export interface NavLink {
   icon: IconName;
   /** Other path prefixes that light this item. */
   also?: string[];
+  /** Paths under this item that belong to another one. */
+  except?: string[];
 }
 
 export const PRIMARY_NAV: NavLink[] = [
@@ -14,9 +16,11 @@ export const PRIMARY_NAV: NavLink[] = [
   { href: '/rankings', label: 'Rankings', icon: 'rankings' },
   { href: '/fixtures', label: 'Fixtures', icon: 'calendar' },
   { href: '/teams', label: 'Teams', icon: 'teams' },
+  { href: '/players/compare', label: 'Compare', icon: 'compare' },
 ];
 
 export function isActive(pathname: string, link: NavLink): boolean {
   const hit = (p: string) => (p === '/' ? pathname === '/' : pathname === p || pathname.startsWith(`${p}/`));
+  if ((link.except ?? []).some(hit)) return false;
   return hit(link.href) || (link.also ?? []).some(hit);
 }

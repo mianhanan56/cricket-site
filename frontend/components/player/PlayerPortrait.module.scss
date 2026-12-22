@@ -34,6 +34,24 @@
   }
 }
 
+.md {
+  &,
+  &.portrait {
+    width: 56px;
+    height: 56px;
+    border-radius: $r-md;
+
+    @include tablet {
+      width: 80px;
+      height: 80px;
+    }
+  }
+
+  &.fallback {
+    font-size: $fs-lg;
+  }
+}
+
 .sm {
   &,
   &.portrait {

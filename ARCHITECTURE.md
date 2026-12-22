@@ -257,8 +257,21 @@ pair's stand a ball after the wicket.
 
 `/` home · `/fixtures` · `/matches/[id]` · `/series` · `/series/[id]` (tabs incl. stats) ·
 `/series/[id]/stats/[kind]` · `/teams` · `/teams/[key]` · `/venues/[key]` · `/players` ·
-`/players/[id]` · `/rankings` · `/search` · `/insights` · `/automations` · `/my` ·
+`/players/[id]` · `/players/compare` · `/rankings` · `/search` · `/insights` · `/automations` · `/my` ·
 `/api/search-index` · `sitemap.ts` · `robots.ts`. Data source and freshness per page: README table.
+
+`/players/compare` (batter v bowler; `components/player/compare`, `hooks/useMatchup.ts`, rules in
+`lib/matchup.ts`): two players, every ball one bowled to the other. The upstream has no matchup
+endpoint (only the live `pbc` card), so it is derived in the browser: both players' `/player/matches`
+lists (batting for the batter, bowling for the bowler, 4 pages at a time) → matches both played for
+different sides (teammates skipped without a read) → each match's whole feed in one request
+(`/match/commentary?lastDocId=1`, no `inning`) → deliveries with that striker and bowler. Balls
+faced exclude wides; a dismissal is a bowler's wicket on the batter's own ball (run outs excluded).
+Matches with no ball-by-ball feed, or whose feed has no player keys (older ones), are shown as a
+count (user choice). Each side has its own search box, so the slot picked into is the role; Swap
+exchanges them. URL `?bat=&bowl=&format=`; static page, ~10–15s for a pair the first time, cached
+10 min. Reached only from the nav: Compare in the top
+bar and in the phone dock's More sheet (user, 2026-12-21).
 
 News was removed from the site (user, 2026-11-19): no `/news` pages, nav/footer links, home Top stories, team/player/series news, news alerts or `NewsArticle` JSON-LD. Old `/news` URLs 404. The Worker's `/news/*` routes, the `news` host and the `{param}` path placeholders (only news used them) are gone too.
 

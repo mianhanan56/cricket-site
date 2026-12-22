@@ -106,10 +106,22 @@ export function FormBars({
   );
 }
 
-export function MoreToggle({ open, count, onToggle }: { open: boolean; count: number; onToggle: () => void }) {
+export function MoreToggle({
+  open,
+  count,
+  noun = ['innings', 'innings'],
+  onToggle,
+}: {
+  open: boolean;
+  count: number;
+  /** What one row is, singular and plural. */
+  noun?: [string, string];
+  onToggle: () => void;
+}) {
+  const [one, many] = noun;
   return (
     <button type="button" className={styles.more} aria-expanded={open} onClick={onToggle}>
-      {open ? 'Hide innings' : count === 1 ? 'Show the innings' : `Show all ${count} innings`}
+      {open ? `Hide ${many}` : count === 1 ? `Show the ${one}` : `Show all ${count} ${many}`}
       <Icon name="chevronDown" size={17} className={styles.moreIcon} />
     </button>
   );
