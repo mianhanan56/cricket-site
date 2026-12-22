@@ -93,7 +93,8 @@ commands inside `frontend/` or `worker/`.
 - Routes (TTL): `/matches/live` 2s · `/rankings` 1h · `/rankings/players` 1h · `/mapping` 6h ·
   `/fixtures` 5m · `/match/info` 5m · `/match/scorecard` 5s · `/match/commentary` 5s ·
   `/player/overview` 1h · `/player/matches` 1h · `/series/matches` 5m · `/series/table` 5m · `/series/squads` 1h ·
-  `/series/overview` 30s · `/team/matches` 5m. Full detail and wire formats: `worker/README.md`
+  `/series/overview` 30s · `/team/matches` 5m · `/records/top` 1h (GraphQL on `crickapi.com`; a 200
+  carrying `errors`, or no `getFinalData`, is a 502 via the route's `failed` check, never cached). Full detail and wire formats: `worker/README.md`
   and `worker/src/routes.ts`.
 - **Response shapes** (`src/shape.ts`, `src/shapes/*.ts`, 2026-10-28): the upstream's single-letter
   keys are renamed to camelCase (`c1` → `headline`, `t1f` → `team1Key`) and unread fields dropped,
@@ -261,7 +262,7 @@ pair's stand a ball after the wicket.
 `/` home · `/fixtures` · `/matches/[id]` · `/series` · `/series/[id]` (tabs incl. stats) ·
 `/series/[id]/stats/[kind]` · `/teams` · `/teams/[key]` · `/venues/[key]` · `/players` ·
 `/players/[id]` · `/players/compare` · `/rankings` · `/search` · `/insights` · `/automations` · `/my` ·
-`/about` · `/privacy` · `/terms` ·
+`/records/[format]/[type]/[period]` · `/about` · `/privacy` · `/terms` ·
 `/api/search-index` · `sitemap.ts` · `robots.ts`. Data source and freshness per page: README table.
 
 `/players/compare` (batter v bowler; `components/player/compare`, `hooks/useMatchup.ts`, rules in
@@ -278,6 +279,19 @@ exchanges them. URL `?bat=&bowl=&format=`; static page, ~10–15s for a pair the
 bar and in the phone dock's More sheet (user, 2026-12-21).
 
 News was removed from the site (user, 2026-11-19): no `/news` pages, nav/footer links, home Top stories, team/player/series news, news alerts or `NewsArticle` JSON-LD. Old `/news` URLs 404. The Worker's `/news/*` routes, the `news` host and the `{param}` path placeholders (only news used them) are gone too.
+
+## Records
+
+`/records/[format]/[type]/[period]` (2026-12-22): international leaders. `format` all/test/odi/t20i,
+`type` most-runs/-wickets/-hundreds/-fifties/-sixes/-fours, `period` only `all-time` so far (a year
+404s until the year lists exist). Slugs and labels in `lib/records.ts`; `/records`, `/records/:format`
+and `/records/:format/:type` redirect (`next.config.js`). Source: Worker `/records/top`
+(`lib/api/records.ts`), names through `/mapping`. ISR 1h, `generateStaticParams() { return [] }`;
+an outage, an empty first page or a failed name read throws (ISR keeps the last good page) — only the browser's
+"Load more" (`components/records/RecordsTable`, pages 2–10) falls back to keys. Layout shares
+`components/stats/statBoard.module.scss` with `/series/[id]/stats/[kind]`. Nav: top bar, phone
+More sheet, footer. Calendar-year lists are phase 2: a Durable Object that builds year totals
+from every international scorecard (plan in TODO.md).
 
 ## Player series performance
 

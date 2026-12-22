@@ -4,6 +4,7 @@ import { getApiFixtureRange, getApiMatchList, parseScheduledMatchId } from '../l
 import { getRankings } from '../lib/rankings';
 import { rankedDirectory } from '../lib/directory';
 import { allRankingsQueries, rankingsPath } from '../lib/rankingsPages';
+import { RECORD_FORMATS, RECORD_KINDS, recordsPath } from '../lib/records';
 import { SITE_URL as SITE } from '../lib/site';
 
 // Rebuilt hourly: the match and series URL space turns over every few days.
@@ -67,6 +68,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...['/fixtures', '/series', '/teams', '/players'].map((p) => entry(p, 0.8, { changeFrequency: 'daily' })),
     entry('/players/compare', 0.6, { changeFrequency: 'monthly' }),
     ...allRankingsQueries().map((q) => entry(rankingsPath(q), 0.7, { changeFrequency: 'weekly' })),
+    ...RECORD_FORMATS.flatMap((f) =>
+      RECORD_KINDS.map((k) => entry(recordsPath(f.slug, k.slug), 0.6, { changeFrequency: 'weekly' }))
+    ),
     ...['/about', '/privacy', '/terms'].map((p) => entry(p, 0.3, { changeFrequency: 'yearly' })),
   ];
 

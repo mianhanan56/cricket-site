@@ -17,6 +17,7 @@ const COLUMNS: Array<{ title: string; links: Array<{ href: string; label: string
     links: [
       { href: '/series', label: 'Series', docked: true },
       { href: '/rankings', label: 'Rankings', docked: true },
+      { href: '/records', label: 'Records' },
       { href: '/teams', label: 'Teams' },
       { href: '/players', label: 'Players' },
     ],

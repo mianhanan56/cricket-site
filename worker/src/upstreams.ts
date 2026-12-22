@@ -8,6 +8,7 @@
 //   commentaryUrl -> ball-by-ball feeds
 //   newsUrl       -> editorial content (not proxied: the site has no news)
 //   phpBaseUrl    -> the legacy PHP tier; the live match list lives here
+//   (graphql)     -> crickapi.com/graphql, the records query behind their stats page
 //
 // Deliberately absent: cricket-exchange.firebaseio.com. The upstream streams live
 // scores out of a Firebase Realtime Database using credentials embedded in
@@ -20,6 +21,7 @@ export const UPSTREAMS = {
   stats: 'https://stats.crickapi.com',
   content: 'https://content.crickapi.com',
   php: 'https://api.goscorer.com/api/v3',
+  graphql: 'https://crickapi.com',
 } as const;
 
 export type UpstreamName = keyof typeof UPSTREAMS;

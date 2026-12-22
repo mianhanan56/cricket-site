@@ -20,6 +20,7 @@ const DOCK: NavLink[] = [
 const MORE: NavLink[] = [
   { href: '/teams', label: 'Teams', icon: 'teams' },
   { href: '/players', label: 'Players', icon: 'player', except: ['/players/compare'] },
+  { href: '/records', label: 'Records', icon: 'signal' },
   { href: '/players/compare', label: 'Compare', icon: 'compare' },
   { href: '/my', label: 'My Cricket', icon: 'star' },
   { href: '/automations', label: 'Alerts', icon: 'bolt' },

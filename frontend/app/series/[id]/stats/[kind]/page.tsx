@@ -15,7 +15,7 @@ import TeamBadge from '../../../../../components/ui/TeamBadge';
 import EmptyState from '../../../../../components/ui/EmptyState';
 import BackButton from '../../../../../components/ui/BackButton';
 import { PageHeader } from '../../../../../components/ui/Section';
-import styles from './seriesStat.module.scss';
+import styles from '../../../../../components/stats/statBoard.module.scss';
 import { pageMeta } from '@/lib/seo';
 import JsonLd from '@/components/seo/JsonLd';
 import { breadcrumbs } from '@/lib/structuredData';

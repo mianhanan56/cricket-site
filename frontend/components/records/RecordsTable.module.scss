@@ -1,0 +1,10 @@
+@use 'component' as *;
+
+.more {
+  @include button-ghost;
+  width: 100%;
+  min-height: 44px;
+  margin-top: $space-4;
+  border-color: $line;
+  font-size: $fs-sm;
+}

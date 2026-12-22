@@ -1,0 +1,9 @@
+@use 'component' as *;
+
+.filters {
+  display: flex;
+  flex-direction: column;
+  gap: $space-3;
+  margin-bottom: $space-8;
+  min-width: 0;
+}

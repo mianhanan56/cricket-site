@@ -78,3 +78,11 @@ test('an error names the param, never the value sent', () => {
   }
 });
 
+
+test('records take only the types and formats the upstream answers', () => {
+  assert.deepEqual(read('/records/top', ''), { type: 0, format: -1, page: 1 });
+  assert.deepEqual(read('/records/top', 'type=1&format=3&page=10'), { type: 1, format: 3, page: 10 });
+  for (const bad of ['type=5', 'type=x', 'format=4', 'page=0', 'page=11']) {
+    assert.throws(() => read('/records/top', bad), ParamError, bad);
+  }
+});

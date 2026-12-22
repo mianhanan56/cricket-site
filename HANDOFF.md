@@ -23,6 +23,9 @@ the data source "the upstream" — never name it (user rule); only `worker/src` 
   deploy, watch Vercel Usage → Fluid Active CPU for a few days.
 - Owed user actions (TODO.md, High): Worker deploy, `WORKER_PROXY_SECRET`, dashboard rate limits,
   custom domain + Search Console.
+- Records (2026-12-22): all-time lists built and verified against a local Worker; not deployed
+  (the Worker's `/records/top` must ship before the site, and `wrangler` login has expired).
+  Phase 2, calendar years, is the next agreed step (TODO.md).
 - Redesign: home and match centre have had their layout pass; next pages are the user's pick
   (series, fixtures, rankings, teams, players).
 

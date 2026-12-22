@@ -147,6 +147,13 @@ const nextConfig = {
   async headers() {
     return [{ source: '/:path*', headers: SECURITY_HEADERS }];
   },
+  async redirects() {
+    return [
+      { source: '/records', destination: '/records/all/most-runs/all-time', permanent: false },
+      { source: '/records/:format', destination: '/records/:format/most-runs/all-time', permanent: false },
+      { source: '/records/:format/:type', destination: '/records/:format/:type/all-time', permanent: false },
+    ];
+  },
   sassOptions: {
     includePaths: [path.join(__dirname, 'scss')],
   },

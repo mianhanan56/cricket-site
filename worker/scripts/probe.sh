@@ -24,6 +24,7 @@ declare -A BASES=(
   [content]="https://content.crickapi.com"
   [news]="https://crexweb.crickapi.com"
   [php]="https://api.goscorer.com/api/v3"
+  [graphql]="https://crickapi.com"
 )
 
 if [[ $# -lt 2 ]]; then

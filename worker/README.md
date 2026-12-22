@@ -26,7 +26,7 @@ verified by hand against the live hosts. That has consequences:
   are the headers a browser on their own site already sends. If the upstream adds a real
   challenge, the answer is to stop, not to defeat it.
 
-## The five upstreams
+## The upstreams
 
 The upstream does not have one API. Which host serves an endpoint depends on which
 Angular service calls it — the names below are the upstream's own config keys.
@@ -37,6 +37,7 @@ Angular service calls it — the names below are the upstream's own config keys.
 | `stats` | `stats.crickapi.com` | stats and detailed rankings |
 | `content` | `content.crickapi.com` | ball-by-ball commentary |
 | `php` | `api.goscorer.com/api/v3` | legacy PHP tier — the live match list |
+| `graphql` | `crickapi.com/graphql` | the records query behind their stats page |
 
 Guessing wrong gets you `{"error":"Invalid Host header"}`, which is the single
 most confusing failure here: it means wrong *host*, not wrong path.
@@ -62,6 +63,15 @@ cacheable and the frontend stays simple.
 | `/series/squads` | `POST oc /seriesInside/getSqaudForSeriesID` | 1h | `key` — series f_key. Squads by team, players as f_keys |
 | `/series/overview` | `POST stats /series/getSeriesOverview` | 30s | `key` — series f_key. Series overview; `i4` holds the tournament leaders — see below |
 | `/team/matches` | `POST oc /teamInside/getMatchForTeamID` | 5m | `key` — team f_key. The team's fixtures, grouped by series |
+| `/records/top` | `POST graphql /graphql` (`getFinalData`) | 1h | `type` 0 runs 1 wickets 2 50s 3 6s 4 4s 6 100s, `format` -1 all 1 ODI 2 T20I 3 Test, `page` 1–10 — all-time international leaders, 10 a page |
+
+`/records/top` sends one fixed GraphQL query (`RECORDS_QUERY` in `src/routes.ts`); callers only
+pick the variables. GraphQL reports failures as a 200 with `errors` (or with no `getFinalData`), so the route's `failed`
+check turns that into a 502 that is never cached. Type 5 (strike rate) fails upstream with an
+SQL error, and the bowling `inns` and `t` fields are wrong against known careers, so all three
+are left out. The query also filters by series (`sea` = series key, `stid`/`is_t`), team and
+venue; only internationals across all seasons are wired up.
+
 Params are typed and bounded. Unknown params (`utm_source` and friends) are
 dropped rather than rejected, so a decorated URL still hits the same cache
 entry. Bad values get a 400 that names the param, never the value sent:
@@ -474,7 +484,7 @@ unless noted:
 ```
 /fixture/getIV4ForUpcomingMatch  /player/getPlayerMatches
 /live/getMatchMetaData           /player/searchPlayerInningsEntities
-/live/getPreLiveStats            /oc/getTopRecords
+/live/getPreLiveStats            /oc/getTopRecords (not what their stats page uses; see /records/top)
 /getSV3  (php)
 ```
 

@@ -288,6 +288,7 @@
   gap: $space-2-5;
   max-width: 100%;
   font-family: $font-sans;
+  @include tap-area;
   @include focus-ring;
 
   &:hover .playerName {

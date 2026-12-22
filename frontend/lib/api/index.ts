@@ -23,6 +23,8 @@ export { getApiPlayerSeriesPage } from './playerMatches';
 export { getApiSeriesTable } from './standings';
 export { getApiSeriesLeaders } from './leaders';
 export { seriesStatLabel, SERIES_STAT_KINDS, getApiSeriesStatTable, getApiSeriesStatTables } from './statTables';
+export { getApiRecords, RECORD_MAX_PAGE } from './records';
+export type { RecordFormat, RecordKind, RecordPage, RecordRow } from './records';
 export { getApiMatchSeriesSquads, getApiPlayerCatalogue, getApiSeriesSquadTeams, getApiTeamSquad } from './squads';
 export type { PlayerCatalogueRow } from './squads';
 export { attributeResult } from './attribution';

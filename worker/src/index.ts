@@ -262,7 +262,13 @@ function fetchAndStore(
         return { ok: false, status: fresh.status };
       }
 
-      return { ok: true, stored: await store(cacheKey, fresh, route, cache, ctx) };
+      const raw = await fresh.arrayBuffer();
+      if (route.failed && bodyFailed(raw, route.failed)) {
+        console.warn('upstream error in body', { route: route.match, detail: new TextDecoder().decode(raw).slice(0, 300) });
+        return { ok: false, status: 502 };
+      }
+      const contentType = fresh.headers.get('Content-Type') ?? 'application/json';
+      return { ok: true, stored: store(cacheKey, raw, contentType, route, cache, ctx) };
     } catch (err) {
       // status 0 is "never got a reply", which is a 502 rather than a passthrough.
       const timedOut = err instanceof Error && err.name === 'TimeoutError';
@@ -296,15 +302,14 @@ function fetchAndStore(
  * computed from our own clock rather than upstream's Cache-Control. The route's
  * shape is applied first, so the cache holds what callers are sent.
  */
-async function store(
+function store(
   cacheKey: Request,
-  response: Response,
+  raw: ArrayBuffer,
+  contentType: string,
   route: RouteDef,
   cache: Cache,
   ctx: ExecutionContext
-): Promise<StoredBody> {
-  const raw = await response.arrayBuffer();
-  const contentType = response.headers.get('Content-Type') ?? 'application/json';
+): StoredBody {
   const ttl = route.ttl;
   // /mapping is shaped after its merge with the names held in memory (serveMapping).
   const body = route.match === '/mapping' ? raw : shapeBody(raw, SHAPES[route.match]);
@@ -320,6 +325,14 @@ async function store(
   ctx.waitUntil(cache.put(cacheKey, new Response(body, { status: 200, headers })));
 
   return { body, contentType };
+}
+
+function bodyFailed(raw: ArrayBuffer, failed: (body: unknown) => boolean): boolean {
+  try {
+    return failed(JSON.parse(new TextDecoder().decode(raw)));
+  } catch {
+    return true;
+  }
 }
 
 /** The body with its route's shape applied; one that isn't JSON is passed on as sent. */

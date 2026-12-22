@@ -7,6 +7,7 @@ const cache = new Map<string, Response>();
 const pending: Promise<unknown>[] = [];
 let calls: string[] = [];
 let upstream: (url: string) => Response | Promise<Response> = () => Response.json({ a: 1 });
+let lastBody: string | undefined;
 
 Object.assign(globalThis, {
   caches: {
@@ -15,8 +16,9 @@ Object.assign(globalThis, {
       put: async (req: Request, res: Response) => void cache.set(req.url, res.clone()),
     },
   },
-  fetch: async (input: RequestInfo | URL) => {
+  fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
+    lastBody = typeof init?.body === 'string' ? init.body : undefined;
     calls.push(url);
     return upstream(url);
   },
@@ -199,4 +201,51 @@ test('a locked live socket refuses a dial with no origin', async () => {
   const dial = (extra: object) => get('/live', { env: extra, headers: { Upgrade: 'websocket' } });
   assert.equal((await dial({ WORKER_PROXY_SECRET: SECRET })).status, 403);
   assert.equal(await (await dial({})).text(), 'hub');
+});
+
+test('records send the fixed query and come back renamed', async () => {
+  upstream = () =>
+    Response.json({
+      data: { getFinalData: { Bt: [], Bl: [{ w: 800, fk: '6M', mat: 133, avg: 22.7, sr: 55, er: 2.48, f: 67, tm: 'T', t: 45 }] } },
+    });
+  const res = await get('/records/top?type=1&format=3');
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {
+    batting: [],
+    bowling: [{ player: '6M', team: 'T', matches: 133, wickets: 800, average: 22.7, strikeRate: 55, economy: 2.48, fiveWickets: 67 }],
+  });
+  const sent = JSON.parse(lastBody ?? '{}');
+  assert.deepEqual(sent.variables, { type: 1, format: 3, page: 1 });
+  assert.match(sent.query, /^query getFinalData/);
+  assert.ok(calls[0].endsWith('crickapi.com/graphql'));
+});
+
+test('a GraphQL error is an upstream failure and is not cached', async () => {
+  upstream = () => Response.json({ errors: [{ message: "Unknown column 'bat_balls'" }] });
+  const res = await get('/records/top?type=0');
+  assert.equal(res.status, 502);
+  assert.equal(JSON.stringify(await res.json()).includes('bat_balls'), false);
+  await settle();
+  await get('/records/top?type=0');
+  assert.equal(calls.length, 2);
+});
+
+test('a GraphQL answer with no data is a failure, and a refresh that gets one keeps the good list', async () => {
+  const good = { data: { getFinalData: { Bt: [{ runs: 1, fk: 'A' }], Bl: [] } } };
+  upstream = () => Response.json(good);
+  const served = await (await get('/records/top?type=0&format=3')).text();
+  await settle();
+  for (const [url, res] of cache) {
+    const headers = new Headers(res.headers);
+    headers.set('x-worker-age-basis', '0');
+    cache.set(url, new Response(await res.text(), { headers }));
+  }
+
+  for (const bad of [{ data: null }, { data: { getFinalData: null } }, { data: {} }]) {
+    upstream = () => Response.json(bad);
+    assert.equal((await get('/records/top?type=1&format=1')).status, 502, JSON.stringify(bad));
+    await get('/records/top?type=0&format=3');
+    await settle();
+    assert.equal(await (await get('/records/top?type=0&format=3')).text(), served, JSON.stringify(bad));
+  }
 });
