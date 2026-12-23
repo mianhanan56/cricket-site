@@ -7,4 +7,9 @@
   margin-top: $space-4;
   border-color: $line;
   font-size: $fs-sm;
+
+  // Not `disabled` while loading: that drops keyboard focus.
+  &[aria-disabled='true'] {
+    cursor: progress;
+  }
 }

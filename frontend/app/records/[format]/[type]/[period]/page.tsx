@@ -48,6 +48,9 @@ export async function generateMetadata(props: { params: Promise<Params> }) {
   const found = resolve(params);
   if (!found) return { title: 'Records' };
   const { format, kind, period } = found;
+  // The page itself throws when the years can't be read; here a title is enough.
+  const years = period === 'all-time' ? null : await getRecordYears().catch(() => null);
+  if (years && period !== 'all-time' && !years[format.format].includes(period)) return { title: 'Records' };
   const title = titleOf(kind, format, period);
   const when = period === 'all-time' ? 'all-time' : `in ${period}`;
   return pageMeta({

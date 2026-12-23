@@ -27,7 +27,7 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
   delivery only while a tab is open (no push server).
 - **Platform**: light/dark theme, PWA, SEO (canonicals, OG/Twitter, JSON-LD, sitemap ≈1.85k URLs),
   security headers + CSP, static/ISR rendering, WebSocket live hub (Durable Object) with polling fallback.
-  Anti-scraping: Worker locked to the site by `WORKER_PROXY_SECRET` (once deployed with it), AI/scraper
+  Anti-scraping: Worker locked to the site by `WORKER_PROXY_SECRET`, AI/scraper
   crawlers disallowed in `robots.txt`, `/terms` (no automated collection).
 
 ## Health
@@ -35,7 +35,7 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 - Tests: frontend 259 pass (2026-12-22); worker 54 pass. tsc and lint clean.
 - Build: production `next build` passes from an isolated copy on Next 15.5.29.
 - Deploy: frontend on Vercel (team paused 2026-11-21, lifts 2026-12-21); Worker on Cloudflare,
-  deployed 2026-12-22 (records builder included); `WORKER_PROXY_SECRET` not set yet (TODO.md).
+  deployed 2026-12-22 (records builder included); `WORKER_PROXY_SECRET` set 2026-12-23.
 
 ## Known open issues
 

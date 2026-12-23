@@ -21,7 +21,7 @@ the data source "the upstream" — never name it (user rule); only `worker/src` 
 - Vercel paused the team on 2026-11-21 for the Hobby plan's 4h/month Fluid Active CPU; the pause lifts
   2026-12-21. Pages are now static/ISR (ARCHITECTURE › Caching / freshness › Rendering mode). After the
   deploy, watch Vercel Usage → Fluid Active CPU for a few days.
-- Owed user actions (TODO.md, High): `WORKER_PROXY_SECRET`, dashboard rate limits,
+- Owed user actions (TODO.md, High): check the Worker lock from outside, dashboard rate limits,
   custom domain + Search Console.
 - Records (2026-12-22): all-time lists live. Phase 2: the Worker's records builder is deployed and
   filling every year from 1950 (~1.5 days; `/api/worker/records/status`). The site's year pages are
@@ -45,8 +45,8 @@ cd frontend && npm run check:live               # audits today's live feed (netw
 - No root package.json; the README's `--workspace` commands don't work from root.
 - Env vars are optional (`NEXT_PUBLIC_WORKER_URL`, `NEXT_PUBLIC_SITE_URL`, `GEMINI_API_KEY`,
   `WORKER_PROXY_SECRET`). Never put a localhost Worker URL in `.env.local` — production builds throw on it.
-- Once the deployed Worker has `WORKER_PROXY_SECRET` it is locked to the site: local `npm run dev`
-  (and `npm run check:live`) against it needs the same value in `frontend/.env.local`. Rollout: Vercel secret + site redeploy
+- The deployed Worker has `WORKER_PROXY_SECRET` (since 2026-12-23), so it is locked to the site: local `npm run dev`
+  (and `npm run check:live`) against it needs the same value in `frontend/.env` or `.env.local`. Rollout: Vercel secret + site redeploy
   first, then the Worker (`worker/README.md`).
 
 ## Gotchas

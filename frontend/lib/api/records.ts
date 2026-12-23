@@ -134,6 +134,7 @@ function toBowling(r: ApiRecordBowling): RecordBowling {
 }
 
 const thisYear = () => new Date().getUTCFullYear();
+const NAME_RETRY_MS = 600;
 
 /** One page (10 players) of a list. Throws when the Worker can't answer. */
 export async function getApiRecords(
@@ -156,14 +157,18 @@ export async function getApiRecords(
     .filter(({ r }) => typeof r?.player === 'string' && r.player);
 
   // On the server a failed name read fails the render, so ISR keeps the last good page rather
-  // than caching keys for an hour; in the browser ("Load more") the keys stand in.
-  const names: NameCache | null = await resolveKeys(
-    { p: lines.map(({ r }) => r.player), t: lines.map(({ r }) => r.team).filter(Boolean) },
-    opts
-  ).catch((err: unknown) => {
-    if (typeof window === 'undefined') throw err;
-    return null;
-  });
+  // than caching keys for an hour; in the browser ("Load more") the keys stand in. One retry
+  // first: the read sometimes misses for a moment upstream, and that alone took the page down.
+  const keys = { p: lines.map(({ r }) => r.player), t: lines.map(({ r }) => r.team).filter(Boolean) };
+  const names: NameCache | null = await resolveKeys(keys, opts)
+    .catch(async () => {
+      await new Promise((r) => setTimeout(r, NAME_RETRY_MS));
+      return resolveKeys(keys, opts);
+    })
+    .catch((err: unknown) => {
+      if (typeof window === 'undefined') throw err;
+      return null;
+    });
 
   const rows = lines.map(({ r, rank }): RecordRow => {
     const batting = kind === 'WICKETS' ? null : toBatting(r as ApiRecordBatting);

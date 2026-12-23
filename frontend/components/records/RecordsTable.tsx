@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { getApiRecords, type RecordFormat, type RecordKind, type RecordPage, type RecordPeriod } from '@/lib/api';
 import { ON_INTENT } from '@/lib/intentPrefetch';
@@ -14,6 +14,20 @@ const BATTING = ['Mat', 'Inns', 'Runs', 'HS', 'Avg', 'SR', '100s', '50s', '4s', 
 const BOWLING = ['Mat', 'Wkts', 'Avg', 'Econ', 'SR', '5w'] as const;
 // Year lists also carry each bowler's best innings.
 const BOWLING_YEAR = [...BOWLING, 'BBI'] as const;
+
+// Loaded rows live only in this component, so Back from a player would drop them.
+// They're kept per tab and put back only on a Back/Forward to this page, once.
+let popped: { path: string; at: number } | null = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', () => (popped = { path: location.pathname, at: Date.now() }));
+}
+
+interface Saved {
+  rows: RecordPage['rows'];
+  hasMore: boolean;
+  nextPage: number;
+  y: number;
+}
 
 interface Props {
   kind: RecordKind;
@@ -29,12 +43,67 @@ export default function RecordsTable({ kind, format, period, head, label, initia
   const [rows, setRows] = useState(initial.rows);
   const [hasMore, setHasMore] = useState(initial.hasMore);
   const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const [nextPage, setNextPage] = useState(2);
+  const [focusRow, setFocusRow] = useState<number | null>(null);
+  const [restoreY, setRestoreY] = useState<number | null>(null);
+  const body = useRef<HTMLTableSectionElement>(null);
+  const saveKey = `records:${format}:${kind}:${period}`;
 
   const bowling = period === 'all-time' ? BOWLING : BOWLING_YEAR;
   const columns = (kind === 'WICKETS' ? bowling : BATTING).filter((c) => c !== head);
-  const [nextPage, setNextPage] = useState(2);
 
-  const loadMore = async () => {
+  useEffect(() => {
+    const back = popped?.path === location.pathname && Date.now() - popped.at < 5000;
+    popped = null;
+    let saved: Saved | null = null;
+    try {
+      if (back) saved = JSON.parse(sessionStorage.getItem(saveKey) ?? 'null') as Saved | null;
+      sessionStorage.removeItem(saveKey);
+    } catch {
+      return;
+    }
+    if (!saved || saved.rows.length <= initial.rows.length) return;
+    setRows(saved.rows);
+    setHasMore(saved.hasMore);
+    setNextPage(saved.nextPage);
+    setRestoreY(saved.y);
+  }, [saveKey, initial.rows.length]);
+
+  // Once the restored rows are in the page; before, the scroll is clamped to the first ten.
+  useEffect(() => {
+    if (restoreY !== null) window.scrollTo(0, restoreY);
+  }, [restoreY]);
+
+  useEffect(() => {
+    if (focusRow === null) return;
+    const all = body.current?.rows;
+    // Past the end when every row of the last page was a repeat.
+    all?.[Math.min(focusRow, all.length - 1)]?.querySelector('a')?.focus();
+    setFocusRow(null);
+  }, [focusRow]);
+
+  // Any link out (a player, the switches, the header) saves the list as it stands.
+  const save = useRef(() => {});
+  save.current = () => {
+    if (rows.length <= initial.rows.length) return;
+    try {
+      sessionStorage.setItem(saveKey, JSON.stringify({ rows, hasMore, nextPage, y: window.scrollY } satisfies Saved));
+    } catch {
+      // Storage full or blocked: Back just shows the first page.
+    }
+  };
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest('a[href]')) save.current();
+    };
+    document.addEventListener('click', onClick, true);
+    return () => document.removeEventListener('click', onClick, true);
+  }, []);
+
+  const loadMore = async (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (state === 'loading') return;
+    const hadFocus = document.activeElement === e.currentTarget;
+    const from = rows.length;
     setState('loading');
     try {
       const page = await getApiRecords(kind, format, nextPage, {}, period);
@@ -42,6 +111,8 @@ export default function RecordsTable({ kind, format, period, head, label, initia
       setHasMore(page.hasMore);
       setNextPage((n) => n + 1);
       setState('idle');
+      // The button goes with the last page, and focus would fall to the top of the document.
+      if (hadFocus && !page.hasMore) setFocusRow(from);
     } catch {
       setState('failed');
     }
@@ -70,7 +141,7 @@ export default function RecordsTable({ kind, format, period, head, label, initia
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody ref={body}>
             {rows.map((row) => {
               const cells = recordCells(row);
               return (
@@ -95,7 +166,7 @@ export default function RecordsTable({ kind, format, period, head, label, initia
       </TableScroll>
 
       {hasMore && (
-        <button type="button" className={styles.more} onClick={loadMore} disabled={state === 'loading'}>
+        <button type="button" className={styles.more} onClick={loadMore} aria-disabled={state === 'loading'}>
           {state === 'loading' ? 'Loading…' : state === 'failed' ? 'Couldn’t load — try again' : 'Load more'}
         </button>
       )}
