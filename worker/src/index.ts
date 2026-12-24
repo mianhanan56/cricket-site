@@ -3,6 +3,7 @@
 // No bot-protection circumvention: if the upstream adds a challenge, stop (README).
 // With WORKER_PROXY_SECRET set, data routes answer only the site (its proxy and its renders).
 
+import { POLL_ADDRESS_HEADER } from './live';
 import { UPSTREAMS } from './upstreams';
 import { fetchUpstream, UPSTREAM_TIMEOUT_MS } from './upstream';
 import { merge, remember, splitKnown, type Mapping } from './names';
@@ -82,15 +83,16 @@ export default {
     }
     // WebSockets skip CORS, so the origin allowlist is enforced here by hand.
     if (url.pathname === '/live') {
+      const hub = env.LIVE_HUB.get(env.LIVE_HUB.idFromName('live'));
       if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
-        return json({ error: 'Expected a WebSocket upgrade' }, 426, cors);
+        return longPoll(request, env, hub, bucket.key, cors);
       }
       const origin = request.headers.get('Origin');
       // Browsers always send Origin on a socket; once locked to the site, a dial without one is a script.
       if (origin ? !originAllowed(origin, env, url) : Boolean(env.WORKER_PROXY_SECRET)) {
         return json({ error: 'Origin not allowed' }, 403, cors);
       }
-      return env.LIVE_HUB.get(env.LIVE_HUB.idFromName('live')).fetch(request);
+      return hub.fetch(request);
     }
 
     if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -130,6 +132,24 @@ export default {
     ctx.waitUntil(builder(env).fetch('https://records/kick').then(() => undefined));
   },
 } satisfies ExportedHandler<Env>;
+
+/** `/live` without an upgrade: the hub holds the request until something changes (src/live.ts). */
+async function longPoll(request: Request, env: Env, hub: DurableObjectStub, address: string, cors: Headers): Promise<Response> {
+  if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405, cors);
+  if (env.WORKER_PROXY_SECRET && !fromSite(request, env)) return json({ error: 'Forbidden' }, 403, cors);
+  try {
+    const res = await hub.fetch(request.url, { headers: { [POLL_ADDRESS_HEADER]: address } });
+    const headers = new Headers(cors);
+    headers.set('Content-Type', 'application/json');
+    headers.set('Cache-Control', 'no-store');
+    const retry = res.headers.get('Retry-After');
+    if (retry) headers.set('Retry-After', retry);
+    return new Response(res.body, { status: res.status, headers });
+  } catch (err) {
+    console.warn('live hub unreachable', String(err));
+    return json({ error: 'Live updates unavailable' }, 502, cors);
+  }
+}
 
 const builder = (env: Env) => env.RECORDS_BUILDER.get(env.RECORDS_BUILDER.idFromName('records'));
 

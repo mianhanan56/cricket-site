@@ -109,10 +109,8 @@ export const ROUTES: RouteDef[] = [
     base: 'php',
     path: '/getLiveMatches',
     method: 'GET',
-    // 2s, matched to the frontend poll interval. These two numbers must move
-    // together — a longer TTL here caps freshness no matter how often the
-    // client asks. Still collapses traffic hard: any number of viewers cost at
-    // most 30 upstream calls a minute between them.
+    // 2s, matched to the live hub's fast cadence (src/live.ts), so a page that opens on
+    // this route starts no further behind than one the hub is feeding.
     ttl: 2,
     note: 'All matches, keyed by match id',
   },

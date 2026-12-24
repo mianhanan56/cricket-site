@@ -25,7 +25,7 @@ import styles from './LiveHero.module.scss';
 import { venueText } from '@/lib/venue';
 import { matchFormat } from '@/lib/seriesFormat';
 
-const HERO_INTERVAL_MS = 5_000;
+const HERO_INTERVAL_MS = 10_000;
 
 function opponentLine(match: Match, team: Team): string | null {
   const s = formatTeamScore(inningsFor(match, team), match.format === 'TEST');

@@ -203,6 +203,14 @@ test('a locked live socket refuses a dial with no origin', async () => {
   assert.equal(await (await dial({})).text(), 'hub');
 });
 
+test('a plain GET on /live is the long poll, and is locked like the data routes', async () => {
+  const locked = { WORKER_PROXY_SECRET: SECRET };
+  assert.equal((await get('/live?topics=matches', { env: locked, headers: { Origin: SITE } })).status, 403);
+  const res = await get('/live?topics=matches', { env: locked, headers: { 'x-pulse-proxy-secret': SECRET } });
+  assert.equal(await res.text(), 'hub');
+  assert.equal(res.headers.get('Cache-Control'), 'no-store');
+});
+
 test('records send the fixed query and come back renamed', async () => {
   upstream = () =>
     Response.json({

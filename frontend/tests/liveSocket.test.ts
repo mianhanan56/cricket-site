@@ -69,4 +69,81 @@ describe('live socket', () => {
     offChange();
     mock.timers.tick(60_000);
   });
+
+  it('long-polls the hub while the socket hangs, and hands back once it opens', async () => {
+    const { isTopicLive, subscribeLive } = await import('../lib/live/socket');
+    const asked: URLSearchParams[] = [];
+    let answer: (frames: object[]) => void = noop;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = ((url: string, init: RequestInit) => {
+      asked.push(new URL(url, 'http://x').searchParams);
+      return new Promise((resolve, reject) => {
+        answer = (frames) => resolve(Response.json({ frames }));
+        init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+    }) as typeof fetch;
+    const turn = async () => {
+      for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+    };
+    const update = (seq: number) => ({ type: 'card:update', topic: 'card:B2', epoch: 'e', seq, ts: 0, data: [] });
+    const stale = { type: 'topic:stale', topic: 'card:B2', epoch: 'e', ts: 0 };
+
+    const seqs: number[] = [];
+    const off = subscribeLive('card:B2', (frame) => seqs.push(frame.seq));
+    const ws = FakeSocket.last!;
+    assert.equal(asked.length, 0);
+    mock.timers.tick(3_000);
+    assert.equal(asked[0].get('topics'), 'card:B2');
+
+    answer([update(5)]);
+    await turn();
+    assert.equal(isTopicLive('card:B2'), true);
+    mock.timers.tick(1_000);
+    assert.equal(asked[1].get('topics'), 'card:B2@5');
+    assert.equal(asked[1].get('epoch'), 'e');
+
+    // A stale topic falls back, but is still asked for by seq: asking for it whole would never be held.
+    answer([stale]);
+    await turn();
+    assert.equal(isTopicLive('card:B2'), false);
+    mock.timers.tick(1_000);
+    assert.equal(asked[2].get('topics'), 'card:B2@5');
+    answer([update(6)]);
+    await turn();
+    assert.equal(isTopicLive('card:B2'), true);
+    mock.timers.tick(1_000);
+    assert.equal(asked.length, 4);
+
+    // The hub restarts and can't serve the first topic: the next poll follows the new hub, so it can be held.
+    const offList = subscribeLive('matches', noop);
+    mock.timers.tick(0);
+    answer([{ type: 'matches:snapshot', topic: 'matches', epoch: 'new', seq: 1, ts: 0, data: {} }]);
+    await turn();
+    assert.equal(isTopicLive('card:B2'), false);
+    mock.timers.tick(1_000);
+    assert.equal(asked.at(-1)!.get('epoch'), 'new');
+    assert.equal(asked.at(-1)!.get('topics'), 'card:B2,matches@1');
+    answer([{ ...update(7), epoch: 'new' }]);
+    await turn();
+    mock.timers.tick(1_000);
+    const before = asked.length;
+
+    // The socket takes over the card but never delivers the list.
+    ws.open();
+    await turn();
+    assert.equal(isTopicLive('card:B2'), true);
+    assert.equal(isTopicLive('matches'), true);
+    ws.deliver({ ...update(8), epoch: 'new' });
+    mock.timers.tick(5_000);
+    assert.equal(isTopicLive('card:B2'), true);
+    assert.equal(isTopicLive('matches'), false);
+    offList();
+    mock.timers.tick(20_000);
+    assert.equal(asked.length, before);
+    assert.deepEqual(seqs, [5, 6, 7, 8]);
+
+    off();
+    mock.timers.tick(60_000);
+    globalThis.fetch = realFetch;
+  });
 });

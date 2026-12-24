@@ -14,7 +14,7 @@ Worker.
 | Frontend   | Next.js 15 (App Router) · TypeScript · SCSS Modules |
 | Data       | Cloudflare Workers fronting the upstream                |
 | Cache      | Cloudflare edge cache · Next.js ISR                 |
-| Live       | Durable Object WebSocket hub, HTTP polling fallback |
+| Live       | Durable Object WebSocket hub, long polling fallback |
 
 ## Structure
 
@@ -109,7 +109,7 @@ All optional — every one has a working default.
 | -------- | ----------- |
 | `NEXT_PUBLIC_WORKER_URL` | Worker base URL. Defaults to the deployed one. |
 | `NEXT_PUBLIC_SITE_URL` | Canonical site URL for metadata, `robots.txt` and `sitemap.xml`. Falls back to Vercel's production domain, then localhost. |
-| `NEXT_PUBLIC_LIVE_WS` | Set to `off` to disable the live WebSocket (polling only). |
+| `NEXT_PUBLIC_LIVE_WS` | Set to `off` to disable the live WebSocket and long poll (plain polling only). |
 | `NEXT_PUBLIC_LIVE_WS_URL` | Live hub URL. Defaults to the Worker's `/live`. |
 
 ## Rankings

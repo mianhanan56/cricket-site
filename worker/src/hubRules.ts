@@ -14,6 +14,16 @@ export const MAX_MESSAGES_PER_WINDOW = 40;
 /** A socket that subscribed to nothing for this long gives up its slot when the hub is full. */
 export const IDLE_SOCKET_MS = 60_000;
 
+/** A long poll with nothing new is answered empty after this; well under the site proxy's 120s. */
+export const POLL_HOLD_MS = 25_000;
+/** Score, card and feed change within moments of each other; waiting this long sends them together. */
+export const POLL_SETTLE_MS = 300;
+/** How long a polled topic keeps refreshing after its last request, which spans the gap between two. */
+export const POLL_LEASE_MS = POLL_HOLD_MS + 30_000;
+export const MAX_POLLS = 5_000;
+// Looser than sockets: a reader who navigates leaves a poll behind until its hold runs out.
+export const MAX_POLLS_PER_ADDRESS = 300;
+
 const MAX_TOPICS_PER_MESSAGE = 100;
 
 export type Kind = 'matches' | 'card' | 'feed';
@@ -63,6 +73,19 @@ export function admit(
     added.push(name);
   }
   return added;
+}
+
+/**
+ * A long poll's query: `topics=matches@812,card:13Q6` is each topic with the seq held (none: send
+ * everything), and `epoch` is the hub those seqs came from. Null when no topic is well-formed.
+ */
+export function parsePoll(params: URLSearchParams): { epoch: string; held: Map<string, number> } | null {
+  const held = new Map<string, number>();
+  for (const item of (params.get('topics') ?? '').split(',').slice(0, MAX_TOPICS_PER_SOCKET)) {
+    const [topic, seq = '0', extra] = item.split('@');
+    if (parseTopic(topic) && extra === undefined && /^\d{1,15}$/.test(seq)) held.set(topic, Number(seq));
+  }
+  return held.size ? { epoch: params.get('epoch') ?? '', held } : null;
 }
 
 /** Counts a message against the socket's window; false once it is over the rate. */

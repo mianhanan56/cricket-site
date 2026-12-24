@@ -3,6 +3,8 @@
 //   matches      snapshot, then per-match diffs of /matches/live
 //   card:<key>   the whole /match/scorecard body, when it changes
 //   feed:<key>   the newest /match/commentary page, when it changes
+// A plain GET is the long poll for readers whose network blocks sockets: the same frames,
+// held back until one of the topics it names moves past the seq it holds.
 // Frames carry the hub's `epoch` and a `seq` that only rises; a diff also names
 // the `prev` seq it follows, so a client can tell when one went missing.
 
@@ -11,10 +13,16 @@ import {
   admit,
   isIdle,
   MAX_MESSAGE_CHARS,
+  MAX_POLLS,
+  MAX_POLLS_PER_ADDRESS,
   MAX_SOCKETS,
   MAX_SOCKETS_PER_ADDRESS,
   MAX_TOPICS,
+  parsePoll,
   parseTopic,
+  POLL_HOLD_MS,
+  POLL_LEASE_MS,
+  POLL_SETTLE_MS,
   withinMessageRate,
   type Attachment,
   type Kind,
@@ -24,6 +32,8 @@ import { SHAPES } from './shapes';
 import { READ_DEADLINE_MS, readUpstreamJson } from './upstream';
 
 const PROTOCOL = 1;
+/** The reader's address on a long poll, set by the Worker (src/index.ts), never by the caller. */
+export const POLL_ADDRESS_HEADER = 'x-hub-address';
 // How long the hub trusts its copy of which matches exist before asking again.
 const KNOWN_TTL_MS = 60_000;
 const KNOWN_RETRY_MS = 5_000;
@@ -57,6 +67,19 @@ interface TopicState {
   refreshing: boolean;
   /** A `topic:stale` frame went out and no update has followed it yet. */
   stale: boolean;
+  /** Long polls want this topic until then. */
+  leasedUntil: number;
+  /** The first body's seq. A long poll holding an older one needs the whole body. */
+  floor: number;
+  /** matches: the seq each match last changed at, and was removed at. */
+  changedAt: Map<string, number>;
+  removedAt: Map<string, number>;
+}
+
+interface Waiter {
+  address: string;
+  held: Map<string, number>;
+  answer: () => void;
 }
 
 function newTopic(kind: Kind, key: string): TopicState {
@@ -72,6 +95,10 @@ function newTopic(kind: Kind, key: string): TopicState {
     failures: 0,
     refreshing: false,
     stale: false,
+    leasedUntil: 0,
+    floor: 0,
+    changedAt: new Map(),
+    removedAt: new Map(),
   };
 }
 
@@ -97,6 +124,10 @@ export class LiveHub extends DurableObject<unknown> {
   private known = new Set<string>();
   private knownAt = 0;
   private knownRead: Promise<void> | null = null;
+  private readonly waiters = new Set<Waiter>();
+  /** Topics that moved since the waiters were last answered. */
+  private readonly moved = new Set<string>();
+  private settling: ReturnType<typeof setTimeout> | null = null;
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env);
@@ -106,7 +137,7 @@ export class LiveHub extends DurableObject<unknown> {
 
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
-      return new Response('Expected a WebSocket upgrade', { status: 426 });
+      return this.poll(request);
     }
     const address = `ip:${request.headers.get('CF-Connecting-IP') ?? 'unknown'}`;
     if (this.full(address)) {
@@ -119,6 +150,89 @@ export class LiveHub extends DurableObject<unknown> {
     server.serializeAttachment({ topics: [], at: Date.now() } satisfies Attachment);
     server.send(JSON.stringify({ type: 'hello', v: PROTOCOL, epoch: this.epoch, ts: Date.now() }));
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private async poll(request: Request): Promise<Response> {
+    const asked = parsePoll(new URL(request.url).searchParams);
+    if (!asked) return Response.json({ error: 'No valid topics' }, { status: 400 });
+    const startedAt = Date.now();
+
+    const address = request.headers.get(POLL_ADDRESS_HEADER) ?? 'unknown';
+    const busy = () =>
+      this.waiters.size >= MAX_POLLS || [...this.waiters].filter((w) => w.address === address).length >= MAX_POLLS_PER_ADDRESS;
+    const refuse = () => Response.json({ error: 'Too many connections' }, { status: 503, headers: { 'Retry-After': '60' } });
+    if (busy()) return refuse();
+
+    if ([...asked.held.keys()].some((t) => t !== 'matches')) await this.readKnown();
+    const topics = admit([...asked.held.keys()], new Set(), this.topics, (key) => this.mayFollow(key));
+    const tracked = this.track(topics);
+    // Before the await: an alarm run during it drops a topic nobody holds.
+    const lease = Date.now() + POLL_LEASE_MS;
+    for (const t of topics) this.topics.get(t)!.leasedUntil = lease;
+    await tracked;
+
+    const sameHub = asked.epoch === this.epoch;
+    const held = new Map(topics.map((t) => [t, sameHub ? asked.held.get(t)! : 0]));
+    const behind = topics.some((t) => held.get(t)! < this.topics.get(t)!.seq);
+    if (!behind) {
+      if (busy()) return refuse();
+      await new Promise<void>((resolve) => {
+        const waiter: Waiter = {
+          address,
+          held,
+          answer: () => {
+            clearTimeout(timer);
+            this.waiters.delete(waiter);
+            resolve();
+          },
+        };
+        const timer = setTimeout(waiter.answer, Math.max(0, POLL_HOLD_MS - (Date.now() - startedAt)));
+        this.waiters.add(waiter);
+      });
+    }
+    return Response.json({ frames: this.framesSince(held) });
+  }
+
+  /** A match in the current list, or one that has left it while the hub still follows it. */
+  private mayFollow(key: string): boolean {
+    return this.known.has(key) || this.topics.has(`card:${key}`) || this.topics.has(`feed:${key}`);
+  }
+
+  private framesSince(held: Map<string, number>): Record<string, unknown>[] {
+    const frames: Record<string, unknown>[] = [];
+    for (const [topic, seq] of held) {
+      const state = this.topics.get(topic);
+      if (!state) continue;
+      if (seq < state.seq) frames.push(this.frameSince(topic, state, seq));
+      if (state.stale) frames.push(this.staleFrame(topic));
+    }
+    return frames;
+  }
+
+  /** One frame from `seq` to now, however many updates that spans. */
+  private frameSince(topic: string, state: TopicState, seq: number): Record<string, unknown> {
+    if (state.kind !== 'matches' || seq < state.floor) return this.snapshotOf(topic, state);
+    const body = state.body as Record<string, unknown>;
+    const changed: Record<string, unknown> = {};
+    for (const [id, at] of state.changedAt) if (at > seq) changed[id] = body[id];
+    const removed = [...state.removedAt].filter(([, at]) => at > seq).map(([id]) => id);
+    return this.diffOf(topic, state, seq, changed, removed);
+  }
+
+  /** Answers the long polls waiting on `topic`, once the round's other changes have had time to land. */
+  private wake(topic: string): void {
+    if (!this.waiters.size) return;
+    this.moved.add(topic);
+    this.settling ??= setTimeout(() => {
+      this.settling = null;
+      const moved = [...this.moved];
+      this.moved.clear();
+      const news = (w: Waiter, t: string) => {
+        const state = this.topics.get(t);
+        return Boolean(state && w.held.has(t) && (state.stale || w.held.get(t)! < state.seq));
+      };
+      for (const w of [...this.waiters]) if (moved.some((t) => news(w, t))) w.answer();
+    }, POLL_SETTLE_MS);
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
@@ -151,23 +265,28 @@ export class LiveHub extends DurableObject<unknown> {
       return;
     }
 
-    const added = admit(asked, current, this.topics, (key) => this.known.has(key));
+    const added = admit(asked, current, this.topics, (key) => this.mayFollow(key));
     for (const t of added) current.add(t);
     ws.serializeAttachment({ ...attachment, topics: [...current] } satisfies Attachment);
 
-    let fetchNow = false;
     for (const topic of added) {
       const state = this.topics.get(topic);
       if (state && state.body !== null) this.send(ws, this.snapshotOf(topic, state));
       if (state?.stale) this.send(ws, this.staleFrame(topic));
-      if (!state) {
-        const { kind, key } = parseTopic(topic)!;
-        this.topics.set(topic, newTopic(kind, key));
-        fetchNow = true;
-      }
     }
-    if (fetchNow) await this.armAlarm(Date.now());
-    else await this.armAlarm(Date.now() + FAST_MS);
+    await this.track(added);
+  }
+
+  /** Starts refreshing the topics the hub isn't already, and makes sure the alarm is running. */
+  private async track(topics: string[]): Promise<void> {
+    let fetchNow = false;
+    for (const topic of topics) {
+      if (this.topics.has(topic)) continue;
+      const { kind, key } = parseTopic(topic)!;
+      this.topics.set(topic, newTopic(kind, key));
+      fetchNow = true;
+    }
+    await this.armAlarm(Date.now() + (fetchNow ? 0 : FAST_MS));
   }
 
   async webSocketClose(ws: WebSocket, code: number): Promise<void> {
@@ -183,13 +302,15 @@ export class LiveHub extends DurableObject<unknown> {
     for (const ws of this.ctx.getWebSockets()) {
       for (const t of (ws.deserializeAttachment() as Attachment | null)?.topics ?? []) wanted.add(t);
     }
-    for (const topic of this.topics.keys()) if (!wanted.has(topic)) this.topics.delete(topic);
-    if (!wanted.size) {
+    const now = Date.now();
+    for (const [topic, state] of this.topics) {
+      if (!wanted.has(topic) && state.leasedUntil <= now) this.topics.delete(topic);
+    }
+    if (!wanted.size && !this.topics.size) {
       await this.ctx.storage.deleteAlarm();
       return;
     }
 
-    const now = Date.now();
     for (const topic of wanted) {
       if (this.topics.has(topic)) continue;
       // Attachments outlive deploys; one written by an older topic format is skipped, not fatal.
@@ -288,6 +409,7 @@ export class LiveHub extends DurableObject<unknown> {
       if (state.failures >= STALE_AFTER_FAILURES && !state.stale) {
         state.stale = true;
         this.broadcast(topic, this.staleFrame(topic));
+        this.wake(topic);
       }
       return;
     }
@@ -310,22 +432,20 @@ export class LiveHub extends DurableObject<unknown> {
 
       state.body = body;
       state.hash = next;
-      if (first) {
-        state.seq = ++this.seq;
-        this.broadcast(topic, this.snapshotOf(topic, state));
-      } else if (Object.keys(changed).length || removed.length) {
+      if (first || Object.keys(changed).length || removed.length) {
         const prevSeq = state.seq;
         state.seq = ++this.seq;
-        this.broadcast(topic, {
-          type: 'matches:update',
-          topic,
-          epoch: this.epoch,
-          seq: state.seq,
-          prev: prevSeq,
-          ts: state.fetchedAt,
-          changed,
-          removed,
-        });
+        state.floor ||= state.seq;
+        for (const id of Object.keys(changed)) {
+          state.changedAt.set(id, state.seq);
+          state.removedAt.delete(id);
+        }
+        for (const id of removed) {
+          state.changedAt.delete(id);
+          state.removedAt.set(id, state.seq);
+        }
+        this.broadcast(topic, first ? this.snapshotOf(topic, state) : this.diffOf(topic, state, prevSeq, changed, removed));
+        this.wake(topic);
       }
       state.unchanged = first || Object.keys(changed).length || removed.length ? 0 : state.unchanged + 1;
     } else {
@@ -336,6 +456,7 @@ export class LiveHub extends DurableObject<unknown> {
       if (!same || first) {
         state.seq = ++this.seq;
         this.broadcast(topic, this.snapshotOf(topic, state));
+        this.wake(topic);
       }
       state.unchanged = same ? state.unchanged + 1 : 0;
     }
@@ -347,6 +468,16 @@ export class LiveHub extends DurableObject<unknown> {
     const base = { topic, epoch: this.epoch, seq: state.seq, ts: state.fetchedAt };
     if (state.kind === 'matches') return { type: 'matches:snapshot', ...base, data: state.body };
     return { type: `${state.kind}:update`, ...base, matchId: state.key, data: state.body };
+  }
+
+  private diffOf(
+    topic: string,
+    state: TopicState,
+    prev: number,
+    changed: Record<string, unknown>,
+    removed: string[]
+  ): Record<string, unknown> {
+    return { type: 'matches:update', topic, epoch: this.epoch, seq: state.seq, prev, ts: state.fetchedAt, changed, removed };
   }
 
   private staleFrame(topic: string): Record<string, unknown> {

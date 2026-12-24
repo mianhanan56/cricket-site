@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { MAX_POLLS_PER_ADDRESS } from '../src/hubRules';
 import { LiveHub, MAX_REFRESHES_PER_ALARM } from '../src/live';
 import { READ_DEADLINE_MS } from '../src/upstream';
 
@@ -135,4 +136,79 @@ test('a failing topic tells its subscribers it is stale, and its next update mar
   mock.timers.tick(60_000);
   await live.alarm();
   assert.equal(reader.sent.length, 3);
+});
+
+const poll = (live: LiveHub, query: string, address = '1.1.1.1') =>
+  live.fetch(new Request(`https://hub/live?${query}`, { headers: { 'x-hub-address': address } }) as never);
+type Frame = { type: string; epoch: string; seq: number; prev?: number; changed?: object; removed?: string[]; data?: object };
+const framesOf = async (res: Response) => ((await res.json()) as { frames: Frame[] }).frames;
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await turn();
+};
+
+test('a plain GET is held until a topic moves, then gets only what it missed', async () => {
+  const list = (body: object) => (upstream = () => Response.json(body));
+  list({ AAA1: { a: 'one' }, BBB2: { a: 'two' }, CCC3: { a: 'three' } });
+  const live = hub();
+
+  const first = poll(live, 'topics=matches');
+  await settle();
+  assert.ok(alarmAt !== null);
+  await live.alarm();
+  mock.timers.tick(300);
+  const [snapshot] = await framesOf(await first);
+  assert.equal(snapshot.type, 'matches:snapshot');
+  assert.deepEqual(Object.keys(snapshot.data!), ['AAA1', 'BBB2', 'CCC3']);
+
+  // Two updates with nobody waiting: the next poll gets both in one diff, straight away.
+  list({ AAA1: { a: 'ONE' }, BBB2: { a: 'two' }, CCC3: { a: 'three' } });
+  mock.timers.tick(2_000);
+  await live.alarm();
+  list({ AAA1: { a: 'ONE' }, BBB2: { a: 'TWO' } });
+  mock.timers.tick(2_000);
+  await live.alarm();
+  const [diff] = await framesOf(await poll(live, `epoch=${snapshot.epoch}&topics=matches@${snapshot.seq}`));
+  assert.equal(diff.type, 'matches:update');
+  assert.equal(diff.prev, snapshot.seq);
+  assert.deepEqual(Object.keys(diff.changed!).sort(), ['AAA1', 'BBB2']);
+  assert.deepEqual(diff.removed, ['CCC3']);
+
+  // Up to date: held, and empty once the hold runs out.
+  let done = false;
+  const held = poll(live, `epoch=${diff.epoch}&topics=matches@${diff.seq}`).then((r) => ((done = true), r));
+  await settle();
+  mock.timers.tick(24_000);
+  await settle();
+  assert.equal(done, false);
+  mock.timers.tick(1_000);
+  assert.deepEqual(await framesOf(await held), []);
+
+  // A seq from another hub means nothing here.
+  assert.equal((await framesOf(await poll(live, `epoch=other&topics=matches@${diff.seq}`)))[0].type, 'matches:snapshot');
+});
+
+test('polled topics stop refreshing once nobody has asked for a while', async () => {
+  const live = hub();
+  const held = poll(live, 'topics=matches');
+  await settle();
+  await live.alarm();
+  mock.timers.tick(300);
+  await held;
+  mock.timers.tick(60_000);
+  calls = [];
+  await live.alarm();
+  assert.equal(calls.length, 0);
+  assert.equal(alarmAt, null);
+});
+
+test('a long poll names a real topic, and one address cannot hold every slot', async () => {
+  const live = hub();
+  assert.equal((await poll(live, 'topics=nonsense')).status, 400);
+  const open = Array.from({ length: MAX_POLLS_PER_ADDRESS }, () => poll(live, 'topics=matches'));
+  await settle();
+  assert.equal((await poll(live, 'topics=matches')).status, 503);
+  const other = poll(live, 'topics=matches', '2.2.2.2');
+  await settle();
+  mock.timers.tick(25_000);
+  for (const res of await Promise.all([...open, other])) assert.equal(res.status, 200);
 });

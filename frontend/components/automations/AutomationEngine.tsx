@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Match } from '@/types';
 import { HIDDEN_INTERVAL_MS, useApiMatches } from '@/hooks/useApiMatches';
 import { feedFromRows, getApiMatchFeed, type ApiFeedRow } from '@/lib/api';
-import { isTopicLive, subscribeLive } from '@/lib/live/socket';
+import { isTopicLive, onLiveChange, subscribeLive } from '@/lib/live/socket';
 import {
   feedFirings,
   listFirings,
@@ -224,9 +224,22 @@ function FeedWatcher({
         }
       }
       reading = false;
+      arm();
+    };
+
+    const arm = () => {
+      if (timer) clearTimeout(timer);
       const every = isTopicLive(topic) ? SOCKET_FEED_INTERVAL_MS : FEED_INTERVAL_MS;
       if (!cancelled) timer = setTimeout(run, isHidden() ? Math.max(HIDDEN_INTERVAL_MS, every) : every);
     };
+
+    // Losing the push must not leave the next read minutes away.
+    let wasLive = isTopicLive(topic);
+    const offChange = onLiveChange(() => {
+      const now = isTopicLive(topic);
+      if (wasLive && !now && !reading) arm();
+      wasLive = now;
+    });
 
     const offLive = subscribeLive(topic, (frame) => {
       if (Array.isArray(frame.data)) consume(feedFromRows(frame.data as ApiFeedRow[]));
@@ -240,6 +253,7 @@ function FeedWatcher({
       cancelled = true;
       if (timer) clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      offChange();
       offLive();
     };
   }, [match.id]);

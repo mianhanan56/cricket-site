@@ -24,7 +24,7 @@ Next.js 15 (Vercel) ──SSR/ISR fetch──▶ Cloudflare Worker `worker` ─�
   hangs), which left Home's live board empty (Home's first match list has been server-rendered since
   2026-11-10; the poll still runs in the browser). Server renders
   still call the Worker directly. The `/live` WebSocket can't be proxied by Vercel, so it still
-  dials the Worker; where that's blocked the HTTP polls carry on at their no-socket rate.
+  dials the Worker; where that's blocked the browser long-polls the same `/live` through the proxy.
 - User state (follows, alert rules, notifications, theme) lives in the browser (`localStorage`).
 
 ## Folder structure
@@ -118,6 +118,11 @@ commands inside `frontend/` or `worker/`.
   runs at most 40 topics per alarm (most overdue first, 6 at a time), and each read has a 12s
   whole-body ceiling that aborts it (`readUpstreamJson`), so one stalled body can't freeze the hub. After 2 failures in a row a topic sends
   `topic:stale`; `lib/live/socket.ts` treats it as not ready, so hooks fall back to their fast polls.
+- **Long poll** (same `/live`, plain GET, needs the site secret): `?epoch=…&topics=matches@812,card:<key>`
+  names the seq held per topic. The hub answers `{frames}` (the socket's frames) at once if anything is
+  newer, else holds the request until a topic moves (300ms to batch) or 25s pass. The `matches` diff spans
+  every update since the seq held; an unknown epoch or an older seq gets the snapshot. A polled topic keeps
+  refreshing 30s past its last hold; 300 polls an address, 5,000 in all. Held polls keep the object awake.
 - Every upstream run on the HTTP path races `RUN_DEADLINE_MS` (fetch timeout + 2s), so an `inFlight`
   key is always released even when a body read stalls past the fetch's own timeout (seen 2026-10-21:
   live scorecard/commentary keys hung for good). Logged as `upstream unsettled`.
@@ -247,6 +252,8 @@ same snapshot and it runs at the fastest interval any subscriber requests. A pol
 nothing keeps the previous `Match` objects (`reuseUnchanged`, `lib/live/frames.ts`), so a per-poll
 clock must read `lastUpdated`, not object identity; `isRefreshing` toggles only while an error shows.
 
+`lib/live/longPoll.ts` stands in when the socket isn't open within 3s (at once if it was already the way in),
+and stops when the socket opens or the tab hides; `isTopicLive` covers both.
 `lib/live/socket.ts` is **one shared WebSocket** to the hub per page (module level, outside React;
 refcounted topics, heartbeat, 1→30s backoff, resync listeners after a reconnect, closes 20s after
 the last topic goes). It dials straight away (the `/health` probe was removed 2026-10-28); a Worker
@@ -343,10 +350,10 @@ before `reset()`. `generateMetadata` still swallows failures so the page itself 
 ## Caching / freshness
 
 Worker edge TTL (per route) → Next.js per-fetch `revalidate` (ISR) → client data: live socket
-first, polling underneath. With a healthy topic the list, match-extras and alert-feed polls drop to a
+first, then the long poll, plain polling underneath. With a healthy topic the list, match-extras and alert-feed polls drop to a
 5-minute safety net (2026-10-28, was 30s/60s: missed list frames already trigger a re-read via `gap`,
-and a reconnect resyncs); without the socket they poll as before (2s list, 2s extras), and losing the
-socket reschedules at once. Entry: a page that shows the list revalidates it on mount unless the
+and a reconnect resyncs); with neither they poll every 10s, and losing the
+push reschedules at once. Entry: a page that shows the list revalidates it on mount unless the
 `matches` topic is live (components mounting together share one request); `useApiMatchExtras`
 fetches on mount. Visibility return and socket reconnect both
 revalidate over HTTP. `next.config.js` sets `experimental.staleTimes { dynamic: 0, static: 30 }`:

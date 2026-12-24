@@ -1,12 +1,14 @@
 'use client';
 
 // One WebSocket to the Worker's live hub per page, held outside React so no
-// render or remount can open a second. Polling stays underneath: a healthy
-// topic slows its store's poll to a reconcile; no socket leaves it unchanged.
+// render or remount can open a second. While it can't deliver, a long poll of the
+// same hub does (longPoll.ts). Each store's own poll stays underneath: a healthy
+// topic slows it to a reconcile.
 
 import { useSyncExternalStore } from 'react';
 import { WORKER_URL } from '../api';
 import { acceptFrame, isLiveFrame, type FrameVerdict, type LiveFrame, type SeqBook } from './frames';
+import { createLongPoll } from './longPoll';
 
 export type LiveStatus = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'unavailable' | 'disabled';
 
@@ -23,6 +25,10 @@ const MAX_RETRY_MS = 30_000;
 // A Worker without the hub fails every handshake; past this many, retry slowly.
 const UNAVAILABLE_AFTER = 5;
 const UNAVAILABLE_RETRY_MS = 120_000;
+// A blocked socket hangs rather than fails, so the long poll doesn't wait for an error.
+const LONG_POLL_AFTER_MS = 3_000;
+// How long a topic the long poll was delivering may wait for its first frame on the socket.
+const HANDOVER_MS = 5_000;
 // Navigating between pages drops and re-adds topics; don't hang up in between.
 const IDLE_CLOSE_MS = 20_000;
 
@@ -32,6 +38,8 @@ const live = {
   topics: new Map<string, Set<Handler>>(),
   /** Topics that have delivered a frame on the current connection. */
   ready: new Set<string>(),
+  /** Ready topics the long poll left behind, until the socket delivers them. */
+  carried: new Set<string>(),
   book: new Map() as SeqBook,
   failures: 0,
   everOpened: false,
@@ -39,6 +47,9 @@ const live = {
   retryTimer: null as ReturnType<typeof setTimeout> | null,
   heartbeat: null as ReturnType<typeof setInterval> | null,
   idleTimer: null as ReturnType<typeof setTimeout> | null,
+  longPollTimer: null as ReturnType<typeof setTimeout> | null,
+  /** The long poll has been this page's way in, so the next gap starts it without the wait. */
+  longPollWorked: false,
   statusListeners: new Set<() => void>(),
   resyncListeners: new Set<() => void>(),
   bound: false,
@@ -56,6 +67,49 @@ function setStatus(next: LiveStatus) {
 
 function send(message: object) {
   if (live.ws?.readyState === WebSocket.OPEN) live.ws.send(JSON.stringify(message));
+}
+
+const longPoll = createLongPoll({
+  topics: () => [...live.topics.keys()],
+  held: (topic) => live.book.get(topic),
+  onFrames: (frames) => {
+    live.longPollWorked = true;
+    frames.forEach(onFrame);
+  },
+  onRestart: () => {
+    live.ready.clear();
+    notify();
+  },
+  onChange: (up) => {
+    if (!up && live.status !== 'open') live.ready.clear();
+    notify();
+  },
+});
+
+/** Brings the long poll in if the socket still isn't open shortly. */
+function armLongPoll() {
+  if (live.longPollTimer || longPoll.running() || document.visibilityState === 'hidden') return;
+  live.longPollTimer = setTimeout(
+    () => {
+      live.longPollTimer = null;
+      if (live.status !== 'open' && live.topics.size) longPoll.start();
+    },
+    live.longPollWorked ? 0 : LONG_POLL_AFTER_MS
+  );
+}
+
+function stopLongPoll() {
+  if (live.longPollTimer) clearTimeout(live.longPollTimer);
+  live.longPollTimer = null;
+  longPoll.stop();
+}
+
+/** Topics the socket was refused, or never got, go back to polling instead of staying live on the long poll's word. */
+function checkHandover(socket: WebSocket) {
+  if (live.ws !== socket) return;
+  const missing = [...live.carried].filter((t) => live.ready.delete(t));
+  live.carried.clear();
+  if (missing.length) notify();
 }
 
 function clearTimers() {
@@ -76,7 +130,7 @@ function drop(socket: WebSocket) {
   if (live.ws === socket) live.ws = null;
   if (live.heartbeat) clearInterval(live.heartbeat);
   live.heartbeat = null;
-  if (live.ready.size) {
+  if (live.ready.size && !longPoll.up()) {
     live.ready.clear();
     notify();
   }
@@ -90,6 +144,7 @@ function scheduleRetry() {
   setStatus(unavailable ? 'unavailable' : 'reconnecting');
   // A hidden tab reconnects when it comes back rather than on a throttled timer.
   if (document.visibilityState === 'hidden') return;
+  armLongPoll();
   const delay = unavailable
     ? UNAVAILABLE_RETRY_MS
     : Math.min(1_000 * 2 ** (live.failures - 1), MAX_RETRY_MS) + Math.random() * 500;
@@ -105,13 +160,18 @@ const isStaleFrame = (value: unknown): value is { topic: string } =>
   (value as { type?: unknown }).type === 'topic:stale' &&
   typeof (value as { topic?: unknown }).topic === 'string';
 
-function onFrame(raw: string) {
+function onMessage(raw: string) {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     return;
   }
+  if (isLiveFrame(parsed)) live.carried.delete(parsed.topic);
+  onFrame(parsed);
+}
+
+function onFrame(parsed: unknown) {
   if (isStaleFrame(parsed)) {
     // The hub can't read this topic upstream; poll the API at full speed until its next update.
     if (live.ready.delete(parsed.topic)) notify();
@@ -131,10 +191,11 @@ function onFrame(raw: string) {
 
 function connect() {
   if (!ENABLED || typeof window === 'undefined' || !live.topics.size) return;
+  bindLifecycle();
+  if (live.ws?.readyState !== WebSocket.OPEN) armLongPoll();
   const current = live.ws;
   if (current && (current.readyState === WebSocket.CONNECTING || current.readyState === WebSocket.OPEN)) return;
   if (live.retryTimer) return;
-  bindLifecycle();
 
   setStatus(live.everOpened || live.failures ? 'reconnecting' : 'connecting');
   let socket: WebSocket;
@@ -151,7 +212,12 @@ function connect() {
     live.everOpened = true;
     live.failures = 0;
     live.lastMessageAt = Date.now();
+    live.longPollWorked = false;
     setStatus('open');
+    // After the status, so topics the poll was delivering stay ready until the socket's snapshots land.
+    live.carried = new Set(live.ready);
+    stopLongPoll();
+    if (live.carried.size) setTimeout(() => checkHandover(socket), HANDOVER_MS);
     if (live.topics.size) send({ type: 'subscribe', topics: [...live.topics.keys()] });
     live.heartbeat = setInterval(() => {
       if (Date.now() - live.lastMessageAt > SILENCE_MS) {
@@ -166,7 +232,7 @@ function connect() {
   };
   socket.onmessage = (e) => {
     live.lastMessageAt = Date.now();
-    if (typeof e.data === 'string') onFrame(e.data);
+    if (typeof e.data === 'string') onMessage(e.data);
   };
   socket.onclose = () => {
     drop(socket);
@@ -179,6 +245,7 @@ function connect() {
 
 function reconnectNow() {
   if (!live.topics.size) return;
+  if (live.ws?.readyState !== WebSocket.OPEN) armLongPoll();
   const open = live.ws?.readyState === WebSocket.OPEN || live.ws?.readyState === WebSocket.CONNECTING;
   if (open) return;
   clearTimers();
@@ -191,10 +258,16 @@ function bindLifecycle() {
   live.bound = true;
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') reconnectNow();
+    else stopLongPoll();
   });
-  window.addEventListener('online', reconnectNow);
+  window.addEventListener('online', () => {
+    // Out of its backoff, to start over with the connection.
+    if (!longPoll.up()) stopLongPoll();
+    reconnectNow();
+  });
   // Closing on pagehide keeps the page eligible for the back/forward cache.
   window.addEventListener('pagehide', () => {
+    stopLongPoll();
     if (live.ws) drop(live.ws);
     clearTimers();
   });
@@ -217,6 +290,7 @@ export function subscribeLive(topic: string, handler: Handler): () => void {
     handlers = new Set();
     live.topics.set(topic, handlers);
     send({ type: 'subscribe', topics: [topic] });
+    longPoll.refresh();
   }
   handlers.add(handler);
   connect();
@@ -232,6 +306,7 @@ export function subscribeLive(topic: string, handler: Handler): () => void {
     live.idleTimer = setTimeout(() => {
       live.idleTimer = null;
       if (live.topics.size) return;
+      stopLongPoll();
       if (live.ws) drop(live.ws);
       clearTimers();
       live.failures = 0;
@@ -242,11 +317,12 @@ export function subscribeLive(topic: string, handler: Handler): () => void {
 
 /** True once a topic has delivered on the connection that is open now. */
 export function isTopicLive(topic: string): boolean {
-  return live.status === 'open' && live.ready.has(topic);
+  return getLiveStatus() === 'open' && live.ready.has(topic);
 }
 
+/** `open` by either route: the socket, or the long poll standing in for it. */
 function getLiveStatus(): LiveStatus {
-  return live.status;
+  return longPoll.up() ? 'open' : live.status;
 }
 
 /** Called whenever the status or any topic's readiness changes. */

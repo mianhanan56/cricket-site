@@ -444,6 +444,17 @@ carries on); 30 topics a socket, 400 in the hub; 100 sockets an address and 10,0
 all, with sockets that never subscribed closed first when it is full; a message over
 4 KB or more than 40 in ten seconds closes the socket.
 
+A plain GET on `/live` is the long poll, for networks that block the socket (the site calls it
+through `/api/worker/live`, so it needs the site secret like the data routes):
+
+```text
+GET /live?epoch=<epoch>&topics=matches@42,card:14NE   ← the seq held for each topic; none = send everything
+{"frames":[…]}                                        ← the frames above; empty after 25s with no change
+```
+
+It answers at once when a topic is newer than the seq held, otherwise when one changes. At most 300
+held per address and 5,000 in all. A held request keeps the object awake, so quiet hours cost duration.
+
 Cost: while anyone is connected, the hub wakes on an alarm about every 2s, which
 is up to ~43k alarms a day and close to continuous Durable Object duration. That
 fits the free plan's daily limits but not with much room; watch the Durable

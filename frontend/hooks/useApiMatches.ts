@@ -36,10 +36,10 @@ import {
 } from '@/lib/live/frames';
 import { isTopicLive, onLiveChange, onLiveResync, subscribeLive } from '@/lib/live/socket';
 
-// The Worker's live socket pushes changes when it is up (lib/live/socket). The
-// poll stays underneath it: every 2s without the socket — matched to the
-// Worker's edge TTL on /matches/live — and only as a rare safety net with it.
-const DEFAULT_INTERVAL_MS = 2_000;
+// The Worker's live hub pushes changes, by socket or long poll (lib/live/socket). This
+// poll stays underneath: the last resort when neither gets through, and only a rare
+// safety net when one does.
+const DEFAULT_INTERVAL_MS = 10_000;
 
 /**
  * Poll cadence while the socket is delivering. Missed list frames already trigger a

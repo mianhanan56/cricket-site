@@ -26,7 +26,7 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 - **Follows, alerts, notifications**: multi-moment alerts, "Live match" scope, notification centre;
   delivery only while a tab is open (no push server).
 - **Platform**: light/dark theme, PWA, SEO (canonicals, OG/Twitter, JSON-LD, sitemap ≈1.85k URLs),
-  security headers + CSP, static/ISR rendering, WebSocket live hub (Durable Object) with polling fallback.
+  security headers + CSP, static/ISR rendering, WebSocket live hub (Durable Object) with long-poll fallback on the same `/live` (built 2026-12-24, not deployed).
   Anti-scraping: Worker locked to the site by `WORKER_PROXY_SECRET`, AI/scraper
   crawlers disallowed in `robots.txt`, `/terms` (no automated collection).
 
