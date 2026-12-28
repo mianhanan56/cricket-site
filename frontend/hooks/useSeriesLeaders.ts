@@ -17,6 +17,18 @@ const ACCEPT_AFTER = 3;
 
 type ReadKind = 'first' | 'second' | 'poll';
 
+// The header figures and the Stats board each hold the leaders, on the same clock: one read serves both.
+const reading = new Map<string, Promise<SeriesLeaders | null>>();
+function readShared(seriesId: string, again: boolean): Promise<SeriesLeaders | null> {
+  const key = `${seriesId}|${again}`;
+  let read = reading.get(key);
+  if (!read) {
+    read = getApiSeriesLeaders(seriesId, { again }).finally(() => reading.delete(key));
+    reading.set(key, read);
+  }
+  return read;
+}
+
 const holding = (seriesId: string, leaders: SeriesLeaders | null) => ({
   seriesId,
   leaders,
@@ -71,7 +83,7 @@ export function useSeriesLeaders(
       controller?.abort();
       controller = new AbortController();
       const { signal } = controller;
-      getApiSeriesLeaders(seriesId, { signal, again: kind === 'second' })
+      readShared(seriesId, kind === 'second')
         .then((next) => !signal.aborted && next && take(next, kind))
         .catch(() => {});
     };

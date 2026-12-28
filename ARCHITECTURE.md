@@ -386,7 +386,7 @@ again 8s later, then every 31s while any match in the series is live and for thr
 the server hands `StatBoard` the finished matches already summed (`getApiSeriesStatSource`), and
 `hooks/useSeriesStatTable` re-reads on opening (and the schedule on return to the tab) only the schedule and the cards that can still change, then the
 live cards every 30s. The Worker answers with its old copy (up to 5 minutes) while it fetches a new one, hence the
-second read at 8s, and a reply behind what's on screen is dropped (`cardBehind`, `totalsBehind`, `leadersBehind`). Rankings leave out a tour's warm-ups (`matchNo` "Tour"), as the upstream's leaders do.
+second read at 8s, and a reply behind what's on screen is dropped (`cardBehind`, `totalsBehind`, `leadersBehind`). The header figures and the Stats board share one leaders read (`readShared`). Series detail hands the browser the names behind its list and leaders (`getApiMatchListSeeded`, `getApiSeriesLeadersSeeded` → `SeedNames`), and a ranking page those behind its schedule and open cards (`SeriesStatSource.names`), so their first refreshes make no `/mapping` read. Rankings leave out a tour's warm-ups (`matchNo` "Tour"), as the upstream's leaders do.
 The player page is ISR (1h), so its HTML can be hours old: `components/player/LiveProfile` (ranks, recent form, career)
 and `SeriesPerformance` (By series) read their data again on opening through `hooks/useRefresh` — 8s later once more, on
 return to the tab, and every minute while one of the player's recent matches is live. A tour's practice matches

@@ -4,8 +4,8 @@ import type { InningsScore, SeriesBattingTotals, SeriesBowlingTotals, SeriesStat
 import { behind } from '../liveScore';
 import { DEFAULT_BALLS_PER_OVER, HUNDRED_BALLS_PER_OVER, ballsFrom, oversFrom } from '../overs';
 import { inWidth, type FetchOpts } from './client';
-import { cleanKey, playerImageUrl } from './names';
-import { getApiScorecard } from './scorecard';
+import { cleanKey, mergeSeeds, nameSeed, playerImageUrl, type NameSeed } from './names';
+import { getApiScorecardSeeded } from './scorecard';
 import { FORMAT_DAYS, getApiSeriesSchedule, type SeriesScheduleMatch } from './series';
 
 /** Matches whose cards are read for one table. Two full seasons of a league. */
@@ -303,6 +303,8 @@ export interface SeriesStatSource {
   settled: StatTotals;
   /** Every other match, with what its card said at render: null before the first ball or on a failed read. */
   open: Array<{ match: SeriesScheduleMatch; totals: StatTotals | null }>;
+  /** The names behind the schedule and the open cards, which the browser reads again on opening. */
+  names: NameSeed;
 }
 
 /** Finished, with its scheduled days and one more behind it, so the cached card is the final one. */
@@ -311,40 +313,45 @@ const isSettled = (m: SeriesScheduleMatch, now: number): boolean =>
 
 export async function getApiSeriesStatSource(
   matches: SeriesScheduleMatch[],
-  opts: FetchOpts = {}
+  opts: FetchOpts & { seriesId?: string } = {}
 ): Promise<SeriesStatSource> {
   const counted = countedMatches(matches).filter((m) => m.matchKey);
   // A live match counts: its innings so far are real runs, and the upstream's own tables include them.
   const started = counted.filter((m) => m.status !== 'UPCOMING');
   const played = started.slice(-STAT_MATCH_CAP);
 
-  const cards = await inWidth(played, STAT_FETCH_WIDTH, async (match) => ({
-    match,
-    totals: await getApiScorecard(match.matchKey as string, {
+  const cards = await inWidth(played, STAT_FETCH_WIDTH, async (match) => {
+    const card = await getApiScorecardSeeded(match.matchKey as string, {
       revalidate: match.status === 'LIVE' ? 15 : STAT_REVALIDATE,
       ballsPerOver: perOverOf(match),
       signal: opts.signal,
-    }).then(
-      (innings) => cardTotals(match, innings),
-      () => null
-    ),
-  }));
+    }).catch(() => null);
+    return { match, totals: card && cardTotals(match, card.innings), names: card?.names };
+  });
 
   const now = Date.now();
   const settled: StatTotals[] = [];
   const settledIds = started.slice(0, -STAT_MATCH_CAP).map((m) => m.matchKey as string);
   const open: SeriesStatSource['open'] = [];
-  for (const { match, totals } of cards) {
+  const seeds = [
+    nameSeed({
+      t: matches.flatMap((m) => [m.homeTeam.id, m.awayTeam.id]),
+      v: matches.map((m) => m.venueId ?? ''),
+      s: opts.seriesId ? [opts.seriesId] : [],
+    }),
+  ];
+  for (const { match, totals, names } of cards) {
     if (totals && isSettled(match, now)) {
       settled.push(totals);
       settledIds.push(match.matchKey as string);
     } else {
       open.push({ match, totals });
+      seeds.push(names ?? {});
     }
   }
   for (const match of counted) if (match.status === 'UPCOMING') open.push({ match, totals: null });
 
-  return { settledIds, settled: sumTotals(settled), open };
+  return { settledIds, settled: sumTotals(settled), open, names: mergeSeeds(seeds) };
 }
 
 function rowOf(acc: PlayerTotals): SeriesStatRow {

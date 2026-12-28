@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MatchStatus, SeriesStatKind, SeriesStatTable } from '@/types';
-import { cardTotals, countedMatches, getApiSeriesSchedule, rankTotals, sumTotals, totalsBehind } from '@/lib/api';
+import { cardTotals, countedMatches, getApiSeriesSchedule, rankTotals, seedNames, sumTotals, totalsBehind } from '@/lib/api';
 import type { SeriesScheduleMatch, SeriesStatSource } from '@/lib/api';
 import { DEFAULT_BALLS_PER_OVER, HUNDRED_BALLS_PER_OVER } from '@/lib/overs';
 import { IDLE_INTERVAL_MS, useApiMatches } from './useApiMatches';
@@ -21,6 +21,8 @@ export function useSeriesStatTable(
   initial: SeriesStatTable | null,
   source: SeriesStatSource | null
 ): SeriesStatTable | null {
+  // Before any read below: the cards and schedule they ask for were named on the server.
+  useState(() => seedNames(source?.names));
   const enabled = source !== null;
   const { matches: feed } = useApiMatches({ enabled, intervalMs: IDLE_INTERVAL_MS });
   const [schedule, setSchedule] = useState<SeriesScheduleMatch[] | null>(null);

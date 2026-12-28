@@ -72,7 +72,7 @@ export default async function SeriesStatPage(props: { params: Promise<{ id: stri
   const series = await readSchedule(params.id);
   if (!series) notFound();
 
-  const source = await getApiSeriesStatSource(series.matches);
+  const source = await getApiSeriesStatSource(series.matches, { seriesId: params.id });
   const table = rankTotals(kind, sourceTotals(source));
   const over = series.status === 'COMPLETED' && !source.open.length;
   const label = seriesStatLabel(kind);

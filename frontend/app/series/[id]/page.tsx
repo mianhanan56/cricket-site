@@ -2,8 +2,8 @@ import { Suspense, cache } from 'react';
 import { notFound } from 'next/navigation';
 import type { Match } from '@/types';
 import {
-  getApiMatchList,
-  getApiSeriesLeaders,
+  getApiMatchListSeeded,
+  getApiSeriesLeadersSeeded,
   getApiSeriesSchedule,
   getApiSeriesSquadTeams,
   getApiSeriesTable,
@@ -28,6 +28,7 @@ import SeriesMilestones, { MilestonesSkeleton } from '../../../components/series
 import SeriesSquads, { SquadsSkeleton } from '../../../components/series/SeriesSquads';
 import FollowButton from '../../../components/follow/FollowButton';
 import EmptyState from '../../../components/ui/EmptyState';
+import SeedNames from '../../../components/ui/SeedNames';
 import BackButton from '../../../components/ui/BackButton';
 import { PageHeader, SectionHead } from '../../../components/ui/Section';
 import styles from './seriesDetail.module.scss';
@@ -97,9 +98,11 @@ export default async function SeriesDetailPage(props: {
 }) {
   const params = await props.params;
   const searchParams = await props.searchParams;
-  const feedRead = getApiMatchList({ revalidate: LIVE_REVALIDATE }).catch(() => [] as Match[]);
+  // Seeded: the names behind the list and the leaders go down with the page, so the browser's
+  // first refreshes of both make no /mapping read.
+  const feedRead = getApiMatchListSeeded({ revalidate: LIVE_REVALIDATE }).catch(() => ({ matches: [] as Match[], names: {} }));
   let scheduleError: unknown = null;
-  const [schedule, feed, table, leaders, squadTeams] = await Promise.all([
+  const [schedule, { matches: feed, names: feedNames }, table, seeded, squadTeams] = await Promise.all([
     readSchedule(params.id).catch((err) => {
       scheduleError = err;
       return null;
@@ -108,13 +111,14 @@ export default async function SeriesDetailPage(props: {
     // Empty for a bilateral tour; the standings section is then absent.
     getApiSeriesTable(params.id, { revalidate: REVALIDATE }).catch(() => []),
     // Leaders move by the ball while one of the series' matches is in play.
-    feedRead.then((list) =>
-      getApiSeriesLeaders(params.id, {
+    feedRead.then(({ matches: list }) =>
+      getApiSeriesLeadersSeeded(params.id, {
         revalidate: list.some((m) => m.series.id === params.id && m.status === 'LIVE') ? LIVE_REVALIDATE : REVALIDATE,
       }).catch(() => null)
     ),
     getApiSeriesSquadTeams(params.id, { revalidate: 3600 }).catch(() => []),
   ]);
+  const leaders = seeded?.leaders ?? null;
 
   // Schedule endpoint down: fall back to the feed's narrower view before 404-ing.
   const base = schedule ?? seriesScheduleFromMatches(params.id, feed);
@@ -167,6 +171,7 @@ export default async function SeriesDetailPage(props: {
   return (
     <div className={styles.page}>
       <JsonLd data={breadcrumbs([{ name: 'Series', path: '/series' }, { name: series.name, path: `/series/${series.id}` }])} />
+      <SeedNames names={[feedNames, seeded?.names]} />
       <BackButton fallback="/series" className={styles.back} />
 
       <PageHeader

@@ -3,7 +3,7 @@
 // category is all there is, hence a board, not a table.
 import type { SeriesLeader, SeriesLeaderKind, SeriesLeaders } from '@/types';
 import { apiGet, type FetchOpts } from './client';
-import { cleanKey, playerImageUrl, resolveKeys, toTeam } from './names';
+import { cleanKey, nameSeed, playerImageUrl, resolveKeys, toTeam, type NameSeed } from './names';
 
 /** One category's leader. */
 interface ApiLeader {
@@ -123,6 +123,22 @@ export async function getApiSeriesLeaders(
   seriesKey: string,
   opts: FetchOpts = {}
 ): Promise<SeriesLeaders | null> {
+  return (await readLeaders(seriesKey, opts))?.leaders ?? null;
+}
+
+/** The leaders with the names behind them, for a server render to hand the browser (`seedNames`). */
+export async function getApiSeriesLeadersSeeded(
+  seriesKey: string,
+  opts: FetchOpts = {}
+): Promise<{ leaders: SeriesLeaders; names: NameSeed } | null> {
+  const read = await readLeaders(seriesKey, opts);
+  return read && { leaders: read.leaders, names: nameSeed(read.keys) };
+}
+
+async function readLeaders(
+  seriesKey: string,
+  opts: FetchOpts
+): Promise<{ leaders: SeriesLeaders; keys: { p: string[]; t: string[] } } | null> {
   const overview = await getApiSeriesOverview(seriesKey, opts);
   const blocks = overview.leaders?.byFormat ?? {};
   const keys = Object.keys(blocks);
@@ -138,13 +154,8 @@ export async function getApiSeriesLeaders(
   );
   if (!found.length) return null;
 
-  const names = await resolveKeys(
-    {
-      p: found.map((r) => r.entry.playerKey ?? ''),
-      t: found.map((r) => r.entry.teamKey ?? ''),
-    },
-    opts
-  );
+  const wanted = { p: found.map((r) => r.entry.playerKey ?? ''), t: found.map((r) => r.entry.teamKey ?? '') };
+  const names = await resolveKeys(wanted, opts);
 
   const leaders: SeriesLeader[] = found.map(({ spec, entry }) => {
     const playerKey = cleanKey(entry.playerKey);
@@ -164,9 +175,8 @@ export async function getApiSeriesLeaders(
   });
 
   return {
-    leaders,
-    fours: asTotal(block.totals?.fours),
-    sixes: asTotal(block.totals?.sixes),
+    leaders: { leaders, fours: asTotal(block.totals?.fours), sixes: asTotal(block.totals?.sixes) },
+    keys: wanted,
   };
 }
 

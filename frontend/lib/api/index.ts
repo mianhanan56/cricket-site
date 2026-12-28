@@ -21,7 +21,7 @@ export type { Fixture, SeriesCatalogueEntry } from './fixtures';
 export { freshCards, getApiPlayerProfile, withFreshForm } from './player';
 export { getApiPlayerPage, getApiPlayerSeriesPage } from './playerMatches';
 export { getApiSeriesTable } from './standings';
-export { getApiSeriesLeaders, leadersBehind } from './leaders';
+export { getApiSeriesLeaders, getApiSeriesLeadersSeeded, leadersBehind } from './leaders';
 export {
   seriesStatLabel,
   SERIES_STAT_KINDS,

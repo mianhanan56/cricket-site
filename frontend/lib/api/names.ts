@@ -188,6 +188,18 @@ export function nameSeed(wanted: Partial<Record<ApiMapKind, Iterable<string>>>):
   return seed;
 }
 
+/** Several seeds as one, each key once. */
+export function mergeSeeds(seeds: NameSeed[]): NameSeed {
+  const merged: NameSeed = {};
+  for (const seed of seeds) {
+    for (const [kind, entries] of Object.entries(seed) as Array<[ApiMapKind, ApiMapEntry[]]>) {
+      const held = (merged[kind] ??= []);
+      for (const entry of entries) if (!held.some((e) => e.key === entry.key)) held.push(entry);
+    }
+  }
+  return merged;
+}
+
 /** Take a server render's names. Already cleaned, so they skip `remember`. */
 export function seedNames(seed: NameSeed | undefined): void {
   for (const [kind, entries] of Object.entries(seed ?? {}) as Array<[ApiMapKind, ApiMapEntry[]]>) {
