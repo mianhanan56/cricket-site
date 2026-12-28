@@ -341,7 +341,7 @@ curl localhost:8788/health
 ```
 
 Port 8788. No secrets, no
-`.dev.vars` — every upstream endpoint here is unauthenticated. The allowlist, not a
+`.dev.vars` (push alerts alone need one, see Push alerts) — every upstream endpoint here is unauthenticated. The allowlist, not a
 token, is what stops a stranger who finds your Worker URL from using it as an
 open relay into the upstream's API.
 
@@ -410,7 +410,7 @@ through it, rate-limited per address but billed to Vercel. Vercel Firewall rate 
 
 The first deploy with the live hub applies the `v1` migration in `wrangler.toml`,
 which creates the `LiveHub` Durable Object class (SQLite-backed, so it works on
-the free plan).
+the free plan). `v2` creates `RecordsBuilder` and `v3` `PushHub`.
 
 ## Live hub (`/live`)
 
@@ -464,6 +464,48 @@ Cost: while anyone is connected, the hub wakes on an alarm about every 2s, which
 is up to ~43k alarms a day and close to continuous Durable Object duration. That
 fits the free plan's daily limits but not with much room; watch the Durable
 Objects usage graph after deploying.
+
+## Push alerts
+
+`src/push/hub.ts`, a Durable Object (`PUSH_HUB`, SQLite), sends alerts to browsers with the site closed.
+
+| Route | Does |
+| --- | --- |
+| `GET /push/key` | `{key}`, the public half of `VAPID_KEY`; 503 when it isn't set |
+| `POST /push/subscribe` | `{endpoint, keys, teams, series, moments}`: stores or replaces a browser's sign-up. `{endpoint, keys, replaces}` swaps its address. 400 bad request, 410 address refused by its push service, 409 full (1,000), 429 or 503 try again later |
+| `POST /push/unsubscribe` | `{endpoint}`: deletes it |
+
+- **Stored per browser:** push address, its two keys, team and series keys, moments, sign-up time, and counts of
+  failed sends and of today's changes. Only while the reader's switch is on. An address the push service calls gone
+  (404/410), or refuses ten times running, is deleted.
+- **Addresses:** only Google's, Mozilla's, Apple's and Microsoft's push hosts (`src/push/rules.ts`), since the hub
+  posts to whatever it holds. A new one is sent "Alerts are on" first and stored only if that is accepted.
+- **Limits:** 30 requests a minute and 100 sign-ups a day an address (counted in memory, no address is stored), 40
+  changes a day a browser, 4,000 changes a day in all (~5 rows each), since
+  the free plan's 100k rows written a day are shared with the live hub and the records builder.
+- **Looking:** one alarm reads `/matches/live` every 30s while a followed match is live and moving, 2 then 5 minutes
+  once quiet, from 5 minutes before a start, and at most every 30 minutes otherwise. With no sign-ups it stops.
+- **Detecting** (`src/push/detect.ts`): against what the last look stored. A match met for the first time is only
+  learned. Wickets keep a high-water mark for each score slot, so a corrected score repeats nothing; a result waits up
+  to 3 minutes for its text; changes found after a long gap are dropped. Names are kept by team key, because the list
+  puts the side batting first in `team1Key` once that is known.
+- **Sending:** 40 a run (50 subrequests on the free plan), a run a second until the queue is empty. The queue is marked
+  before sending: a run cut short loses a few rather than sending twice. Those a busy push service turns away get four
+  more tries, 30s to 4 minutes apart or as `Retry-After` asks. Push services hold a start 1h, a wicket 10m, a result
+  12h for a device that is off.
+- **Cost while a followed match is live:** up to ~2,900 alarms and ~6,000 rows written a day. How long each
+  keeps the object awake isn't measured yet: check the Durable Objects usage graph.
+
+Setting it up, once (the key pair never shows on screen):
+
+```bash
+node scripts/vapid.mjs | npx wrangler secret put VAPID_KEY
+npm run deploy
+```
+
+**Don't run the first line again:** a new pair cuts off every browser until it next opens the site. To test locally,
+put `VAPID_KEY=<output of the script>` in `.dev.vars`, and use a production build of the site (`next dev` has no
+service worker).
 
 ## Year records builder
 

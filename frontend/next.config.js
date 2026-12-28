@@ -13,9 +13,10 @@ const WORKER_PROXY_PATH = '/api/worker';
 // A RegExp, not a `({url}) => …` predicate: Workbox serialises matchers with toString(),
 // so a closure's free variables reach sw.js undefined and take the service worker down.
 // Ball-by-ball routes are left out: a saved copy is a score going backwards, and
-// routing them through the service worker only adds a hop to every poll.
+// routing them through the service worker only adds a hop to every poll. So is the push key: an old
+// one signs a browser up for alerts that can't be sent.
 const WORKER_LIVE_PATHS = '(matches/live|match/(scorecard|commentary)|live)(\\?|$)';
-const WORKER_PROXY_PATTERN = new RegExp(`^https?://[^/]+${WORKER_PROXY_PATH}/(?!${WORKER_LIVE_PATHS})`, 'i');
+const WORKER_PROXY_PATTERN = new RegExp(`^https?://[^/]+${WORKER_PROXY_PATH}/(?!push/|${WORKER_LIVE_PATHS})`, 'i');
 
 // `NEXT_PUBLIC_*` is inlined into the client bundle at build time, so a local
 // override does not just affect the machine doing the building — it ships. A
@@ -164,7 +165,7 @@ const nextConfig = {
     // `next lint` and the build's lint pass only cover app/, components/, lib/
     // and pages/ by default, which silently skipped these three. Listed so the
     // build checks everything the app actually ships.
-    dirs: ['app', 'components', 'lib', 'hooks', 'data', 'types'],
+    dirs: ['app', 'components', 'lib', 'hooks', 'data', 'types', 'worker'],
   },
   async rewrites() {
     return {

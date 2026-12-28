@@ -20,6 +20,7 @@ import {
 import { claimEvent, pushNotification } from '@/lib/notifications';
 import { useFollows } from '@/lib/follows';
 import { followRules, isFollowRule, useFollowAlerts } from '@/lib/followAlerts';
+import { pushSends, pushStore } from '@/lib/push';
 import { useNotificationPermission } from './useNotificationPermission';
 
 const LIST_INTERVAL_MS = 15_000;
@@ -63,8 +64,8 @@ function useEngineLock(wanted: boolean): boolean {
 
 /**
  * Runs the reader's automations against the live feed while a tab is open.
- * Nothing here runs once the browser closes the page — there is no push
- * subscription or server-side sender, so alerts reach only an open tab.
+ * Nothing here runs once the browser closes the page: alerts for a closed site
+ * are the Worker's (lib/push.ts), and what it sends is not raised again here.
  */
 export default function AutomationEngine() {
   const automations = useAutomations();
@@ -123,7 +124,9 @@ function Runner({ rules, background }: { rules: Automation[]; background: boolea
       href: firing.href,
       automationId: matched[0].id,
       eventKey: firing.key,
-      system: matched.some((rule) => rule.action.system),
+      system:
+        matched.some((rule) => rule.action.system) &&
+        !pushSends(pushStore.get(), firing.trigger, m),
     });
   };
 

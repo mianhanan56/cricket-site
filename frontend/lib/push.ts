@@ -1,0 +1,332 @@
+'use client';
+
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { Match } from '@/types';
+import type { TriggerKind } from './automations';
+import type { FollowAlerts, FollowMoment } from './followAlerts';
+import type { Follows } from './follows';
+import { systemPermission, type SystemPermission } from './notifications';
+import { createPersisted, isRecord } from './persisted';
+import { withTimeout } from './timeout';
+
+// Alerts with the site closed. The Worker (worker/src/push) holds this browser's push address with
+// the teams and series followed and the moments wanted, and nothing else; it holds them only while
+// the reader has this switched on.
+
+/** The follow moments the Worker can send; the others need a ball feed and an open tab. */
+const PUSH_MOMENTS: Partial<Record<FollowMoment, TriggerKind>> = { start: 'MATCH_START', wicket: 'WICKET', result: 'RESULT' };
+
+export interface PushWants {
+  teams: string[];
+  series: string[];
+  moments: FollowMoment[];
+}
+
+// The Worker's own limits (worker/src/push/rules.ts): one id past them and it refuses the whole sign-up.
+const KEY = /^[A-Za-z0-9]{1,12}$/;
+const MAX_FOLLOWS = 60;
+
+/** What the Worker should hold for this browser, or null for nothing at all. */
+export function pushWants(on: boolean, follows: Follows, prefs: FollowAlerts): PushWants | null {
+  const ids = (list: Array<{ id: string }>) => list.map((e) => e.id).filter((id) => KEY.test(id));
+  const moments = (Object.keys(PUSH_MOMENTS) as FollowMoment[]).filter((m) => !prefs.off.includes(m));
+  const teams = ids(follows.teams).slice(0, MAX_FOLLOWS).sort();
+  const series = ids(follows.series).slice(0, MAX_FOLLOWS - teams.length).sort();
+  return on && prefs.on && moments.length && teams.length + series.length ? { teams, series, moments } : null;
+}
+
+interface PushRecord {
+  /** The reader's switch. */
+  on: boolean;
+  /** What the Worker last accepted, and for which address. */
+  sent: { endpoint: string; wants: PushWants } | null;
+  at: number;
+  /** Addresses given up that the Worker hasn't confirmed deleting. */
+  drop: string[];
+}
+
+const EMPTY: PushRecord = { on: false, sent: null, at: 0, drop: [] };
+const MAX_DROPS = 5;
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+
+function readSent(raw: unknown): PushRecord['sent'] {
+  if (!isRecord(raw) || typeof raw.endpoint !== 'string' || !isRecord(raw.wants)) return null;
+  const { teams, series, moments } = raw.wants;
+  return {
+    endpoint: raw.endpoint,
+    wants: { teams: strings(teams), series: strings(series), moments: strings(moments).filter((m) => m in PUSH_MOMENTS) as FollowMoment[] },
+  };
+}
+
+export const pushStore = createPersisted<PushRecord>('pc.push', EMPTY, (raw) =>
+  isRecord(raw)
+    ? { on: raw.on === true, sent: readSent(raw.sent), at: typeof raw.at === 'number' ? raw.at : 0, drop: strings(raw.drop) }
+    : null
+);
+
+/**
+ * True when the Worker is sending this event, so an open tab need not raise it as well. Judged by
+ * what the Worker accepted, not by the follows: those can be ahead of it.
+ */
+export function pushSends({ sent }: Pick<PushRecord, 'sent'>, trigger: TriggerKind, m: Match): boolean {
+  if (!sent?.wants.moments.some((k) => PUSH_MOMENTS[k] === trigger)) return false;
+  const { teams, series } = sent.wants;
+  return teams.includes(m.homeTeam.id) || teams.includes(m.awayTeam.id) || series.includes(m.series.id);
+}
+
+// ---------------------------------------------------------------- The Worker
+
+const API = '/api/worker/push';
+const TIMEOUT_MS = 15_000;
+const READY_MS = 10_000;
+// Sent again this often even if nothing changed, in case the Worker dropped a quiet address.
+const RENEW_MS = 24 * 60 * 60_000;
+
+type PushFault = 'full' | 'failed';
+class PushError extends Error {
+  constructor(readonly fault: PushFault) {
+    super(fault);
+  }
+}
+
+let keyRead: Promise<string | null> | null = null;
+
+/** The Worker's public key, or null where push alerts aren't set up. An outage is not remembered. */
+function serverKey(): Promise<string | null> {
+  keyRead ??= (async () => {
+    const res = await fetch(`${API}/key`, { signal: withTimeout(TIMEOUT_MS) });
+    if (res.status === 503 || res.status === 404) return null;
+    if (!res.ok) throw new PushError('failed');
+    const body = (await res.json()) as { key?: unknown };
+    return typeof body.key === 'string' ? body.key : null;
+  })().catch((err) => {
+    keyRead = null;
+    throw err;
+  });
+  return keyRead;
+}
+
+const post = (path: string, body: object) =>
+  fetch(`${API}/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    // Outlives the page being closed. Only then: Chrome was seen to hold such requests back for good.
+    keepalive: typeof document !== 'undefined' && document.visibilityState === 'hidden',
+    signal: withTimeout(TIMEOUT_MS),
+  });
+
+function keyBytes(key: string): Uint8Array<ArrayBuffer> {
+  const bin = atob(key.replace(/-/g, '+').replace(/_/g, '/'));
+  const out = new Uint8Array(new ArrayBuffer(bin.length));
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export function sameKey(held: ArrayBuffer | null | undefined, key: string): boolean {
+  if (!held) return false;
+  const a = new Uint8Array(held);
+  const b = keyBytes(key);
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+/** The page's service worker once it is running; there is none under `next dev`. */
+function workerReady(): Promise<ServiceWorkerRegistration> {
+  return Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new PushError('failed')), READY_MS)),
+  ]);
+}
+
+/** Ends the browser's subscription and has the Worker forget the address, now or on a later visit. */
+async function giveUp(sub: PushSubscription | null): Promise<void> {
+  const { sent } = pushStore.get();
+  const gone = [sub?.endpoint, sent?.endpoint].filter((e): e is string => Boolean(e));
+  pushStore.set((prev) => ({ ...prev, sent: null, at: 0, drop: [...new Set([...prev.drop, ...gone])].slice(-MAX_DROPS) }));
+  const told = clearDrops();
+  await sub?.unsubscribe();
+  await told;
+}
+
+/** True once the Worker holds none of the addresses given up. */
+async function clearDrops(): Promise<boolean> {
+  await Promise.all(
+    pushStore.get().drop.map(async (endpoint) => {
+      const res = await post('unsubscribe', { endpoint }).catch(() => null);
+      // 400: not an address the Worker would hold.
+      if (res?.ok || res?.status === 400) pushStore.set((prev) => ({ ...prev, drop: prev.drop.filter((e) => e !== endpoint) }));
+    })
+  );
+  return !pushStore.get().drop.length;
+}
+
+async function subscription(manager: PushManager): Promise<PushSubscription> {
+  const held = await manager.getSubscription();
+  let key = await serverKey();
+  if (key && held && !sameKey(held.options.applicationServerKey, key)) {
+    // One of the two keys is out of date. In a tab left open, it may be the one read here.
+    keyRead = null;
+    key = await serverKey();
+  }
+  if (!key) throw new PushError('failed');
+  if (held && sameKey(held.options.applicationServerKey, key)) return held;
+  if (held) await giveUp(held);
+  return manager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+}
+
+/** False when the Worker has the sign-up but still holds an address given up. */
+async function register(wants: PushWants): Promise<boolean> {
+  const { pushManager } = await workerReady();
+
+  for (const lastTry of [false, true]) {
+    const sub = await subscription(pushManager);
+    const next = { endpoint: sub.endpoint, wants };
+    const { sent, at } = pushStore.get();
+    if (JSON.stringify(sent) === JSON.stringify(next) && Date.now() - at < RENEW_MS) return clearDrops();
+
+    const res = await post('subscribe', { ...sub.toJSON(), ...wants });
+    if (res.ok) {
+      pushStore.set((prev) => {
+        // The browser can swap its address without the service worker managing to pass it on.
+        const drop = [...prev.drop, ...(prev.sent ? [prev.sent.endpoint] : [])].filter((e) => e !== next.endpoint);
+        return { ...prev, sent: next, at: Date.now(), drop: [...new Set(drop)].slice(-MAX_DROPS) };
+      });
+      return clearDrops();
+    }
+    if (res.status === 409) {
+      await giveUp(sub);
+      throw new PushError('full');
+    }
+    // 410: the push service no longer knows this address. A new one is worth one try.
+    if (res.status !== 410 || lastTry) throw new PushError('failed');
+    await giveUp(sub);
+    keyRead = null;
+  }
+  return false;
+}
+
+async function unregister(): Promise<boolean> {
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = (await reg?.pushManager?.getSubscription()) ?? null;
+  if (sub || pushStore.get().sent) await giveUp(sub);
+  else await clearDrops();
+  return !pushStore.get().drop.length;
+}
+
+// ---------------------------------------------------------------- State
+
+export type PushSupport = 'yes' | 'install' | 'no';
+
+/** iPhone and iPad allow push only to a site opened from the Home Screen. */
+export function pushSupport(): PushSupport {
+  if (typeof window === 'undefined') return 'no';
+  const nav = navigator as Navigator & { standalone?: boolean };
+  const apple = /iPad|iPhone|iPod/.test(nav.userAgent) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
+  if (apple && nav.standalone !== true) return 'install';
+  return 'serviceWorker' in nav && 'PushManager' in window && 'Notification' in window ? 'yes' : 'no';
+}
+
+interface PushStatus {
+  busy: boolean;
+  fault: PushFault | null;
+}
+
+const IDLE: PushStatus = { busy: false, fault: null };
+let status = IDLE;
+const listeners = new Set<() => void>();
+const setStatus = (next: PushStatus) => {
+  status = next;
+  listeners.forEach((l) => l());
+};
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => listeners.delete(l);
+};
+
+/** Why the last try failed. */
+export const pushFault = () => status.fault;
+
+let queue: Promise<boolean> = Promise.resolve(true);
+let latest: PushWants | null = null;
+
+/**
+ * Brings the Worker in line with `wants`: one at a time, and only the newest of those waiting.
+ * False when it has to be tried again.
+ */
+export function syncPush(wants: PushWants | null): Promise<boolean> {
+  latest = wants;
+  const turn = queue.then(async () => {
+    if (wants !== latest) return true;
+    try {
+      const done = await (wants && systemPermission() === 'granted' ? register(wants) : unregister());
+      // Only a sign-up that worked answers one that failed.
+      if (wants && status.fault === 'failed') setStatus({ ...status, fault: null });
+      return done;
+    } catch (err) {
+      const fault = err instanceof PushError ? err.fault : 'failed';
+      if (fault === 'full') pushStore.set((prev) => ({ ...prev, on: false }));
+      setStatus({ ...status, fault });
+      return fault === 'full';
+    }
+  });
+  queue = turn;
+  return turn;
+}
+
+/** Called from the switch itself: browsers show their question only for a click. */
+export async function setPush(
+  on: boolean,
+  follows: Follows,
+  prefs: FollowAlerts,
+  ask: () => Promise<SystemPermission>
+): Promise<void> {
+  if (status.busy) return;
+  setStatus({ busy: true, fault: null });
+  try {
+    if (on && (await ask()) !== 'granted') return;
+    pushStore.set((prev) => ({ ...prev, on }));
+    await syncPush(pushWants(on, follows, prefs));
+    // PushSync may have queued a newer turn, which replaces this one.
+    await queue;
+    const { fault } = status;
+    if (on && fault && !pushStore.get().sent) {
+      // A first try that fails leaves nothing behind: its reply may be all that was lost.
+      pushStore.set((prev) => ({ ...prev, on: false }));
+      await syncPush(null);
+      setStatus({ ...status, fault });
+    }
+  } finally {
+    setStatus({ ...status, busy: false });
+  }
+}
+
+/** Whether there is anything to bring in line on this page. */
+export function pushConcerned({ on, sent, drop }: PushRecord): boolean {
+  return pushSupport() === 'yes' && (on || Boolean(sent) || drop.length > 0 || systemPermission() === 'granted');
+}
+
+/** `support` is null until it is known; the switch is left out where alerts aren't set up. */
+export function usePush() {
+  const [support, setSupport] = useState<PushSupport | null>(null);
+  const record = pushStore.use();
+  const { busy, fault } = useSyncExternalStore(subscribe, () => status, () => IDLE);
+
+  useEffect(() => {
+    let cancelled = false;
+    const can = pushSupport();
+    if (can === 'no') setSupport('no');
+    else {
+      serverKey().then(
+        (key) => !cancelled && setSupport(key || pushStore.get().on ? can : 'no'),
+        // A reader who has it on can still switch it off during an outage.
+        () => !cancelled && setSupport(pushStore.get().on ? can : 'no')
+      );
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return { support, on: record.on, busy, fault };
+}

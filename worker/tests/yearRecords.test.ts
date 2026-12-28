@@ -1,9 +1,9 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { readCard, type PlayerMatch } from '../src/records/card';
 import { bestBowling, highScores, packMatch, rankYear, unpackMatch } from '../src/records/totals';
 import { fixtureMatch, RecordsBuilder } from '../src/records/builder';
+import { Sql } from './stubs/sql';
 
 // A 1950 Test as the upstream sends it (trimmed): Australia (Q) v England (S).
 const CARD_1950 = [
@@ -116,29 +116,6 @@ test('only finished international-format rows with both sides become matches', (
 });
 
 // The builder against an in-memory SQLite and a scripted upstream.
-class Sql {
-  db = new DatabaseSync(':memory:');
-  exec(query: string, ...bindings: unknown[]) {
-    if (!bindings.length && query.trim().split(';').filter((s) => s.trim()).length > 1) {
-      this.db.exec(query);
-      return this.cursor([], 0);
-    }
-    const st = this.db.prepare(query);
-    if (/^\s*(SELECT|WITH)/i.test(query)) return this.cursor(st.all(...(bindings as never[])) as never[], 0);
-    return this.cursor([], Number(st.run(...(bindings as never[])).changes));
-  }
-  private cursor(rows: Record<string, unknown>[], rowsWritten: number) {
-    return {
-      toArray: () => rows.map((r) => ({ ...r })),
-      one: () => {
-        if (!rows.length) throw new Error('no rows');
-        return { ...rows[0] };
-      },
-      rowsWritten,
-    };
-  }
-}
-
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 22);
 const fixture = (mf: string, t1f: string, t2f: string, date: string, extra: object = {}) => ({

@@ -25,7 +25,8 @@ Next.js 15 (Vercel) ──SSR/ISR fetch──▶ Cloudflare Worker `worker` ─�
   2026-11-10; the poll still runs in the browser). Server renders
   still call the Worker directly. The `/live` WebSocket can't be proxied by Vercel, so it still
   dials the Worker; where that's blocked the browser long-polls the same `/live` through the proxy.
-- User state (follows, alert rules, notifications, theme) lives in the browser (`localStorage`).
+- User state (follows, alert rules, notifications, theme) lives in the browser (`localStorage`). The one
+  exception is opt-in: push alerts keep a browser's push address and follows in the Worker (Automations › Push).
 
 ## Folder structure
 
@@ -50,6 +51,7 @@ cricket/
     ├── src/index.ts         Request handling, CORS, cache, SWR
     ├── src/routes.ts        Route allowlist: upstream, method translation, typed params, TTLs
     ├── src/hubRules.ts      Live hub limits: topic admission, socket and message ceilings
+    ├── src/push/            Push alerts: sign-up rules, change detection, encryption, the hub that sends
     ├── tests/               node:test suites for params, hub rules and the handler (`npm test`)
     ├── src/upstreams.ts     The five upstream hosts
     ├── scripts/probe.sh     Manual endpoint probing
@@ -152,10 +154,10 @@ Shared vocabulary lives in one place each: `isChaseTight` (telemetry), `MATCH_FO
 Stored alerts are rebuilt field by field in `parseAutomations`; an unreadable scope drops the alert.
 
 Match-list innings (`feedInnings`): the upstream's `j/k/l/m` are the innings in batting order. The slots
-assume the sides alternate; `followedOn` swaps the last two for a follow-on — live when `d` (3 = the
-side that batted first is in its second innings, 4 = the other side's) points at the other slot,
-finished from the result (won by wickets → batted last; lost by runs → batted last; won by an
-innings → batted once). Draws stay as sent. A 0/0 in 0 overs that `d` doesn't
+assume the sides alternate; `followedOn` swaps the last two for a follow-on — from `d`, which runs
+3 then 6 in a normal match and 4 then 5 after a follow-on; finished also from the result (won by wickets →
+batted last; lost by runs → batted last; won by an innings → batted once). The Worker's push alerts read it the
+same way (`worker/src/push/detect.ts`): change both. A 0/0 in 0 overs that `d` doesn't
 name as in play is an innings nobody has batted and is dropped: the upstream sends one mid-innings after
 closing an innings by mistake. The card has the same phantom; `settleCard` (`innings.ts`, applied in
 `useApiMatchExtras`) marks it not started, and `feedFromRows` drops the withdrawn `tc` row (`sh` 0);
@@ -483,7 +485,20 @@ with the chosen moments, and a `PLAYER` 50/100 rule per followed player. They ar
 never stored, ids start `follow:` (no `recordFire`), and deliver to the browser too. Settings
 (`pc.followAlerts`: on/off plus the moments switched off — Match start, Wickets, 50s and 100s, Close
 chase, Results) live in `components/follow/FollowAlertsPanel` on My Cricket and Alerts. The first Follow click asks for browser
-permission (`askOnFollow`, the click is the gesture). Still tab-open only: no push server.
+permission (`askOnFollow`, the click is the gesture).
+
+**Push (2026-12-28): alerts with the site closed.** "Alerts when closed" (`components/follow/PushSwitch`, in the
+Notifications panel) is off until the reader turns it on. `lib/push.ts` then subscribes the browser and posts its
+address, followed teams and series, and the wanted moments (match start, wickets, results only: 50s, close chases,
+players and the reader's own alerts need a ball feed and stay tab-open). `PushSync` (root layout) re-posts when follows
+change and once a day; muting, unfollowing everything or switching off deletes it on the Worker. `pc.push` holds the
+switch, what the Worker last accepted, and addresses it hasn't confirmed deleting; whatever failed is retried. The Worker side is worker/README › Push alerts. Event keys are the engine's
+own, used as notification tags, and `pushSends` stops an open tab raising what the Worker has accepted to send.
+`frontend/worker/index.ts` is compiled into the service worker by next-pwa (none under `next dev`); it shows the
+alert, opens its page and passes on an address the browser swaps. System notifications from an open tab go through
+the service worker too, because Android refuses `new Notification`. iPhone and iPad allow push only from the Home
+Screen, where storage is separate from Safari's: they get install steps instead of the switch. With no `VAPID_KEY`
+on the Worker, `/push/key` is a 503 and the switch isn't drawn.
 
 ## Match quiz
 

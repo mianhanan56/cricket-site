@@ -246,18 +246,17 @@ const isUnplayed = (inn: InningsScore): boolean => inn.runs === 0 && inn.wickets
 /**
  * Did the side batting second go straight back in? The slots assume the sides
  * alternate, so a follow-on swaps the last two. Decided only where the feed proves
- * it: live from `currentInnings` (3 = team 1's second innings, 4 = team 2's) pointing
- * at the other slot; finished from who the result says batted last, or once (an
- * innings win). A draw says neither and stays as sent.
+ * it: from `currentInnings`, which runs 3 then 6 in a normal match and 4 then 5 after
+ * a follow-on (odd is team 1); finished also from who the result says batted last, or
+ * once (an innings win).
  */
 function followedOn(m: ApiRawMatch, home: Team, away: Team, status: MatchStatus): boolean {
   if (!m.thirdInningsScore) return false;
   const fourth = parseScore(m.fourthInningsScore, '');
   const playedFourth = fourth !== null && !isUnplayed(fourth);
+  if (m.currentInnings === 5 || (m.currentInnings === 4 && !playedFourth)) return true;
 
-  if (status === 'LIVE') {
-    return (m.currentInnings === 4 && !playedFourth) || (m.currentInnings === 3 && playedFourth);
-  }
+  if (status === 'LIVE') return m.currentInnings === 3 && playedFourth;
   if (status !== 'COMPLETED') return false;
 
   const { winnerKey, method } = attributeResult(m.statusText, home, away);

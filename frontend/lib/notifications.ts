@@ -119,22 +119,29 @@ export function pushNotification(opts: PushOptions): PulseNotification {
   notificationsStore.set((prev) => [item, ...prev].slice(0, MAX_KEPT));
   toastListeners.forEach((l) => l(item));
 
-  if (opts.system && systemPermission() === 'granted') {
-    try {
-      // Tagged by event, so a repeat from a second tab replaces the first rather than stacking.
-      const n = new Notification(item.title, { body: item.body, tag: item.eventKey ?? item.id, icon: '/icon.svg' });
-      if (item.href) {
-        n.onclick = () => {
-          window.focus();
-          window.location.assign(item.href as string);
-        };
-      }
-    } catch {
-      // Some mobile browsers only allow notifications from a service worker.
-    }
-  }
+  if (opts.system && systemPermission() === 'granted') void showSystem(item);
 
   return item;
+}
+
+async function showSystem({ id, title, body, href, eventKey }: PulseNotification): Promise<void> {
+  // Tagged by event, so a repeat from a second tab replaces the first rather than stacking.
+  const options = { body, tag: eventKey ?? id, icon: '/icons/192', data: { href } };
+  try {
+    // Android refuses `new Notification`; the service worker (worker/index.ts) also handles the tap.
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (reg?.active) {
+      await reg.showNotification(title, options);
+      return;
+    }
+    const n = new Notification(title, options);
+    n.onclick = () => {
+      window.focus();
+      if (href) window.location.assign(href);
+    };
+  } catch {
+    // Permission withdrawn meanwhile, or a browser that shows none.
+  }
 }
 
 export const markRead = (id: string) =>

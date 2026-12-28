@@ -532,6 +532,25 @@ describe('follow-ons in the match list', () => {
     assert.deepEqual(sides(m), ['456/10 & 86/3', '206/10 & 335/10']);
   });
 
+  it('reads that chase while it is on', () => {
+    const m = toMatch(
+      '1471',
+      {
+        ...row,
+        packedState: 42,
+        team1Key: 'HC',
+        team2Key: 'H0',
+        currentInnings: 5,
+        firstInningsScore: '456/10(152.5',
+        secondInningsScore: '206/10(64.5',
+        thirdInningsScore: '335/10(116.2',
+        fourthInningsScore: '50/2(9.0',
+      },
+      feedNames({ HC: 'PUN', H0: 'CHG' })
+    );
+    assert.deepEqual(sides(m), ['456/10 & 50/2*', '206/10 & 335/10']);
+  });
+
   it('keeps the sides alternating on a win by runs', () => {
     const m = toMatch(
       '14R1',

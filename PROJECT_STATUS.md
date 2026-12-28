@@ -26,7 +26,8 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 - **Share button**: match, player, team, series and records pages.
 - **Search**: overlay + `/search`; teams, ~14k players, ~1.3k series, abbreviations, record lists.
 - **Follows, alerts, notifications**: multi-moment alerts, "Live match" scope, notification centre;
-  delivery only while a tab is open (no push server).
+  delivery while a tab is open, plus opt-in push with the site closed (match start, wickets, results of
+  followed teams and series; built 2026-12-28, not deployed).
 - **Platform**: light/dark theme, PWA, SEO (canonicals, OG/Twitter, JSON-LD, sitemap ≈1.85k URLs),
   security headers + CSP, static/ISR rendering, WebSocket live hub (Durable Object) with long-poll fallback on the same `/live` (built 2026-12-24, not deployed).
   Anti-scraping: Worker locked to the site by `WORKER_PROXY_SECRET`, AI/scraper
@@ -34,7 +35,7 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 
 ## Health
 
-- Tests: frontend 312 pass (2026-12-28); worker 64 pass. tsc and lint clean.
+- Tests: frontend 334 pass (2026-12-28); worker 99 pass. tsc and lint clean.
 - Build: production `next build` passes from an isolated copy on Next 15.5.29.
 - Deploy: frontend on Vercel (team paused 2026-11-21, lifts 2026-12-21); Worker on Cloudflare,
   deployed 2026-12-22 (records builder included); `WORKER_PROXY_SECRET` set 2026-12-23.

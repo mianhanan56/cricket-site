@@ -8,10 +8,11 @@ If anything conflicts, trust: source code → ARCHITECTURE.md → PROJECT_STATUS
 
 ## Project
 
-Live cricket site (scores, match telemetry, momentum, series stats, client-side alerts, match quiz).
+Live cricket site (scores, match telemetry, momentum, series stats, alerts, match quiz).
 Next.js 15 App Router (React 19) + TypeScript + SCSS Modules in `frontend/`, deployed to Vercel
 (`pulsecrease.vercel.app`). All data comes from the upstream's undocumented internal APIs through a
-Cloudflare Worker in `worker/` (`pulsecrease-api`). **No backend, no database.** Docs and comments call
+Cloudflare Worker in `worker/` (`pulsecrease-api`). **No backend, no database** (the Worker's
+Durable Objects store year records and push sign-ups). Docs and comments call
 the data source "the upstream" — never name it (user rule); only `worker/src` hosts/headers and
 `worker/scripts/probe.sh` do, because the calls need them.
 
@@ -30,6 +31,8 @@ the data source "the upstream" — never name it (user rule); only `worker/src` 
   pages error without `/records/team` and `/records/year` types 7 and 8.
 - Share button and yet-to-bat averages (2026-12-28) are built, not deployed: Worker first (`SHAPE_VERSION` 5);
   until then the averages just don't show.
+- Push alerts (2026-12-28) are built, not deployed: set `VAPID_KEY` once, deploy the Worker (migration `v3`), then the
+  site (worker/README › Push alerts). The switch stays hidden until the Worker has the key.
 - Redesign: home and match centre have had their layout pass; next pages are the user's pick
   (series, fixtures, rankings, teams, players).
 

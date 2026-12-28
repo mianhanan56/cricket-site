@@ -2,7 +2,7 @@
 
 Live cricket intelligence — scores, match telemetry, momentum, and alerts that fire on their own.
 
-There is no backend and no database. Every page's data comes live from the upstream's
+There is no separate backend or database server. Every page's data comes live from the upstream's
 own internal APIs, reached through a Cloudflare Worker that allowlists the
 endpoints, caches at the edge and adds CORS. The Next.js app talks only to that
 Worker.
@@ -154,4 +154,6 @@ starting, a wicket, a tight chase, a stoppage and a result come off the match
 list; sixes, fours and 50/100 milestones off the ball feed of in-scope matches.
 Nothing fires on the first snapshot, and a shared ledger stops two open tabs
 delivering the same event twice. Alerts reach the notification center and,
-with permission, the system tray — while a PulseCrease tab is open.
+with permission, the system tray — while a PulseCrease tab is open. A reader can also
+turn on push alerts, which the Worker sends with the site closed: match starts, wickets
+and results of followed teams and series ([worker/README.md](worker/README.md) › Push alerts).

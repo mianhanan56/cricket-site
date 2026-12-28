@@ -44,7 +44,22 @@ class_name = "RecordsBuilder"
 tag = "v2"
 new_sqlite_classes = ["RecordsBuilder"]
 
-# Restarts the records builder if its own schedule was lost.
+# Push alerts for readers with the site closed (src/push/hub.ts).
+[[durable_objects.bindings]]
+name = "PUSH_HUB"
+class_name = "PushHub"
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["PushHub"]
+
+# Push sign-ups per calling address. Loose enough for a mobile network behind one address.
+[[ratelimits]]
+name = "PUSH_LIMITER"
+namespace_id = "1002"
+simple = { limit = 30, period = 60 }
+
+# Restarts the records builder and the push hub if their own schedules were lost.
 [triggers]
 crons = ["23 * * * *"]
 

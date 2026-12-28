@@ -9,7 +9,9 @@ import {
   useFollowAlerts,
 } from '@/lib/followAlerts';
 import { useNotificationPermission } from '../automations/useNotificationPermission';
+import { usePush } from '@/lib/push';
 import Icon from '../ui/Icon';
+import PushSwitch from './PushSwitch';
 import styles from './FollowAlertsPanel.module.scss';
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -36,6 +38,7 @@ export default function FollowAlertsPanel({
   const follows = useFollows();
   const prefs = useFollowAlerts();
   const [permission, requestPermission] = useNotificationPermission();
+  const push = usePush();
   const titleId = useId();
   const phrase = followedPhrase(follows);
 
@@ -84,7 +87,10 @@ export default function FollowAlertsPanel({
         })}
       </ul>
 
-      {browser && permission && permission !== 'unsupported' && (
+      <PushSwitch />
+
+      {/* The switch above asks the browser itself, and says more than "while open" once it is on. */}
+      {browser && permission && permission !== 'unsupported' && (permission === 'denied' || !(push.on || (push.support === 'yes' && permission === 'default'))) && (
         <div className={styles.browser} aria-live="polite">
           {permission === 'granted' ? (
             <p className={styles.browserOn}>

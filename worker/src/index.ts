@@ -2,6 +2,7 @@
 // an edge cache, CORS, and stale data rather than an error when the upstream hiccups.
 // No bot-protection circumvention: if the upstream adds a challenge, stop (README).
 // With WORKER_PROXY_SECRET set, data routes answer only the site (its proxy and its renders).
+// The one thing it accepts is a sign-up for push alerts (src/push).
 
 import { POLL_ADDRESS_HEADER } from './live';
 import { UPSTREAMS } from './upstreams';
@@ -9,6 +10,9 @@ import { fetchUpstream, UPSTREAM_TIMEOUT_MS } from './upstream';
 import { merge, remember, splitKnown, type Mapping } from './names';
 import { SHAPE_VERSION } from './shape';
 import { SHAPES } from './shapes';
+import { parseVapid } from './push/encrypt';
+import { PUSH_ADDRESS_HEADER } from './push/hub';
+import { MAX_BODY_CHARS } from './push/rules';
 import {
   matchRoute,
   ParamError,
@@ -21,12 +25,19 @@ import {
 
 export { LiveHub } from './live';
 export { RecordsBuilder } from './records/builder';
+export { PushHub } from './push/hub';
 
 export interface Env {
   ALLOWED_ORIGINS: string;
   LIVE_HUB: DurableObjectNamespace;
   /** Builds the calendar-year records (src/records/builder.ts). */
   RECORDS_BUILDER: DurableObjectNamespace;
+  /** Push alerts: sign-ups, and the sender (src/push/hub.ts). */
+  PUSH_HUB: DurableObjectNamespace;
+  /** Per-address ceiling on push sign-ups. */
+  PUSH_LIMITER?: RateLimit;
+  /** The push key pair (scripts/vapid.mjs, `wrangler secret put`). Without it the site offers no push alerts. */
+  VAPID_KEY?: string;
   /** Per-address request ceiling (wrangler.toml `ratelimits`). Absent in a deploy without the binding. */
   RATE_LIMITER?: RateLimit;
   /**
@@ -98,6 +109,8 @@ export default {
       return hub.fetch(request);
     }
 
+    if (url.pathname.startsWith('/push/')) return servePush(request, url, env, bucket.key, cors);
+
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return json({ error: 'Method not allowed' }, 405, cors);
     }
@@ -130,9 +143,10 @@ export default {
       : serve(route, params, cors, ctx);
   },
 
-  // Hourly: a builder that stopped scheduling itself (an alarm lost to an outage) starts again.
+  // Hourly: one that stopped scheduling itself (an alarm lost to an outage) starts again.
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(builder(env).fetch('https://records/kick').then(() => undefined));
+    if (parseVapid(env.VAPID_KEY)) ctx.waitUntil(pushHub(env).fetch('https://push/kick').then(() => undefined));
   },
 } satisfies ExportedHandler<Env>;
 
@@ -155,6 +169,34 @@ async function longPoll(request: Request, env: Env, hub: DurableObjectStub, addr
 }
 
 const builder = (env: Env) => env.RECORDS_BUILDER.get(env.RECORDS_BUILDER.idFromName('records'));
+
+const pushHub = (env: Env) => env.PUSH_HUB.get(env.PUSH_HUB.idFromName('push'));
+
+/** `/push/key` says whether alerts can be had; the two POSTs go on to the hub. */
+async function servePush(request: Request, url: URL, env: Env, address: string, cors: Headers): Promise<Response> {
+  if (env.WORKER_PROXY_SECRET && !fromSite(request, env)) return json({ error: 'Forbidden' }, 403, cors);
+  const keys = parseVapid(env.VAPID_KEY);
+  if (!keys) return json({ error: 'Push alerts unavailable' }, 503, cors);
+  if (url.pathname === '/push/key' && request.method === 'GET') return json({ key: keys.publicKey }, 200, cors);
+  if (url.pathname !== '/push/subscribe' && url.pathname !== '/push/unsubscribe') return json({ error: 'Not found' }, 404, cors);
+  if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, cors);
+  // A JSON type can't be sent from another site's page without asking first.
+  if (!request.headers.get('Content-Type')?.startsWith('application/json')) return json({ error: 'JSON only' }, 415, cors);
+  if (env.PUSH_LIMITER && !(await env.PUSH_LIMITER.limit({ key: address })).success) {
+    cors.set('Retry-After', '60');
+    return json({ error: 'Too many requests' }, 429, cors);
+  }
+  if (Number(request.headers.get('Content-Length') ?? 0) > MAX_BODY_CHARS) return json({ error: 'Too large' }, 413, cors);
+  const body = await request.text();
+  if (body.length > MAX_BODY_CHARS) return json({ error: 'Too large' }, 413, cors);
+  try {
+    const res = await pushHub(env).fetch(`https://push${url.pathname.slice('/push'.length)}`, { method: 'POST', body, headers: { [PUSH_ADDRESS_HEADER]: address } });
+    return res.status === 204 ? json({ ok: true }, 200, cors) : json(await res.json(), res.status, cors);
+  } catch (err) {
+    console.warn('push hub unreachable', String(err));
+    return json({ error: 'Push alerts unavailable' }, 502, cors);
+  }
+}
 
 const NOT_BUILT_HEADER = 'x-records-not-built';
 const NOT_BUILT_TTL_SECONDS = 60;

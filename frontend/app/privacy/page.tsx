@@ -6,16 +6,17 @@ import styles from './privacy.module.scss';
 export const metadata = pageMeta({
   title: 'Privacy Policy',
   description:
-    'What PulseCrease stores and why: no accounts, no cookies, anonymous page counts, and your follows and alerts kept in your own browser.',
+    'What PulseCrease stores and why: no accounts, no cookies, anonymous page counts, and your follows and alerts kept in your own browser unless you turn on alerts for when the site is closed.',
   path: '/privacy',
 });
 
-const UPDATED = '10 November 2026';
+const UPDATED = '28 December 2026';
 
 const GLANCE: Array<[string, string]> = [
   ['Account', 'None — there is nothing to sign up for'],
   ['Cookies', 'None set by PulseCrease'],
   ['On your device', 'Follows, alert rules, notifications, recent searches, quiz answers, theme'],
+  ['On our server', 'Nothing, unless you turn on Alerts when closed'],
   ['Analytics', 'Anonymous page counts, no cookies, no cross-site tracking'],
 ];
 
@@ -39,7 +40,8 @@ export default function PrivacyPage() {
         <p>
           The teams, players and series you follow, your alert rules, the notifications they raise, recent
           searches, quiz answers and your light or dark theme are saved in your browser’s local storage. They
-          are never sent to us, and they don’t follow you to another browser or device.
+          don’t follow you to another browser or device, and they are not sent to us, with one exception: Alerts
+          when closed, described under Notifications.
         </p>
         <p>
           To read pages faster and offline, the site also keeps a copy of recently viewed pages and match data
@@ -49,9 +51,19 @@ export default function PrivacyPage() {
 
       <InfoSection id="notifications" title="Notifications">
         <p>
-          Alerts are worked out in your browser while PulseCrease is open. If you allow notifications, your
-          browser shows them; there is no push server and no notification address is collected. You can
-          withdraw the permission at any time in your browser’s site settings.
+          While PulseCrease is open, alerts are worked out in your browser. If you allow notifications, your
+          browser shows them.
+        </p>
+        <p>
+          <strong>Alerts when closed</strong> is off until you turn it on. While it is on, our server (hosted by
+          Cloudflare) keeps the notification address your browser gives us, the teams and series you follow,
+          which alerts you want, when you signed up and whether recent alerts could be delivered. It keeps no
+          name, email or IP address with them, and uses them only to send your alerts. Players you follow and alerts you set up yourself stay on your device.
+        </p>
+        <p>
+          The alerts travel, encrypted, through your browser maker’s own notification service, such as Google’s,
+          Apple’s, Mozilla’s or Microsoft’s. Turning the switch off deletes what we hold (if you are offline, the
+          next time you open the site), and so does an address that stops working. You can also withdraw the permission in your browser’s site settings.
         </p>
       </InfoSection>
 

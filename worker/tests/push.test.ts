@@ -1,0 +1,651 @@
+import { beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../src/index';
+import { detect, wording, type ListMatch, type Seen } from '../src/push/detect';
+import { encrypt, fromBase64Url, parseVapid, toBase64Url, Vapid } from '../src/push/encrypt';
+import { CHANGES_PER_BROWSER, CHANGES_PER_DAY, JOINS_PER_ADDRESS, MAX_SUBSCRIBERS, pace, PushHub, SENDS_PER_RUN } from '../src/push/hub';
+import { readEndpoint, readSignUp } from '../src/push/rules';
+import { Sql } from './stubs/sql';
+
+const NOW = Date.UTC(2026, 11, 28, 10);
+const SECOND = 1_000;
+const MINUTE = 60 * SECOND;
+const NAMES = { team1: 'IND', team2: 'AUS', series: 'Border-Gavaskar Trophy' };
+console.warn = () => {};
+console.info = () => {};
+
+// ---------------------------------------------------------------- Encryption
+
+// RFC 8291, section 5 and appendix A.
+const RFC = {
+  p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4',
+  auth: 'BTBZMqHH6r4Tts7J_aSIgg',
+  ourPrivate: 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw',
+  ourPublic: 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8',
+  salt: 'DGv6ra1nlYgDCS1FRnbzlw',
+  message:
+    'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN',
+};
+const jwk = (pub: string, d?: string) => {
+  const p = fromBase64Url(pub);
+  return { kty: 'EC', crv: 'P-256', x: toBase64Url(p.slice(1, 33)), y: toBase64Url(p.slice(33)), ...(d ? { d } : null) };
+};
+
+test("a message matches the standard's own worked example, byte for byte", async () => {
+  const curve = { name: 'ECDH', namedCurve: 'P-256' };
+  const keys = {
+    publicKey: await crypto.subtle.importKey('jwk', jwk(RFC.ourPublic), curve, true, []),
+    privateKey: await crypto.subtle.importKey('jwk', jwk(RFC.ourPublic, RFC.ourPrivate), curve, true, ['deriveBits']),
+  } as CryptoKeyPair;
+  const body = await encrypt(RFC, 'When I grow up, I want to be a watermelon', { salt: fromBase64Url(RFC.salt), keys });
+  assert.equal(toBase64Url(body), RFC.message);
+});
+
+async function newKey() {
+  const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+  const { d } = (await crypto.subtle.exportKey('jwk', pair.privateKey)) as { d: string };
+  const raw = (await crypto.subtle.exportKey('raw', pair.publicKey)) as ArrayBuffer;
+  return { text: `${toBase64Url(raw)}.${d}`, publicKey: pair.publicKey };
+}
+
+test('the sender signature verifies, names the push service, and is made once for many messages', async () => {
+  const { text, publicKey } = await newKey();
+  const vapid = new Vapid(parseVapid(text)!, 'https://example.test');
+  const header = await vapid.authorization('https://fcm.googleapis.com/fcm/send/abc', NOW);
+  const [, token, key] = /^vapid t=(.+), k=(.+)$/.exec(header)!;
+  assert.equal(key, text.split('.')[0]);
+  const [head, claims, signature] = token.split('.');
+  const read = (part: string) => JSON.parse(new TextDecoder().decode(fromBase64Url(part)));
+  assert.deepEqual(read(claims), { aud: 'https://fcm.googleapis.com', exp: NOW / 1000 + 12 * 3600, sub: 'https://example.test' });
+  const signed = new TextEncoder().encode(`${head}.${claims}`);
+  assert.ok(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, publicKey, fromBase64Url(signature), signed));
+
+  assert.equal(await vapid.authorization('https://fcm.googleapis.com/fcm/send/other', NOW + MINUTE), header);
+  assert.notEqual(await vapid.authorization('https://web.push.apple.com/x', NOW), header);
+});
+
+test('a missing or malformed key pair reads as none', async () => {
+  for (const bad of [undefined, '', 'abc', 'a.b', `${(await newKey()).text}.x`]) assert.equal(parseVapid(bad), null);
+});
+
+// ---------------------------------------------------------------- Sign-up rules
+
+const KEYS = { p256dh: RFC.p256dh, auth: RFC.auth };
+const endpoint = (n: number | string = 1) => `https://fcm.googleapis.com/fcm/send/${n}`;
+const signUp = (over: object = {}) => ({ endpoint: endpoint(), keys: KEYS, teams: ['T1'], series: [], moments: ['start', 'wicket', 'result'], ...over });
+
+test("only the browsers' own push services are taken as an address", () => {
+  for (const ok of [endpoint(), 'https://updates.push.services.mozilla.com/wpush/v2/a', 'https://web.push.apple.com/a', 'https://wns2-by3p.notify.windows.com/w/?token=a']) {
+    assert.equal(readEndpoint(ok), ok);
+  }
+  for (const bad of [
+    'http://fcm.googleapis.com/a', 'https://fcm.googleapis.com:8443/a', 'https://user@fcm.googleapis.com/a',
+    'https://fcm.googleapis.com.evil.test/a', 'https://evilpush.apple.com/a', 'https://localhost/a', 'https://10.0.0.1/a', 'nope', 7, `${endpoint()}${'x'.repeat(1100)}`,
+    // One address spelled another way would take a second place.
+    `${endpoint()}#1`, `${endpoint()}#`, `${endpoint()}?a`, `${endpoint()}?`, 'https://fcm.googleapis.com/fcm/send/%31', 'https://fcm.googleapis.com/fcm//send/1', 'https://db5p.notify.windows.com/w/?token=a&b=1',
+    'https://db5p.notify.windows.com/w/?token=a/b', 'https://db5p.notify.windows.com/w/?token=%41b', 'https://db5p.notify.windows.com/w/?&token=a',
+  ]) assert.equal(readEndpoint(bad), null, String(bad));
+  assert.equal(readEndpoint('https://db5p.notify.windows.com/w/?token=a%2fb%3d'), 'https://db5p.notify.windows.com/w/?token=a%2Fb%3D');
+});
+
+test('a sign-up needs real keys, something followed and a moment we send', () => {
+  assert.deepEqual(readSignUp(signUp({ teams: ['Z', 'A', 'A'], series: ['B'], moments: ['wicket', 'constructor', 'chase'] })), {
+    endpoint: endpoint(), ...KEYS, follows: ['s:B', 't:A', 't:Z'], moments: 2,
+  });
+  for (const bad of [
+    null, 'x', {}, signUp({ teams: [] }), signUp({ teams: ["A' OR 1"] }), signUp({ teams: 'T1' }), signUp({ moments: ['chase'] }),
+    signUp({ moments: undefined }), signUp({ keys: { ...KEYS, auth: 'short' } }), signUp({ keys: undefined }), signUp({ endpoint: 'https://evil.test/' }),
+    signUp({ teams: Array.from({ length: 61 }, (_, i) => `T${i}`) }),
+  ]) assert.equal(readSignUp(bad), null, JSON.stringify(bad)?.slice(0, 80));
+});
+
+// ---------------------------------------------------------------- What counts as news
+
+// packedState: 1 = ODI, +4 live, +8 finished; 2/6/10 the same for a Test.
+const odi = (over: Partial<ListMatch> = {}): ListMatch => ({
+  team1Key: 'T1', team2Key: 'T2', seriesKey: 'S1', format: 'ODI', packedState: 5, currentInnings: 1, startTime: NOW - 60 * MINUTE, ...over,
+});
+const learn = (m: ListMatch) => detect('M1', m, null, NOW, 0).seen;
+const keys = (m: ListMatch, was: Seen | null, gap = 30 * SECOND) => detect('M1', m, was, NOW, gap).events.map((e) => e.key);
+
+test('a match met for the first time is learned, not announced', () => {
+  assert.deepEqual(detect('M1', odi({ firstInningsScore: '90/4(18.2' }), null, NOW, 0), { seen: { status: 'LIVE', wickets: [4, null, null, null] }, events: [] });
+});
+
+test('a start, a wicket and a result are each announced once', () => {
+  const before = learn(odi({ packedState: 1 }));
+  assert.deepEqual(keys(odi(), before), ['start:M1']);
+
+  const four = learn(odi({ firstInningsScore: '90/4(18.2' }));
+  assert.deepEqual(keys(odi({ firstInningsScore: '91/4(18.4' }), four), []);
+  assert.deepEqual(keys(odi({ firstInningsScore: '91/6(19.0' }), four), ['wkt:M1:T1:1:6'], 'two at once is one alert, at the new score');
+
+  const won = odi({ packedState: 9, statusText: 'IND won by 20 runs', firstInningsScore: '250/7(50.0', secondInningsScore: '230/10(48.1', currentInnings: 2 });
+  assert.deepEqual(keys(won, four), ['result:M1'], 'the last wicket is not a second alert');
+  assert.deepEqual(keys(won, learn(won)), []);
+});
+
+test('a score that is corrected, or drops out and comes back, repeats nothing', () => {
+  let seen = learn(odi({ firstInningsScore: '90/4(18.2' }));
+  for (const [score, expected] of [['90/5(18.3', ['wkt:M1:T1:1:5']], ['90/4(18.3', []], ['0/0(0.0', []], [undefined, []], ['92/5(19.0', []], ['93/6(19.2', ['wkt:M1:T1:1:6']]] as const) {
+    const got = detect('M1', odi({ firstInningsScore: score }), seen, NOW, 30 * SECOND);
+    assert.deepEqual(got.events.map((e) => e.key), expected, String(score));
+    seen = got.seen;
+  }
+});
+
+test('the wicket that ends an innings counts, and so does an early one in the next', () => {
+  const nine = learn(odi({ firstInningsScore: '200/9(44.0' }));
+  const next = odi({ firstInningsScore: '201/10(44.3', secondInningsScore: '0/0(0.0', currentInnings: 2 });
+  assert.deepEqual(keys(next, nine), ['wkt:M1:T1:1:10']);
+  assert.deepEqual(keys({ ...next, secondInningsScore: '4/1(0.5' }, learn(next)), ['wkt:M1:T2:1:1']);
+  assert.deepEqual(keys({ ...next, secondInningsScore: '88/5(20.0' }, learn(next)), [], 'an innings that appears half played was missing, not new');
+});
+
+test('a follow-on puts the wicket on the side that is batting', () => {
+  const test1 = (third: string) => odi({ format: 'Test', packedState: 6, firstInningsScore: '500/5!(120', secondInningsScore: '150/10(50.0', thirdInningsScore: third, currentInnings: 4 });
+  const [event] = detect('M1', test1('30/2(9.1'), learn(test1('30/1(9.0')), NOW, 30 * SECOND).events;
+  assert.equal(event.key, 'wkt:M1:T2:2:2');
+  assert.deepEqual(wording(event, test1('30/2(9.1'), NAMES), { title: 'Wicket: AUS 30/2', body: 'IND vs AUS · 9.1 ov' });
+});
+
+test('the chase after a follow-on is the first side’s, and none of its wickets is missed', () => {
+  const at = (inPlay: number, third: string, fourth?: string, over = {}) =>
+    odi({ format: 'Test', packedState: 6, firstInningsScore: '456/10(152.5', secondInningsScore: '206/10(64.5', thirdInningsScore: third, fourthInningsScore: fourth, currentInnings: inPlay, ...over });
+  let seen = learn(at(4, '330/9(115.0'));
+  const got: string[] = [];
+  for (const m of [at(4, '335/10(116.2'), at(5, '335/10(116.2', '0/0(0.0'), at(5, '335/10(116.2', '20/1(4.0'), at(5, '335/10(116.2', '50/2(9.0')]) {
+    const found = detect('M1', m, seen, NOW, 30 * SECOND);
+    got.push(...found.events.map((e) => `${e.key} ${wording(e, m, NAMES).title}`));
+    seen = found.seen;
+  }
+  assert.deepEqual(got, ['wkt:M1:T2:2:10 Wicket: AUS 335/10', 'wkt:M1:T1:2:1 Wicket: IND 20/1', 'wkt:M1:T1:2:2 Wicket: IND 50/2']);
+  const over = at(5, '335/10(116.2', '86/3(16.5', { packedState: 10, statusText: 'IND won by 7 wickets' });
+  assert.equal(wording({ moment: 'result', key: 'r' }, over, NAMES).body, 'IND 456 & 86/3 · AUS 206 & 335');
+});
+
+test('after an outage, old wickets are learned quietly but a result is still news', () => {
+  const four = learn(odi({ firstInningsScore: '90/4(18.2' }));
+  assert.deepEqual(keys(odi({ firstInningsScore: '120/7(28.0' }), four, 11 * MINUTE), []);
+  const over = odi({ packedState: 9, statusText: 'IND won by 20 runs' });
+  assert.deepEqual(keys(over, four, 60 * MINUTE), ['result:M1']);
+  assert.deepEqual(keys(over, four, 4 * 60 * MINUTE), []);
+});
+
+test('a finish waits a little for its result line, then goes without', () => {
+  const live = learn(odi({ firstInningsScore: '90/4(18.2' }));
+  const over = odi({ packedState: 9, statusText: 'Tea Break', firstInningsScore: '90/4(18.2' });
+  const held = detect('M1', over, live, NOW, 30 * SECOND);
+  assert.deepEqual([held.events, held.seen.status, held.seen.overAt], [[], 'LIVE', NOW]);
+  assert.deepEqual(detect('M1', { ...over, statusText: 'AUS won by 6 wickets' }, held.seen, NOW + MINUTE, MINUTE).events.map((e) => e.key), ['result:M1']);
+  const late = detect('M1', over, held.seen, NOW + 3 * MINUTE, MINUTE);
+  assert.deepEqual(wording(late.events[0], over, NAMES), { title: 'IND vs AUS has finished', body: 'IND 90/4' });
+});
+
+test('results read as a sentence, and a code is never printed', () => {
+  const result = { moment: 'result', key: 'result:M1' } as const;
+  const title = (m: Partial<ListMatch>) => wording(result, odi(m), NAMES).title;
+  assert.equal(title({ statusText: 'IND won by 20 runs' }), 'IND won by 20 runs');
+  assert.equal(title({ statusText: 'Match Drawn' }), 'IND vs AUS: Match Drawn');
+  assert.equal(title({ statusCode: '$x', statusText: '$x' }), 'IND vs AUS: No result');
+  assert.equal(title({ statusCode: 'q' }), 'IND vs AUS: Match abandoned');
+  const scores = { format: 'Test', packedState: 10, firstInningsScore: '250/10(80', secondInningsScore: '300/8!(90', thirdInningsScore: '120/4(30' };
+  assert.equal(wording(result, odi(scores), NAMES).body, 'IND 250 & 120/4 · AUS 300/8d');
+});
+
+test('looks are close while scores move, rare overnight, and early for a start', () => {
+  const upcoming = (inMs: number) => odi({ packedState: 1, startTime: NOW + inMs });
+  assert.equal(pace([odi()], NOW, 0), 30 * SECOND);
+  assert.equal(pace([odi()], NOW, 3 * 60 * MINUTE), 5 * MINUTE);
+  assert.equal(pace([upcoming(20 * MINUTE)], NOW, 0), 15 * MINUTE);
+  assert.equal(pace([upcoming(2 * MINUTE)], NOW, 0), MINUTE);
+  assert.equal(pace([upcoming(9 * 60 * MINUTE)], NOW, 0), 30 * MINUTE);
+  assert.equal(pace([odi({ packedState: 1, startTime: '2h : 10m' })], NOW, 0), 5 * MINUTE, 'a start time it cannot read');
+  assert.equal(pace([], NOW, 0), 30 * MINUTE);
+});
+
+// ---------------------------------------------------------------- The hub
+
+type Push = { url: string; headers: Record<string, string> };
+let list: Record<string, unknown>;
+let sent: Push[];
+let answer: (url: string) => number | Promise<number>;
+let retryAfter: string | null;
+let upstreamCalls: string[];
+let upstreamDown: boolean;
+let mappingDown: boolean;
+
+Object.assign(globalThis, {
+  fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (/googleapis|apple|mozilla|windows/.test(url)) {
+      sent.push({ url, headers: init!.headers as Record<string, string> });
+      const status = await answer(url);
+      return new Response(null, { status, headers: retryAfter ? { 'Retry-After': retryAfter } : {} });
+    }
+    upstreamCalls.push(url);
+    if (upstreamDown) return new Response('no', { status: 500 });
+    if (!url.includes('/mapping')) return Response.json(list);
+    if (mappingDown) return new Response('no', { status: 500 });
+    return Response.json({ t: [{ f_key: 'T1', n: 'India', sn: 'IND' }, { f_key: 'T2', n: 'Australia', sn: 'AUS' }], s: [{ f_key: 'S1', n: 'Trophy' }] });
+  },
+});
+
+// As the upstream sends a match, before shaping.
+const raw = (over: object = {}) => ({ b: 'T1', c: 'T2', q: '^S1', fo: 'ODI', n: 5, d: 1, ti: NOW - 60 * MINUTE, j: '90/4(18.2', ...over });
+
+let VAPID: string;
+async function hub() {
+  VAPID ??= (await newKey()).text;
+  let alarm: number | null = null;
+  const sql = new Sql();
+  const queued: Array<{ title: string; body: string }> = [];
+  const exec = sql.exec.bind(sql);
+  let written = 0;
+  sql.exec = (query, ...bindings) => {
+    if (query.startsWith('INSERT INTO outbox')) queued.push(JSON.parse(String(bindings[3])));
+    const cursor = exec(query, ...bindings);
+    written += cursor.rowsWritten;
+    return cursor;
+  };
+  const storage = { sql, getAlarm: async () => alarm, setAlarm: async (at: number) => void (alarm = at) };
+  const make = () => new PushHub({ storage } as never, { VAPID_KEY: VAPID });
+  let h = make();
+  const post = async (path: string, body: unknown) => (await h.fetch(new Request(`https://push${path}`, { method: 'POST', body: JSON.stringify(body) }))).status;
+  const outbox = () => sql.exec('SELECT * FROM outbox').toArray();
+  return {
+    post,
+    sql,
+    alarm: () => alarm,
+    written: () => written,
+    outbox,
+    subs: () => sql.exec('SELECT * FROM subs ORDER BY id').toArray(),
+    run: () => h.alarm(),
+    /** The runtime drops the object between runs; only storage is left. */
+    sleep: () => void (h = make()),
+    /** Every alert queued so far: they leave the outbox within the run. */
+    queued,
+  };
+}
+
+const clock = (t: { mock: { timers: { enable(o: object): void; setTime(ms: number): void } } }) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  let now = NOW;
+  return { pass: (ms: number) => t.mock.timers.setTime((now += ms)) };
+};
+
+beforeEach(() => {
+  list = { M1: raw(), M2: raw({ b: 'T8', c: 'T9', q: 'S9' }) };
+  sent = [];
+  upstreamCalls = [];
+  answer = () => 201;
+  retryAfter = null;
+  upstreamDown = false;
+  mappingDown = false;
+});
+
+test('signing up sends a first alert, and a wicket reaches only those who follow the match', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  assert.equal(await h.post('/subscribe', signUp()), 204);
+  assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint(2), teams: ['T5'] })), 204);
+  assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint(3), teams: [], series: ['S1'], moments: ['result'] })), 204);
+  assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint(4), teams: ['T2'], series: ['S1'] })), 204);
+  assert.equal(sent.length, 4, 'each new address gets the first alert');
+  assert.ok(h.alarm()! <= NOW + SECOND);
+
+  sent = [];
+  pass(SECOND);
+  await h.run();
+  assert.equal(sent.length, 0, 'the first look only learns');
+  assert.equal(h.alarm(), NOW + SECOND + 30 * SECOND);
+
+  h.sleep();
+  pass(30 * SECOND);
+  list.M1 = raw({ j: '95/5(19.3' });
+  await h.run();
+  assert.deepEqual(sent.map((s) => s.url).sort(), [endpoint(1), endpoint(4)], 'once each, however many ways it is followed');
+  assert.equal(sent[0].headers.Topic, 'wicket-M1');
+  assert.equal(sent[0].headers.TTL, '600');
+  assert.equal(h.outbox().length, 0);
+
+  sent = [];
+  h.sleep();
+  pass(30 * SECOND);
+  await h.run();
+  assert.equal(sent.length, 0);
+
+  pass(30 * SECOND);
+  list.M1 = raw({ n: 9, res: 'IND won by 20 runs' });
+  await h.run();
+  assert.deepEqual(sent.map((s) => s.url).sort(), [endpoint(1), endpoint(3), endpoint(4)]);
+});
+
+test('the same settings again cost nothing, new ones replace the old, and leaving removes everything', async (t) => {
+  clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp());
+  await h.post('/subscribe', signUp());
+  assert.equal(sent.length, 1);
+  assert.equal(h.subs().length, 1);
+  await h.post('/subscribe', signUp({ teams: ['T2'], series: ['S4'] }));
+  assert.deepEqual(h.subs().map((s) => s.follows), ['["s:S4","t:T2"]']);
+  assert.equal(await h.post('/unsubscribe', { endpoint: endpoint() }), 204);
+  assert.equal(h.subs().length, 0);
+  assert.equal(await h.post('/unsubscribe', { endpoint: endpoint() }), 204, 'twice is fine');
+  await h.run();
+  assert.equal(upstreamCalls.length, 0, 'with nobody signed up nothing is read');
+});
+
+test('an address its push service does not know is never stored', async (t) => {
+  clock(t);
+  const h = await hub();
+  answer = () => 404;
+  assert.equal(await h.post('/subscribe', signUp()), 410);
+  answer = () => 503;
+  assert.equal(await h.post('/subscribe', signUp()), 503);
+  assert.equal(h.subs().length, 0);
+  assert.equal(await h.post('/subscribe', { nope: 1 }), 400);
+});
+
+test('sign-ups stop at the ceiling, and those already in can still change theirs', async (t) => {
+  clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp());
+  for (let i = 2; i <= MAX_SUBSCRIBERS; i++) {
+    h.sql.exec('INSERT INTO subs (endpoint, p256dh, auth, moments, follows, at) VALUES (?, ?, ?, 7, ?, ?)', endpoint(i), KEYS.p256dh, KEYS.auth, '[]', NOW);
+  }
+  assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint('late') })), 409);
+  assert.equal(await h.post('/subscribe', signUp({ teams: ['T2'] })), 204);
+});
+
+test('a big audience goes out in batches the free plan allows, nobody twice, nobody missed', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp());
+  for (let i = 2; i <= 95; i++) {
+    h.sql.exec('INSERT INTO subs (endpoint, p256dh, auth, moments, follows, at) VALUES (?, ?, ?, 7, ?, ?)', endpoint(i), KEYS.p256dh, KEYS.auth, '["t:T1"]', NOW);
+  }
+  await h.run();
+  sent = [];
+  pass(30 * SECOND);
+  list.M1 = raw({ j: '95/5(19.3' });
+  const sizes: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const before = sent.length;
+    upstreamCalls = [];
+    await h.run();
+    sizes.push(sent.length - before);
+    assert.ok(sent.length - before + upstreamCalls.length <= 50, 'within one run’s calls');
+    h.sleep();
+    pass(SECOND);
+  }
+  assert.deepEqual(sizes, [SENDS_PER_RUN, SENDS_PER_RUN, 15]);
+  assert.equal(new Set(sent.map((s) => s.url)).size, 95);
+});
+
+test('a run cut short after marking its batch does not send it again', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp());
+  await h.run();
+  sent = [];
+  pass(30 * SECOND);
+  list.M1 = raw({ j: '95/5(19.3' });
+  // The runtime ends the object mid-send: its answer never comes.
+  let reached = () => {};
+  let end = (_: number) => {};
+  const sending = new Promise<void>((resolve) => (reached = resolve));
+  answer = () => (reached(), new Promise<number>((resolve) => (end = resolve)));
+  const cut = h.run();
+  await sending;
+  h.sleep();
+  answer = () => 201;
+  pass(SECOND);
+  await h.run();
+  assert.deepEqual([sent.length, h.outbox().length], [1, 0]);
+  end(201);
+  await cut;
+});
+
+test('a retry never lands on top of newer news', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp());
+  await h.run();
+  sent = [];
+  pass(30 * SECOND);
+  list.M1 = raw({ j: '95/5(19.3' });
+  answer = () => 503;
+  await h.run();
+  assert.equal(h.outbox().length, 1, 'the fifth waits for its retry');
+  pass(30 * SECOND);
+  list.M1 = raw({ j: '99/6(20.1' });
+  answer = () => 201;
+  await h.run();
+  assert.deepEqual([sent.length, h.outbox().length], [2, 0], 'the sixth goes instead of it');
+});
+
+test('dead addresses are dropped, refused ones after a few, busy ones tried again after a rest', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  for (const n of [1, 2, 3]) await h.post('/subscribe', signUp({ endpoint: endpoint(n) }));
+  await h.run();
+  sent = [];
+  pass(30 * SECOND);
+  list.M1 = raw({ n: 9, res: 'IND won by 20 runs' });
+  answer = (url) => (url === endpoint(1) ? 410 : url === endpoint(2) ? 429 : 403);
+  await h.run();
+  assert.deepEqual(sent.map((s) => s.url).sort(), [endpoint(1), endpoint(2), endpoint(3)]);
+  assert.deepEqual(h.subs().map((s) => [s.endpoint, s.failures]), [[endpoint(2), 0], [endpoint(3), 1]]);
+
+  const waits: number[] = [];
+  for (let i = 0; i < 2; i++) {
+    waits.push((h.alarm()! - Date.now()) / SECOND);
+    pass(h.alarm()! - Date.now());
+    if (i) answer = () => 201;
+    else retryAfter = '240';
+    await h.run();
+  }
+  assert.deepEqual(waits, [30, 240], 'the push service’s own wait wins when it is longer');
+  assert.deepEqual(sent.slice(3).map((s) => s.url), [endpoint(2), endpoint(2)]);
+  assert.equal(h.outbox().length, 0);
+});
+
+test('a push service that stays busy is given up on', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp());
+  await h.run();
+  sent = [];
+  pass(30 * SECOND);
+  list.M1 = raw({ n: 9, res: 'IND won by 20 runs' });
+  answer = () => 503;
+  for (let i = 0; i < 12; i++) {
+    await h.run();
+    pass(Math.max(0, h.alarm()! - Date.now()));
+  }
+  assert.deepEqual([sent.length, h.outbox().length, h.subs().length], [5, 0, 1]);
+});
+
+test('sides that swap at the toss, or are named late, are still called by their own names', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  list.M1 = raw({ c: 'TBC', n: 1, j: undefined, ti: NOW + 10 * MINUTE });
+  await h.post('/subscribe', signUp());
+  await h.run();
+  for (const m of [{ n: 1, j: undefined }, { b: 'T2', c: 'T1', j: '10/0(1.0' }, { b: 'T2', c: 'T1', j: '12/1(1.3' }]) {
+    pass(30 * SECOND);
+    list.M1 = raw(m);
+    h.sql.exec('UPDATE meta SET v = ? WHERE k = ?', JSON.stringify({ okAt: Date.now() - 30 * SECOND }), 'run');
+    await h.run();
+  }
+  assert.deepEqual(h.queued.map((p) => p.title), ['AUS vs IND is live', 'Wicket: AUS 12/1']);
+  assert.equal(h.queued[0].body, 'Trophy');
+  assert.equal(upstreamCalls.filter((u) => u.includes('/mapping')).length, 2, 'asked again only while a side is unknown');
+});
+
+test('a result still without its line is looked at again soon', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp());
+  await h.run();
+  pass(30 * SECOND);
+  list.M1 = raw({ n: 9, res: 'Innings Break' });
+  await h.run();
+  assert.equal(h.alarm()! - Date.now(), 30 * SECOND);
+});
+
+test('one unreadable match leaves the others their alerts', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp({ teams: ['T1', 'T8'] }));
+  await h.run();
+  sent = [];
+  pass(30 * SECOND);
+  list = { M0: null, M2: raw({ b: 'T8', c: 'T9', q: 7, j: 7 }), M1: raw({ j: '95/5(19.3' }) };
+  await h.run();
+  assert.equal(sent.length, 1);
+  assert.equal(h.alarm()! - Date.now(), 30 * SECOND);
+});
+
+test('an address swapped while a send to the old one fails is kept', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp());
+  await h.run();
+  pass(30 * SECOND);
+  list.M1 = raw({ j: '95/5(19.3' });
+  answer = async () => (await h.post('/subscribe', { endpoint: endpoint(9), keys: KEYS, replaces: endpoint(1) }), 410);
+  await h.run();
+  assert.deepEqual(h.subs().map((s) => s.endpoint), [endpoint(9)]);
+});
+
+test('changes are few rows each, limited for a browser and for the day, and never flood the upstream', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  const many = (p: string) => signUp({ teams: Array.from({ length: 60 }, (_, i) => `${p}${i}`) });
+  await h.post('/subscribe', many('A'));
+  await h.run();
+  upstreamCalls = [];
+  const before = h.written();
+  const answers: number[] = [];
+  for (let i = 0; i < CHANGES_PER_BROWSER + 3; i++) {
+    answers.push(await h.post('/subscribe', many(i % 2 ? 'A' : 'B')));
+    assert.ok(h.alarm()! >= NOW + 30 * SECOND, 'no look before the usual one');
+  }
+  assert.equal(answers.indexOf(429), CHANGES_PER_BROWSER);
+  assert.ok((h.written() - before) / CHANGES_PER_BROWSER <= 5, String(h.written() - before));
+  assert.equal(await h.post('/unsubscribe', { endpoint: endpoint() }), 204, 'leaving is never refused');
+
+  const joins: number[] = [];
+  for (let i = 0; i < JOINS_PER_ADDRESS + 1; i++) {
+    joins.push(await h.post('/subscribe', signUp()));
+    await h.post('/unsubscribe', { endpoint: endpoint() });
+  }
+  assert.equal(joins.indexOf(429), JOINS_PER_ADDRESS - 1, 'joining again and again counts too');
+
+  h.sql.exec('UPDATE meta SET v = ? WHERE k = ?', JSON.stringify({ day: Math.floor(NOW / 86_400_000), n: CHANGES_PER_DAY }), 'changes');
+  h.sleep();
+  assert.equal(await h.post('/subscribe', signUp()), 503);
+  pass(24 * 60 * MINUTE);
+  assert.equal(await h.post('/subscribe', signUp()), 204);
+});
+
+test('a day’s writes used up does not make a run throw', async (t) => {
+  clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp());
+  const exec = h.sql.exec;
+  h.sql.exec = (query, ...bindings) => {
+    if (/^\s*(INSERT|UPDATE|DELETE)/.test(query)) throw new Error('exceeded');
+    return exec(query, ...bindings);
+  };
+  await h.run();
+  assert.equal(h.alarm()! - Date.now(), 10 * MINUTE);
+});
+
+test('an old alert left in the queue is thrown away', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp());
+  await h.run();
+  sent = [];
+  h.sql.exec('INSERT INTO outbox (moment, keys, topic, payload, at) VALUES (?, ?, ?, ?, ?)', 'wicket', '["t:T1"]', 'x', '{}', NOW);
+  pass(11 * MINUTE);
+  await h.run();
+  assert.deepEqual([sent.length, h.outbox().length], [0, 0]);
+});
+
+test('an upstream outage is asked about less and less, and names that fail hold the alert back', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  mappingDown = true;
+  await h.post('/subscribe', signUp());
+  await h.run();
+  sent = [];
+  pass(30 * SECOND);
+  list.M1 = raw({ j: '95/5(19.3' });
+  await h.run();
+  assert.equal(sent.length, 0);
+  assert.equal(h.alarm()! - Date.now(), 30 * SECOND);
+  mappingDown = false;
+  pass(30 * SECOND);
+  await h.run();
+  assert.equal(sent.length, 1);
+
+  upstreamDown = true;
+  const waits: number[] = [];
+  for (let i = 0; i < 7; i++) {
+    pass(Math.max(0, h.alarm()! - Date.now()));
+    await h.run();
+    waits.push((h.alarm()! - Date.now()) / SECOND);
+  }
+  assert.deepEqual(waits, [30, 60, 120, 240, 480, 600, 600]);
+});
+
+test('a list it cannot read is left alone for a while rather than asked for every second', async (t) => {
+  clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp());
+  list = { M1: raw({ j: 7, b: 'T1' }) };
+  await h.run();
+  assert.ok(h.alarm()! - Date.now() >= 30 * SECOND);
+});
+
+test('a browser that swaps its address keeps what it follows', async (t) => {
+  clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp());
+  assert.equal(await h.post('/subscribe', { endpoint: endpoint(9), keys: KEYS, replaces: endpoint(1) }), 204);
+  assert.deepEqual(h.subs().map((s) => [s.endpoint, s.follows]), [[endpoint(9), '["t:T1"]']]);
+  assert.equal(await h.post('/subscribe', { endpoint: endpoint(8), keys: KEYS, replaces: endpoint(1) }), 404);
+});
+
+// ---------------------------------------------------------------- The routes
+
+const SITE = 'https://pulsecrease.vercel.app';
+async function call(path: string, init: RequestInit = {}, extra: object = {}) {
+  VAPID ??= (await newKey()).text;
+  const passed: string[] = [];
+  const stub = { idFromName: () => 'push', get: () => ({ fetch: async (url: string) => (passed.push(url), new Response(null, { status: 204 })) }) };
+  const env = { ALLOWED_ORIGINS: SITE, PUSH_HUB: stub, VAPID_KEY: VAPID, ...extra };
+  const res = await worker.fetch(new Request(`https://api.example.dev${path}`, init) as never, env as never, { waitUntil() {} } as never);
+  return { status: res.status, body: (await res.json()) as Record<string, unknown>, passed };
+}
+const JSON_POST = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' };
+
+test('the routes hand out the public half of the key only, and take sign-ups from the site alone', async () => {
+  const key = await call('/push/key');
+  assert.deepEqual(key.body, { key: VAPID.split('.')[0] });
+  assert.equal((await call('/push/key', {}, { VAPID_KEY: undefined })).status, 503);
+
+  assert.deepEqual((await call('/push/subscribe', JSON_POST)).passed, ['https://push/subscribe']);
+  assert.equal((await call('/push/subscribe', JSON_POST, { WORKER_PROXY_SECRET: 's' })).status, 403);
+  assert.equal((await call('/push/subscribe', { ...JSON_POST, headers: { ...JSON_POST.headers, 'x-pulse-proxy-secret': 's' } }, { WORKER_PROXY_SECRET: 's' })).status, 200);
+  assert.equal((await call('/push/subscribe')).status, 405);
+  assert.equal((await call('/push/subscribe', { method: 'POST', body: '{}' })).status, 415);
+  assert.equal((await call('/push/subscribe', { ...JSON_POST, body: 'x'.repeat(9_000) })).status, 413);
+  assert.equal((await call('/push/subscribe', JSON_POST, { PUSH_LIMITER: { limit: async () => ({ success: false }) } })).status, 429);
+  assert.equal((await call('/push/kick', JSON_POST)).status, 404, 'the inner route is not reachable from outside');
+});

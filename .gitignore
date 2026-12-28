@@ -38,6 +38,7 @@ frontend/public/workbox-*.js.map
 frontend/public/swe-worker-*.js
 frontend/public/swe-worker-*.js.map
 frontend/public/fallback-*.js
+frontend/public/worker-*.js
 
 # Playwright plugin snapshots/screenshots
 .playwright-mcp/

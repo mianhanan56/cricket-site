@@ -13,6 +13,7 @@ import SearchOverlay, { SearchHotkeys } from '../components/search/SearchOverlay
 import NotificationCenter from '../components/notifications/NotificationCenter';
 import Toaster from '../components/notifications/Toaster';
 import AutomationEngine from '../components/automations/AutomationEngine';
+import PushSync from '../components/automations/PushSync';
 import { Analytics } from '@vercel/analytics/next';
 import { SITE_URL } from '../lib/site';
 import { HOME_DESCRIPTION, HOME_TITLE, SITE_NAME } from '../lib/seo';
@@ -109,6 +110,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <NotificationCenter />
         <Toaster />
         <AutomationEngine />
+        <PushSync />
         <Analytics />
         <JsonLd data={siteGraph()} />
       </body>

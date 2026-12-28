@@ -21,6 +21,8 @@ export function createPersisted<T>(
 ): Persisted<T> {
   let value = fallback;
   let loaded = false;
+  /** The last change couldn't be stored, so storage is behind `value`. */
+  let unsaved = false;
   const listeners = new Set<() => void>();
 
   const read = () => {
@@ -41,6 +43,12 @@ export function createPersisted<T>(
       read();
       listeners.forEach((l) => l());
     });
+    // A page brought back by the Back button missed whatever `storage` events came meanwhile.
+    window.addEventListener('pageshow', (e) => {
+      if (!e.persisted || unsaved) return;
+      read();
+      listeners.forEach((l) => l());
+    });
   };
 
   const get = () => {
@@ -53,8 +61,10 @@ export function createPersisted<T>(
     value = typeof next === 'function' ? (next as (prev: T) => T)(value) : next;
     try {
       window.localStorage.setItem(key, JSON.stringify(value));
+      unsaved = false;
     } catch {
       // Storage full or blocked — the value still lives for this session.
+      unsaved = true;
     }
     listeners.forEach((l) => l());
   };

@@ -63,6 +63,12 @@
   color: $text-2;
   cursor: pointer;
   @include focus-ring;
+
+  &:disabled,
+  &[aria-disabled='true'] {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 }
 
 .track {
@@ -174,4 +180,62 @@
   svg {
     color: $signal-text;
   }
+}
+
+.push {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: $space-3;
+  padding-top: $space-4;
+  border-top: 1px solid $line;
+}
+
+.pushTitle {
+  font-size: $fs-md;
+  font-weight: 700;
+  line-height: $leading-tight;
+}
+
+.pushFault {
+  flex-basis: 100%;
+  font-size: $fs-sm;
+  color: $text-2;
+
+  // Out of the row but not hidden: a screen reader announces only a region it already knows.
+  &:empty {
+    position: absolute;
+  }
+}
+
+.dialog {
+  width: min(400px, calc(100vw - #{$space-8}));
+  max-width: none;
+  margin: auto;
+  padding: 0;
+  border: 1px solid $line-2;
+  border-radius: $r-lg;
+  background: $surface;
+  color: $text;
+  box-shadow: $shadow-pop;
+
+  &::backdrop {
+    background: rgb(0 0 0 / 55%);
+  }
+}
+
+.dialogPanel {
+  display: grid;
+  gap: $space-4;
+  padding: $space-5;
+}
+
+.steps {
+  display: grid;
+  gap: $space-3;
+  padding-left: $space-5;
+  list-style: decimal;
+  font-size: $fs-md;
+  line-height: $leading-normal;
+  color: $text-2;
 }
