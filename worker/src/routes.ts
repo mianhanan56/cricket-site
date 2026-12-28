@@ -54,6 +54,10 @@ export const KEY = /^[A-Za-z0-9]{1,12}$/;
 const FEED_CURSOR = /^\d{0,16}$/;
 const PAGE = /^[1-9]\d?$/;
 
+// Under a ball's time: a page opened on an older score reads as wrong, not as slow.
+const LIVE_MAX_STALE = 15;
+const liveMaxStale = () => LIVE_MAX_STALE;
+
 export interface RouteDef {
   /** Path on this Worker. */
   match: string;
@@ -65,6 +69,8 @@ export interface RouteDef {
   method: 'GET' | 'POST';
   /** Edge cache lifetime in seconds. */
   ttl: number;
+  /** Past this age a cached copy is not served until the upstream has had a moment to answer. */
+  maxStale?: (params: Record<string, ParamValue>) => number | undefined;
   /** Query params accepted from the caller, in upstream's own vocabulary. */
   params?: Record<string, ParamSpec>;
   /** Constant fields merged into the POST body alongside the params. */
@@ -131,6 +137,7 @@ export const ROUTES: RouteDef[] = [
     // 2s, matched to the live hub's fast cadence (src/live.ts), so a page that opens on
     // this route starts no further behind than one the hub is feeding.
     ttl: 2,
+    maxStale: liveMaxStale,
     note: 'All matches, keyed by match id',
   },
   {
@@ -180,6 +187,7 @@ export const ROUTES: RouteDef[] = [
     path: '/getSC4',
     method: 'GET',
     ttl: 5,
+    maxStale: liveMaxStale,
     params: {
       key: { type: 'string', required: true, pattern: KEY },
     },
@@ -224,6 +232,8 @@ export const ROUTES: RouteDef[] = [
     path: '/commentary/getBallFeeds',
     method: 'POST',
     ttl: 5,
+    // A page further back never changes; "1" is the whole innings, live end included.
+    maxStale: (p) => (Number(p.lastDocId) > 1 ? undefined : LIVE_MAX_STALE),
     params: {
       matchKey: { type: 'string', required: true, pattern: KEY },
       lastDocId: { type: 'string', default: '', pattern: FEED_CURSOR },

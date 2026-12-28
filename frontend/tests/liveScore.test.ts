@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { InningsScore, Match, Team } from '../types';
-import { cardBehind, keepNewest } from '../lib/liveScore';
+import { cardBehind, keepNewest, leftBehind } from '../lib/liveScore';
 
 const team = (id: string): Team => ({ id, name: id, shortName: id, country: id });
 const inn = (runs: number, overs: number): InningsScore => ({ teamId: 'A', teamShortName: 'A', runs, wickets: 2, overs }) as InningsScore;
@@ -43,6 +43,20 @@ describe('keepNewest', () => {
   it('passes through matches it has not seen', () => {
     const n = match('UPCOMING', []);
     assert.equal(keepNewest([], [n])[0], n);
+  });
+});
+
+describe('leftBehind', () => {
+  it('is a card more than an over older than the match list', () => {
+    const list = [inn(247, 75.4), inn(248, 65.3)];
+    assert.equal(leftBehind([inn(247, 75.4), inn(247, 64.3)], list), false);
+    assert.equal(leftBehind([inn(247, 75.4), inn(247, 64.2)], list), true);
+    assert.equal(leftBehind([], list), true);
+  });
+
+  it('is never one the list has nothing on', () => {
+    assert.equal(leftBehind([inn(10, 2)], undefined), false);
+    assert.equal(leftBehind([inn(10, 2)], []), false);
   });
 });
 

@@ -125,6 +125,41 @@ test('a refusal during a background refresh keeps the body being served', async 
   assert.equal(await after.text(), served);
 });
 
+test('a live copy past its limit waits for the upstream, and is served only if that fails', async () => {
+  const age = async (seconds: number) => {
+    for (const [url, res] of cache) {
+      const headers = new Headers(res.headers);
+      headers.set('x-worker-age-basis', String(Date.now() - seconds * 1000));
+      cache.set(url, new Response(await res.text(), { headers }));
+    }
+  };
+  const read = async (cursor = '') => {
+    const res = await get(`/match/commentary?matchKey=10MI${cursor}`);
+    const [ball] = (await res.json()) as { over: string }[];
+    await settle();
+    return [res.headers.get('X-Worker-Cache'), ball.over];
+  };
+  const at = (o: string) => (upstream = () => Response.json([{ type: 'b', id: 1, o }]));
+
+  at('64.2');
+  assert.deepEqual(await read(), ['MISS', '64.2']);
+  at('64.3');
+  await age(10);
+  assert.deepEqual(await read(), ['STALE', '64.2']);
+  at('65.3');
+  await age(120);
+  assert.deepEqual(await read(), ['MISS', '65.3']);
+  upstream = () => new Response('busy', { status: 500 });
+  await age(120);
+  assert.deepEqual(await read(), ['STALE', '65.3']);
+
+  // An older page never changes, so it is not worth a wait.
+  at('40.1');
+  await read('&lastDocId=1798459838468');
+  await age(120);
+  assert.deepEqual(await read('&lastDocId=1798459838468'), ['STALE', '40.1']);
+});
+
 test('an address over its rate is turned away before the route runs', async () => {
   const seen: string[] = [];
   const limiter = { limit: async ({ key }: { key: string }) => (seen.push(key), { success: false }) };

@@ -182,6 +182,39 @@ export function reachedByCard<T extends Pick<BallEntry, 'over' | 'ball' | 'extra
   });
 }
 
+type Position = Pick<BallEntry, 'id' | 'over' | 'ball' | 'inning'>;
+
+/** Latest first by place in the match: the upstream re-posts old balls under new ids. The id splits a wide from the ball bowled again. */
+export function latestFirst(a: Position, b: Position): number {
+  return (b.inning ?? 0) - (a.inning ?? 0) || b.over - a.over || b.ball - a.ball || Number(b.id) - Number(a.id) || 0;
+}
+
+/** Past this many balls behind the score, the feed's newest ball is not the last ball. */
+export const MAX_FEED_LAG = 2;
+
+/**
+ * How many balls the feed is behind the scorecard: negative when the card is the older one, 0 when
+ * either is empty, Infinity when the innings in play has begun and the feed has none of it.
+ */
+export function feedLag(
+  balls: Array<Pick<BallEntry, 'over' | 'ball' | 'extra' | 'inning'>>,
+  innings: InningsScore[],
+  perOver: number
+): number {
+  const batted = innings.filter((i) => !i.notStarted);
+  if (!batted.length || !balls.length) return 0;
+  const current = batted.length - 1;
+  const bowled = ballsFrom(batted[current].overs, perOver);
+  const latest = Math.max(...balls.map((b) => b.inning ?? current));
+  if (latest < current) return bowled ? Infinity : 0;
+  const reached = Math.max(
+    ...balls
+      .filter((b) => (b.inning ?? current) === latest)
+      .map((b) => b.over * perOver + (isIllegal(b) ? b.ball - 1 : b.ball))
+  );
+  return latest > current ? -Math.max(reached, 1) : bowled - reached;
+}
+
 /** The last legal ball of an over reads as the next over's start: "66.0", never "65.6". */
 export function ballPosition(b: BallEntry, perOver: number): string {
   if (!isIllegal(b) && b.ball >= perOver) return `${b.over + 1}.0`;

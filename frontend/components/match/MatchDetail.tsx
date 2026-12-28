@@ -23,7 +23,7 @@ import { quizKind } from '@/lib/quiz';
 import { breakFromFeed } from '@/lib/feedBreak';
 import { inningsProgress, liveEquation, targetFromFeed, withoutMistakenClose } from '@/lib/telemetry';
 import { creaseFromCard } from '@/lib/crease';
-import { dedupeDeliveries, groupBalls, reachedByCard, toBallEntry, type BallEntry } from '@/lib/balls';
+import { dedupeDeliveries, feedLag, groupBalls, latestFirst, MAX_FEED_LAG, reachedByCard, toBallEntry, type BallEntry } from '@/lib/balls';
 import { mergeFeedItems } from '@/lib/live/frames';
 import { useActiveInView, useScrollFade } from '@/hooks/useScrollFade';
 import PointsTable from '../series/PointsTable';
@@ -46,8 +46,7 @@ import styles from './MatchDetail.module.scss';
 type TabKey = MatchTab;
 
 const MAX_COMMENTARY = 60;
-// Three overs of recent balls — two is too short to read the shape of a spell.
-const MAX_DOTS = 18;
+// Two is too short to read the shape of a spell.
 const RECENT_OVERS = 3;
 
 const NO_SITUATION: MatchSituation = { margin: null, followOn: null, target: null };
@@ -115,9 +114,6 @@ export default function MatchDetail({
   const [commentary, setCommentary] = useState<BallEntry[]>(() =>
     (initial.scorecard?.commentary ?? []).map(toBallEntry).reverse()
   );
-  const [dots, setDots] = useState<BallEntry[]>(() =>
-    (initial.scorecard?.commentary ?? []).map(toBallEntry).slice(-MAX_DOTS)
-  );
 
   const isLive = match.status === 'LIVE';
 
@@ -171,9 +167,7 @@ export default function MatchDetail({
 
   useEffect(() => {
     if (!apiExtras.commentary.length) return;
-    const entries = apiExtras.commentary.map(toBallEntry);
-    setCommentary(entries.slice(0, MAX_COMMENTARY));
-    setDots([...entries].reverse().slice(-MAX_DOTS));
+    setCommentary(apiExtras.commentary.slice(0, MAX_COMMENTARY).map(toBallEntry));
   }, [apiExtras.commentary]);
 
   const isConnected = Boolean(lastUpdated);
@@ -210,13 +204,6 @@ export default function MatchDetail({
   const homeScore = scoreParts(inningsFor(scored, match.homeTeam), perOver, multiInnings);
   const awayScore = scoreParts(inningsFor(scored, match.awayTeam), perOver, multiInnings);
 
-  const cardDots = useMemo(
-    () => (isLive ? reachedByCard(dots, apiExtras.innings, perOver) : dots),
-    [isLive, dots, apiExtras.innings, perOver]
-  );
-  // Not while play is stopped: the newest delivery then belongs to an innings that has ended.
-  const lastBall = isLive && state.alive ? cardDots[cardDots.length - 1] ?? null : null;
-
   const situation = useMemo(
     () => (isLive ? matchSituation(match, apiExtras.innings) : NO_SITUATION),
     [isLive, match, apiExtras.innings]
@@ -224,10 +211,6 @@ export default function MatchDetail({
   const stand = useMemo(
     () => (isLive ? creaseContext(apiExtras.innings) : { partnership: null, lastWicket: null }),
     [isLive, apiExtras.innings]
-  );
-  const crease = useMemo(
-    () => (isLive ? creaseFromCard(match, apiExtras.innings, lastBall?.text ?? null) : null),
-    [isLive, match, apiExtras.innings, lastBall]
   );
 
   // The innings in play: the feed's newest ball, else the last one either card has started.
@@ -246,9 +229,18 @@ export default function MatchDetail({
     const byId = new Map<string, BallEntry>();
     for (const b of commentary) byId.set(b.id, b);
     for (const b of historyEntries) byId.set(b.id, b);
-    const sorted = dedupeDeliveries([...byId.values()]).sort((a, b) => (b.inning ?? 0) - (a.inning ?? 0) || b.over - a.over || b.ball - a.ball);
+    const sorted = dedupeDeliveries([...byId.values()]).sort(latestFirst);
     return isLive ? reachedByCard(sorted, apiExtras.innings, perOver) : sorted;
   }, [commentary, historyEntries, isLive, apiExtras.innings, perOver]);
+
+  // Not while play is stopped: the newest delivery then belongs to an innings that has ended.
+  // Nor when the feed has fallen behind the score.
+  const lastBall =
+    isLive && state.alive && feedLag(feedBalls, apiExtras.innings, perOver) <= MAX_FEED_LAG ? feedBalls[0] ?? null : null;
+  const crease = useMemo(
+    () => (isLive ? creaseFromCard(match, apiExtras.innings, lastBall?.text ?? null) : null),
+    [isLive, match, apiExtras.innings, lastBall]
+  );
 
   const feedOvers = useMemo(() => {
     const byId = new Map<string, OverSummary>();
@@ -293,8 +285,8 @@ export default function MatchDetail({
     return chrono.filter((b) => overs.includes(b.over));
   }, [feedBalls]);
   const ballGroups = useMemo(
-    () => groupBalls(recentBalls.length ? recentBalls : cardDots, perOver, feedBalls, state.alive),
-    [recentBalls, cardDots, perOver, feedBalls, state.alive]
+    () => groupBalls(recentBalls, perOver, feedBalls, state.alive),
+    [recentBalls, perOver, feedBalls, state.alive]
   );
 
   const winnerId =

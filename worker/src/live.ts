@@ -389,6 +389,22 @@ export class LiveHub extends DurableObject<unknown> {
     this.knownAt = Date.now();
   }
 
+  /**
+   * A match that moved on one topic has moved on the others: a card or feed slowed by a quiet spell
+   * goes back to the fast cadence, or the page shows a new score over an old ball.
+   */
+  private hurry(keys: Iterable<string>, except?: TopicState): void {
+    for (const key of keys) {
+      for (const kind of ['card', 'feed'] as const) {
+        const state = this.topics.get(`${kind}:${key}`);
+        // A failing topic keeps its backoff.
+        if (!state || state === except || state.failures) continue;
+        state.unchanged = 0;
+        if (!state.refreshing) state.due = Math.min(state.due, Date.now() + FAST_MS);
+      }
+    }
+  }
+
   private async armAlarm(at: number): Promise<void> {
     const current = await this.ctx.storage.getAlarm();
     // An overdue one can be left over from an instance that died before it ran.
@@ -447,6 +463,7 @@ export class LiveHub extends DurableObject<unknown> {
         this.broadcast(topic, first ? this.snapshotOf(topic, state) : this.diffOf(topic, state, prevSeq, changed, removed));
         this.wake(topic);
       }
+      if (!first) this.hurry(Object.keys(changed));
       state.unchanged = first || Object.keys(changed).length || removed.length ? 0 : state.unchanged + 1;
     } else {
       const hash = JSON.stringify(body);
@@ -457,6 +474,7 @@ export class LiveHub extends DurableObject<unknown> {
         state.seq = ++this.seq;
         this.broadcast(topic, this.snapshotOf(topic, state));
         this.wake(topic);
+        if (!first) this.hurry([state.key], state);
       }
       state.unchanged = same ? state.unchanged + 1 : 0;
     }

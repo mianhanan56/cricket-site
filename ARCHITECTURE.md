@@ -109,7 +109,8 @@ commands inside `frontend/` or `worker/`.
 - **Live hub** (`src/live.ts`, Durable Object `LiveHub`, one instance): `/live` upgrades to a
   WebSocket. Topics `matches` (snapshot, then per-match diffs), `card:<key>`, `feed:<key>` (whole
   scorecard / newest commentary page when changed). One upstream poll per topic for all sockets:
-  2s while changing, 10s/30s when quiet, stops with no subscribers. Frames carry `epoch` + a
+  2s while changing, 10s/30s when quiet (a match that moves on one topic puts its card and feed back to 2s,
+  `hurry`), stops with no subscribers. Frames carry `epoch` + a
   global rising `seq`; diffs carry `prev`. Origin checked against `ALLOWED_ORIGINS`. Upstream
   fetch shared with the HTTP path via `src/upstream.ts`. Limits (`src/hubRules.ts`): a `card:`/`feed:`
   topic is admitted only for a match in the current list (otherwise ignored; the page's HTTP poll
@@ -385,7 +386,8 @@ live match; `hooks/useSeriesLeaders` re-reads them when the match Stats tab or t
 again 8s later, then every 31s while any match in the series is live and for three reads after. The ranking pages (`/series/[id]/stats/[kind]`) are ISR:
 the server hands `StatBoard` the finished matches already summed (`getApiSeriesStatSource`), and
 `hooks/useSeriesStatTable` re-reads on opening (and the schedule on return to the tab) only the schedule and the cards that can still change, then the
-live cards every 30s. The Worker answers with its old copy (up to 5 minutes) while it fetches a new one, hence the
+live cards every 30s. The Worker answers with its old copy (up to 5 minutes; 15s for the match list, scorecards and the
+live end of the ball feed, then it waits up to 3s for the upstream: `maxStale` in `worker/src/routes.ts`) while it fetches a new one, hence the
 second read at 8s, and a reply behind what's on screen is dropped (`cardBehind`, `totalsBehind`, `leadersBehind`). The header figures and the Stats board share one leaders read (`readShared`). Series detail hands the browser the names behind its list and leaders (`getApiMatchListSeeded`, `getApiSeriesLeadersSeeded` → `SeedNames`), and a ranking page those behind its schedule and open cards (`SeriesStatSource.names`), so their first refreshes make no `/mapping` read. Rankings leave out a tour's warm-ups (`matchNo` "Tour"), as the upstream's leaders do.
 The player page is ISR (1h), so its HTML can be hours old: `components/player/LiveProfile` (ranks, recent form, career)
 and `SeriesPerformance` (By series) read their data again on opening through `hooks/useRefresh` — 8s later once more, on
@@ -447,6 +449,11 @@ also reads the stage match's card and newest over (`heroSeed` in `app/page.tsx`,
 page's 60s revalidate) and hands them to `LiveHero` as `initialInnings`/`initialBalls` with the
 card's names, so the crease is in the HTML (~0.3s instead of ~1.5–2s) and the first poll needs
 no `/mapping`. Used only for the first stage match: coming back to it later, the copy is old.
+
+Score and balls in step: `useApiMatchExtras` keeps the last 12 matches read (`heldExtras`), so home and a match page open on
+what the page before had; a copy more than an over behind the match list is dropped (`leftBehind`). A pushed feed
+page that leaves balls out, or without the push a card and feed at different balls (`feedLag`), is read again after 3s, 6s and 9s.
+The hero and the match header show a ball as the last one only within `MAX_FEED_LAG` balls of the score.
 
 ## Fixtures
 

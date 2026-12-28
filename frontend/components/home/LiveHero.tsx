@@ -13,7 +13,7 @@ import { DEFAULT_BALLS_PER_OVER, formatProgressShort } from '@/lib/overs';
 import { creaseContext, matchSituation } from '@/lib/situation';
 import { creaseFromCard } from '@/lib/crease';
 import { feedCheckedNote } from '@/lib/api';
-import { groupBalls, toBallEntry } from '@/lib/balls';
+import { feedLag, groupBalls, latestFirst, MAX_FEED_LAG, reachedByCard, toBallEntry } from '@/lib/balls';
 import TeamBadge from '../ui/TeamBadge';
 import Icon from '../ui/Icon';
 import LocalTime from '../ui/LocalTime';
@@ -69,7 +69,11 @@ export default function LiveHero({ match, switcher, seed }: { match: Match; swit
     feedCheckedNote(match, { innings: extras.innings, lastBallAt: extras.commentary[0]?.timestamp ?? null, now: extras.fetchedAt }),
   );
 
-  const balls = useMemo(() => extras.commentary.map(toBallEntry), [extras.commentary]);
+  // Only the balls the score includes, and none once they have fallen behind it.
+  const balls = useMemo(() => {
+    const reached = reachedByCard(extras.commentary.map(toBallEntry).sort(latestFirst), extras.innings, perOver);
+    return feedLag(reached, extras.innings, perOver) > MAX_FEED_LAG ? [] : reached;
+  }, [extras.commentary, extras.innings, perOver]);
   const groups = useMemo(() => {
     const chrono = [...balls].reverse();
     const recent = chrono.filter((b) => b.inning === chrono[chrono.length - 1]?.inning).slice(-12);

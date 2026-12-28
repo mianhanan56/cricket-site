@@ -25,8 +25,9 @@ import {
 } from '@/lib/api';
 import type { ApiFeedRow, ApiMatchFeed, ApiMatchesResponse, ApiScorecardBody, StoppageWatch } from '@/lib/api';
 import { settleCard } from '@/lib/innings';
-import { keepNewest } from '@/lib/liveScore';
-import { dedupeDeliveries } from '@/lib/balls';
+import { keepNewest, leftBehind } from '@/lib/liveScore';
+import { dedupeDeliveries, feedLag } from '@/lib/balls';
+import { DEFAULT_BALLS_PER_OVER } from '@/lib/overs';
 import {
   applyMatchesFrame,
   mergeFeedItems,
@@ -51,6 +52,11 @@ const RECONCILE_MS = 5 * 60_000;
 
 // Components mounting together on one page share a single entry revalidation.
 const ENTRY_DEDUPE_MS = 1_000;
+
+// The card and the feed are cached apart, so one can land older than the other: read both again
+// after this, then twice and three times it. No more, since a small match's feed can trail for good.
+const CATCH_UP_MS = 3_000;
+const MAX_CATCH_UPS = 3;
 
 /** Enough history for the strips and the momentum walk; MatchDetail merges deeper history itself. */
 const FEED_CAP = { balls: 360, events: 120, overs: 60, notes: 160 };
@@ -395,6 +401,42 @@ export function useApiMatch(
   return { ...rest, match: found ?? initial };
 }
 
+/** What is held of one match's card and feed. */
+interface Extras {
+  innings: InningsScore[];
+  commentary: CommentaryBall[];
+  events: MatchEvent[];
+  overs: OverSummary[];
+  notes: FeedNote[];
+  /** The newest feed row read without a gap: later polls read only the tail down to it. */
+  newest: number | null;
+}
+
+const NO_EXTRAS: Extras = { innings: [], commentary: [], events: [], overs: [], notes: [], newest: null };
+
+// The last matches read, so moving between the home page and a match opens on what the page
+// before had, not on the copy that came with the HTML. Written only from effects, never on a server.
+const heldExtras = new Map<string, Extras>();
+const MAX_HELD_EXTRAS = 12;
+
+function holdExtras(key: string, extras: Extras) {
+  heldExtras.delete(key);
+  heldExtras.set(key, extras);
+  if (heldExtras.size > MAX_HELD_EXTRAS) heldExtras.delete(heldExtras.keys().next().value as string);
+}
+
+/** Where a view of a match starts: the further on of what is held and what came with the page, unless play has left both behind. */
+function openingExtras(
+  held: Extras | undefined,
+  seed: Partial<Extras>,
+  list: InningsScore[] | undefined,
+  ballsPerOver?: number
+): Extras {
+  const from =
+    held && cardProgress(held.innings) >= cardProgress(seed.innings ?? []) ? held : { ...NO_EXTRAS, ...seed };
+  return leftBehind(from.innings, list, ballsPerOver) ? NO_EXTRAS : from;
+}
+
 export interface UseApiMatchExtrasResult {
   /** Innings with batting cards, in innings order. Empty until the first fetch. */
   innings: InningsScore[];
@@ -465,32 +507,30 @@ export function useApiMatchExtras(
     wholeOver = false,
   } = options;
 
-  const [innings, setInnings] = useState<InningsScore[]>(initialInnings ?? []);
-  const [commentary, setCommentary] = useState<CommentaryBall[]>(initialBalls ?? []);
-  const [events, setEvents] = useState<MatchEvent[]>([]);
-  const [overs, setOvers] = useState<OverSummary[]>([]);
-  const [notes, setNotes] = useState<FeedNote[]>([]);
+  const [extras, setExtras] = useState<Extras>(() =>
+    // A finished match reads its card once, so it starts from the page's rather than one held from play.
+    openingExtras(
+      repeat ? heldExtras.get(matchKey) : undefined,
+      { innings: initialInnings ?? [], commentary: initialBalls ?? [] },
+      listInnings,
+      ballsPerOver
+    )
+  );
   const [loaded, setLoaded] = useState(false);
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
 
   const active = enabled && Boolean(matchKey);
-  const inningsRef = useRef<InningsScore[]>(initialInnings ?? []);
+  // A view that wants more than the newest over walks for it, whatever a shorter view left held.
+  const extrasRef = useRef(wholeOver ? extras : { ...extras, newest: null });
   const keyRef = useRef(matchKey);
-  // The newest feed row held: later polls read only the tail down to it, not three overs again.
-  const newestRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!active) return;
     // Held items are merged into, so another match's must not carry over.
     if (keyRef.current !== matchKey) {
       keyRef.current = matchKey;
-      inningsRef.current = [];
-      newestRef.current = null;
-      setInnings([]);
-      setCommentary([]);
-      setEvents([]);
-      setOvers([]);
-      setNotes([]);
+      extrasRef.current = NO_EXTRAS;
+      setExtras(extrasRef.current);
       setLoaded(false);
       setFetchedAt(null);
     }
@@ -503,30 +543,64 @@ export function useApiMatchExtras(
     const feedTopic = `feed:${matchKey}`;
     const socketLive = () => isTopicLive(cardTopic) && isTopicLive(feedTopic);
     let wasLive = false;
+    let catchUp: ReturnType<typeof setTimeout> | null = null;
+    let catchUps = 0;
+    // The oldest row of the last pushed page, and whether balls are missing between it and the last read.
+    let pageFloor: number | null = null;
+    let gap = false;
 
     const clear = () => {
       if (timer) clearTimeout(timer);
       timer = null;
     };
 
+    const hold = (patch: Partial<Extras>) => {
+      extrasRef.current = { ...extrasRef.current, ...patch };
+      holdExtras(matchKey, extrasRef.current);
+      setExtras(extrasRef.current);
+    };
+
+    /** Reads again shortly while balls are missing or the card and the feed tell different moments. */
+    const checkInStep = () => {
+      if (!repeat || cancelled) return;
+      const { commentary, innings } = extrasRef.current;
+      // A live push is as fresh as a read can be; only balls it left out need one.
+      if (!gap && (socketLive() || !feedLag(commentary, innings, ballsPerOver || DEFAULT_BALLS_PER_OVER))) {
+        if (catchUp) clearTimeout(catchUp);
+        catchUp = null;
+        catchUps = 0;
+        return;
+      }
+      if (catchUp || catchUps >= MAX_CATCH_UPS) return;
+      catchUps += 1;
+      catchUp = setTimeout(() => {
+        catchUp = null;
+        void run(true);
+      }, CATCH_UP_MS * catchUps);
+    };
+
     // A card from a cache a few seconds behind must not undo one already shown, and an
     // identical one is not news.
     const takeCard = (card: InningsScore[]) => {
-      if (!card.length || cardProgress(card) < cardProgress(inningsRef.current)) return;
-      if (JSON.stringify(card) === JSON.stringify(inningsRef.current)) return;
-      inningsRef.current = card;
-      setInnings(card);
+      const { innings: prev } = extrasRef.current;
+      if (!card.length || cardProgress(card) < cardProgress(prev)) return;
+      if (JSON.stringify(card) === JSON.stringify(prev)) return;
+      hold({ innings: card });
     };
-    const takeFeed = (feed: Pick<ApiMatchFeed, 'balls' | 'events' | 'overs' | 'notes'>) => {
-      setCommentary((prev) => merged(prev, dedupeDeliveries(mergeFeedItems(prev, feed.balls, FEED_CAP.balls))));
-      setEvents((prev) => merged(prev, mergeFeedItems(prev, feed.events, FEED_CAP.events)));
-      setOvers((prev) => merged(prev, mergeFeedItems(prev, feed.overs, FEED_CAP.overs)));
-      setNotes((prev) => merged(prev, mergeFeedItems(prev, feed.notes, FEED_CAP.notes)));
+    const takeFeed = (feed: Pick<ApiMatchFeed, 'balls' | 'events' | 'overs' | 'notes'>, newest: number | null) => {
+      const prev = extrasRef.current;
+      hold({
+        commentary: merged(prev.commentary, dedupeDeliveries(mergeFeedItems(prev.commentary, feed.balls, FEED_CAP.balls))),
+        events: merged(prev.events, mergeFeedItems(prev.events, feed.events, FEED_CAP.events)),
+        overs: merged(prev.overs, mergeFeedItems(prev.overs, feed.overs, FEED_CAP.overs)),
+        notes: merged(prev.notes, mergeFeedItems(prev.notes, feed.notes, FEED_CAP.notes)),
+        newest,
+      });
       // Still set when nothing changed: it is the clock a stale-stoppage check reads.
       setFetchedAt(Date.now());
     };
 
-    async function run(): Promise<void> {
+    async function run(again = false): Promise<void> {
       clear();
       // Same as the list poll: park the chain rather than re-arm a throttled
       // timer, and let the visibility listener below resume it.
@@ -537,10 +611,11 @@ export function useApiMatchExtras(
           signal: controller.signal,
           ballsPerOver,
           status,
+          again,
         }).catch(() => null),
         // One walk of the ball feed for both halves, so the events strip and the
         // commentary can never show different moments of the same over.
-        getApiMatchFeed(matchKey, { signal: controller.signal, since: newestRef.current, wholeOver }).catch(() => null),
+        getApiMatchFeed(matchKey, { signal: controller.signal, since: extrasRef.current.newest, wholeOver, again }).catch(() => null),
       ]);
 
       if (cancelled || controller.signal.aborted) return;
@@ -549,10 +624,14 @@ export function useApiMatchExtras(
       // rather than emptying the tab.
       if (card) takeCard(card);
       if (feed) {
-        takeFeed(feed);
-        if (feed.newest !== null) newestRef.current = Math.max(newestRef.current ?? 0, feed.newest);
+        const { newest } = extrasRef.current;
+        takeFeed(feed, feed.newest === null ? newest : Math.max(newest ?? 0, feed.newest));
+        gap = pageFloor !== null && feed.newest !== null && feed.newest < pageFloor;
       }
-      if (card || feed) setLoaded(true);
+      if (card || feed) {
+        setLoaded(true);
+        checkInStep();
+      }
 
       // Both halves failing is the signal to slow down — the same exponential
       // back-off `useApiMatches` uses, and for the same reason: a struggling
@@ -560,6 +639,8 @@ export function useApiMatchExtras(
       failures = card || feed ? 0 : failures + 1;
 
       if (!repeat) return;
+      // Two reads can overlap; only one may leave a timer behind.
+      clear();
       timer = setTimeout(run, backoff(cadence(intervalMs, socketLive()), failures));
     }
 
@@ -579,13 +660,22 @@ export function useApiMatchExtras(
                 if (cancelled) return;
                 takeCard(card);
                 setLoaded(true);
+                checkInStep();
               })
               .catch(() => undefined);
           }),
           subscribeLive(feedTopic, (frame) => {
             if (!Array.isArray(frame.data)) return;
-            takeFeed(feedFromRows(frame.data as ApiFeedRow[]));
+            const rows = frame.data as ApiFeedRow[];
+            const ids = rows.map((r) => Number(r.id)).filter(Number.isFinite);
+            const { newest } = extrasRef.current;
+            if (ids.length) {
+              pageFloor = Math.min(...ids);
+              gap ||= newest !== null && pageFloor > newest;
+            }
+            takeFeed(feedFromRows(rows), gap || newest === null ? newest : Math.max(newest, ...ids));
             setLoaded(true);
+            checkInStep();
           }),
           onLiveResync(() => void run()),
           onLiveChange(() => {
@@ -605,12 +695,14 @@ export function useApiMatchExtras(
       cancelled = true;
       controller.abort();
       clear();
+      if (catchUp) clearTimeout(catchUp);
       document.removeEventListener('visibilitychange', onVisible);
       offLive.forEach((off) => off());
     };
   }, [active, matchKey, intervalMs, repeat, ballsPerOver, status, wholeOver]);
 
-  const settled = useMemo(() => settleCard(innings, listInnings), [innings, listInnings]);
+  const settled = useMemo(() => settleCard(extras.innings, listInnings), [extras.innings, listInnings]);
+  const { commentary, events, overs, notes } = extras;
 
   return { innings: settled, commentary, events, overs, notes, loaded, fetchedAt };
 }

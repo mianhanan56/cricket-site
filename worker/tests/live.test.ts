@@ -138,6 +138,31 @@ test('a failing topic tells its subscribers it is stale, and its next update mar
   assert.equal(reader.sent.length, 3);
 });
 
+test('a match that moves on one topic has its slowed ones read again at once', async () => {
+  const feedOf = (id: number) => [{ type: 'b', id, o: `65.${id}` }];
+  let card = { 0: { d: '248/5(390' } };
+  let feed = feedOf(1);
+  upstream = (url) => Response.json(url.includes('getBallFeeds') ? feed : card);
+  const reader = socket('card:AAA1', 'feed:AAA1');
+  sockets = [reader];
+  const live = hub();
+
+  // A quiet spell: the card is then due in 30s, the feed sooner or later than that.
+  for (let i = 0; i < 90; i++) {
+    mock.timers.tick(30_000);
+    await live.alarm();
+  }
+  card = { 0: { d: '249/5(391' } };
+  mock.timers.tick(30_000);
+  await live.alarm();
+  // The feed row is posted a moment after the card, so this round's read missed it.
+  feed = feedOf(2);
+  reader.sent = [];
+  mock.timers.tick(2_000);
+  await live.alarm();
+  assert.deepEqual(reader.sent.map((f) => f.topic), ['feed:AAA1']);
+});
+
 const poll = (live: LiveHub, query: string, address = '1.1.1.1') =>
   live.fetch(new Request(`https://hub/live?${query}`, { headers: { 'x-hub-address': address } }) as never);
 type Frame = { type: string; epoch: string; seq: number; prev?: number; changed?: object; removed?: string[]; data?: object };

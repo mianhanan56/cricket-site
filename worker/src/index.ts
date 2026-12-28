@@ -47,6 +47,9 @@ const STALE_GRACE_SECONDS = 300;
 // Ceiling on one upstream run, body included; past the fetch timeout, under the frontend's 15s.
 const RUN_DEADLINE_MS = UPSTREAM_TIMEOUT_MS + 2_000;
 
+// How long a caller waits on the upstream before being handed a copy past its route's `maxStale`.
+const FRESH_WAIT_MS = 3_000;
+
 // An upstream 4xx is held this long, so asking again for a key it refuses doesn't reach it each time.
 const REFUSAL_TTL_SECONDS = 60;
 const REFUSAL_HEADER = 'x-worker-upstream-status';
@@ -279,7 +282,12 @@ async function serve(
     // the whole readership arriving inside one expired window costs one
     // upstream call rather than one each.
     // A refusal here must not replace the body being served.
-    ctx.waitUntil(fetchAndStore(cacheKey, route, params, cache, ctx, false));
+    const refresh = fetchAndStore(cacheKey, route, params, cache, ctx, false);
+    ctx.waitUntil(refresh);
+    if (ageSeconds > (route.maxStale?.(params) ?? Infinity)) {
+      const fresh = await within(refresh, FRESH_WAIT_MS);
+      if (fresh?.ok) return withHeaders(responseFrom(fresh.stored), cors, 'MISS', route.ttl);
+    }
     return withHeaders(cached, cors, 'STALE', route.ttl);
   }
 
@@ -290,6 +298,17 @@ async function serve(
   if (!outcome.ok) return upstreamError(outcome.status, cors);
 
   return withHeaders(responseFrom(outcome.stored), cors, 'MISS', route.ttl);
+}
+
+/** The promise's value, or null once `ms` have passed. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  return Promise.race([promise, late]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
 }
 
 /** /mapping with the names this isolate already holds answered from memory (see names.ts). */

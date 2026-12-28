@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { InningsScore } from '../types';
-import { dedupeDeliveries, lastIndexAtOrBelow, reachedByCard, type BallEntry } from '../lib/balls';
+import { dedupeDeliveries, feedLag, lastIndexAtOrBelow, latestFirst, reachedByCard, type BallEntry } from '../lib/balls';
 
 const inn = (overs: number, notStarted = false): InningsScore =>
   ({ teamShortName: 'A', runs: 100, wickets: 2, overs, notStarted }) as InningsScore;
@@ -29,6 +29,39 @@ describe('balls the scorecard has reached', () => {
   it('passes everything through without a card', () => {
     const balls = [ball(0, 3, 1)];
     assert.equal(reachedByCard(balls, [], 6).length, 1);
+  });
+});
+
+describe('how far the ball feed trails the scorecard', () => {
+  it('counts the balls the feed is missing', () => {
+    assert.equal(feedLag([ball(2, 64, 2)], [inn(75.4), inn(60.2), inn(65.3)], 6), 7);
+    assert.equal(feedLag([ball(0, 64, 6)], [inn(65)], 6), 0);
+    assert.equal(feedLag([ball(0, 10, 5)], [inn(11.2)], 5), 2);
+  });
+
+  it('is in step on a wide, which carries the number of the ball still to come', () => {
+    assert.equal(feedLag([ball(0, 0, 3, 'wide')], [inn(0.2)], 6), 0);
+  });
+
+  it('is negative when the card is the older one', () => {
+    assert.equal(feedLag([ball(0, 65, 2)], [inn(65)], 6), -2);
+    assert.ok(feedLag([ball(1, 0, 1, 'wide')], [inn(50), inn(0, true)], 6) < 0);
+  });
+
+  it('counts from the start of an innings the feed has no ball of', () => {
+    assert.equal(feedLag([ball(0, 49, 6)], [inn(50), inn(0)], 6), 0);
+    assert.equal(feedLag([ball(0, 49, 6)], [inn(50), inn(0.4)], 6), Infinity);
+  });
+
+  it('reads the furthest ball, not an old one posted again', () => {
+    const balls = [ball(0, 63, 2), ball(0, 65, 3)];
+    assert.equal(feedLag(balls, [inn(65.3)], 6), 0);
+    assert.deepEqual(at([...balls].sort(latestFirst)), ['0:65.3', '0:63.2']);
+  });
+
+  it('says nothing with either side empty', () => {
+    assert.equal(feedLag([], [inn(3)], 6), 0);
+    assert.equal(feedLag([ball(0, 3, 1)], [], 6), 0);
   });
 });
 

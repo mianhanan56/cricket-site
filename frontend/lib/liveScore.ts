@@ -34,6 +34,17 @@ export function keepNewest(prev: Match[], next: Match[]): Match[] {
   });
 }
 
+/** Whether a card held from earlier is more than an over behind the match list: too old to open a page on. */
+export function leftBehind(
+  card: InningsScore[],
+  list: InningsScore[] | undefined,
+  ballsPerOver = DEFAULT_BALLS_PER_OVER
+): boolean {
+  const bowled = (innings: InningsScore[]) =>
+    innings.reduce((n, i) => n + (i.notStarted ? 0 : ballsFrom(i.overs, ballsPerOver)), 0);
+  return Boolean(list) && bowled(list ?? []) - bowled(card) > ballsPerOver;
+}
+
 // Wickets last: a copy a few seconds old can match on balls and runs and still miss the wicket.
 function cardProgress(card: InningsScore[], ballsPerOver: number): number[] {
   const sum = (figure: (i: InningsScore) => number) => card.reduce((n, i) => n + (i.notStarted ? 0 : figure(i)), 0);
