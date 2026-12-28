@@ -19,10 +19,11 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 - **Players / teams / venues**: profiles; player Form (Recent / By series, live figures every 30s),
   Career (International / Domestic); directories; rankings (Gender · Format · Ranking); batter v
   bowler matchups (`/players/compare`, derived from ball-by-ball feeds).
-- **Records**: international leaders (`/records/[format]/[type]/[period]`): runs, wickets, 100s, 50s,
-  6s, 4s by format, top 100 with "Load more"; all-time, or a calendar year from the Worker's records
-  builder (years being built and checked, TODO).
-- **Search**: overlay + `/search`; teams, ~14k players, ~1.3k series, abbreviations.
+- **Records**: international leaders (`/records/[format]/[type]/[period]`, one team's players
+  at `…/all-time/[team]`): runs, wickets, 100s, 50s, 6s, 4s by format, top 100 with "Load more";
+  all-time, or a calendar year from the Worker's records builder (years being built and checked,
+  TODO); each year also has highest scores and best bowling.
+- **Search**: overlay + `/search`; teams, ~14k players, ~1.3k series, abbreviations, record lists.
 - **Follows, alerts, notifications**: multi-moment alerts, "Live match" scope, notification centre;
   delivery only while a tab is open (no push server).
 - **Platform**: light/dark theme, PWA, SEO (canonicals, OG/Twitter, JSON-LD, sitemap ≈1.85k URLs),

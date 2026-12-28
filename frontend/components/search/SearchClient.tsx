@@ -14,6 +14,7 @@ import {
   type RemoteIndex,
   type SearchEntity,
 } from '@/lib/searchIndex';
+import { searchRecords } from '@/lib/recordSearch';
 import { PageHeader, SectionHead } from '../ui/Section';
 import EmptyState from '../ui/EmptyState';
 import Icon, { type IconName } from '../ui/Icon';
@@ -31,6 +32,7 @@ const ENTITY_GROUPS: Array<{ type: Exclude<EntityType, 'match'>; title: string; 
   { type: 'team', title: 'Teams', icon: 'teams' },
   { type: 'series', title: 'Series', icon: 'trophy' },
   { type: 'venue', title: 'Venues', icon: 'pin' },
+  { type: 'record', title: 'Records', icon: 'rankings' },
 ];
 
 function EntityLink({ entity, icon }: { entity: SearchEntity; icon: IconName }) {
@@ -131,7 +133,10 @@ export default function SearchClient() {
 
   const entities = useMemo(() => {
     if (!searched || term.length < 2) return [];
-    return querySearch(buildIndex(results, index), term, 6).filter((e) => e.type !== 'match');
+    return [
+      ...querySearch(buildIndex(results, index), term, 6).filter((e) => e.type !== 'match'),
+      ...searchRecords(term, index?.recordYears),
+    ];
   }, [results, index, term, searched]);
 
   const live = results.filter(isLiveNow);
@@ -147,7 +152,7 @@ export default function SearchClient() {
       <div className={styles.field}>
         <Icon name="search" size={20} className={styles.fieldIcon} />
         <label htmlFor="search-page-input" className={styles.srOnly}>
-          Search matches, teams, players, series and venues
+          Search matches, teams, players, series, venues and records
         </label>
         <input
           id="search-page-input"
@@ -157,7 +162,7 @@ export default function SearchClient() {
           autoFocus
           autoComplete="off"
           spellCheck={false}
-          placeholder="Search players, teams, series or matches"
+          placeholder="Search players, teams, series or records"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -186,14 +191,14 @@ export default function SearchClient() {
         <EmptyState
           icon="search"
           title="No results found"
-          body="Try searching for a player, team, series or match."
+          body="Try searching for a player, team, series or record."
         />
       )}
 
       {!loading && !searched && !term && (
         <EmptyState
           icon="search"
-          title="Search players, teams, series or matches"
+          title="Search players, teams, series or records"
           action={{ label: 'Browse fixtures', href: '/fixtures' }}
           secondary={{ label: 'Ranked players', href: '/players' }}
           compact

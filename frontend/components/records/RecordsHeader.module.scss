@@ -1,0 +1,16 @@
+@use 'component' as *;
+
+// The heading's far side; phones get the filter sheet instead.
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $space-2 $space-3;
+
+  @include phone-only {
+    display: none;
+  }
+}
+
+.mobileFilter {
+  margin-bottom: $space-5;
+}

@@ -13,3 +13,15 @@
     cursor: progress;
   }
 }
+
+.match {
+  font-family: $font-sans;
+  font-weight: 600;
+  color: $text;
+  @include tap-area;
+  @include focus-ring;
+
+  &:hover {
+    color: $signal-text;
+  }
+}

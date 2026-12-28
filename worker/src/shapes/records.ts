@@ -36,4 +36,5 @@ const top: Shaper = (value) => {
 
 export const shapes: Record<string, Shaper> = {
   '/records/top': top,
+  '/records/team': top,
 };

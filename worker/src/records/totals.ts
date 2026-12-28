@@ -169,3 +169,100 @@ export function rankYear(matches: PlayerMatch[][]): YearLists {
   };
   return { matches: matches.length, batting, bowling };
 }
+
+/** A counted match as stored, for the lists that rank single innings. */
+export interface YearMatch {
+  key: string;
+  format: number;
+  t: number;
+  t1: string;
+  t2: string;
+  lines: PlayerMatch[];
+}
+
+interface Performance {
+  player: string;
+  team: string;
+  opponent: string;
+  match: string;
+  /** 1 the player's better innings of the match, 2 the other: tells apart two alike. */
+  nth: 1 | 2;
+  format: number;
+  /** Local start date, "2019-11-29". */
+  date: string;
+}
+
+export interface InningsRow extends Performance {
+  runs: number;
+  notOut: boolean;
+  /** Null in a match the player batted twice in: only the two innings' sum is stored. */
+  balls: number | null;
+  fours: number | null;
+  sixes: number | null;
+}
+
+export interface FiguresRow extends Performance {
+  wickets: number;
+  runs: number;
+  /** Null when the player bowled in two innings, as for batting. */
+  balls: number | null;
+}
+
+// Only the start's instant is stored. UTC+5 gives the local date everywhere from New Zealand to
+// England; a night game in the Americas can read a day late.
+const DATE_SHIFT_MS = 5 * 60 * 60_000;
+
+function dateIn(year: number, t: number): string {
+  const day = new Date(t + DATE_SHIFT_MS).toISOString().slice(0, 10);
+  const of = Number(day.slice(0, 4));
+  return of < year ? `${year}-01-01` : of > year ? `${year}-12-31` : day;
+}
+
+const performance = (m: YearMatch, p: PlayerMatch, year: number): Performance => ({
+  player: p.player,
+  team: p.team,
+  opponent: p.team === m.t1 ? m.t2 : p.team === m.t2 ? m.t1 : '',
+  match: m.key,
+  nth: 1,
+  format: m.format,
+  date: dateIn(year, m.t),
+});
+
+const earlier = (a: Performance, b: Performance) =>
+  a.date.localeCompare(b.date) || a.match.localeCompare(b.match) || a.player.localeCompare(b.player);
+
+/** The year's highest scores, an innings a row. A Test's second innings is the match total less the best. */
+export function highScores(matches: YearMatch[], year: number): InningsRow[] {
+  const rows: InningsRow[] = [];
+  for (const m of matches) {
+    for (const p of m.lines) {
+      if (!p.inns) continue;
+      const by = performance(m, p, year);
+      const once = p.inns === 1;
+      rows.push({ ...by, runs: p.high, notOut: p.highNotOut, balls: once ? p.balls || null : null, fours: once ? p.fours : null, sixes: once ? p.sixes : null });
+      if (p.inns === 2)
+        rows.push({ ...by, nth: 2, runs: p.runs - p.high, notOut: p.notOuts > (p.highNotOut ? 1 : 0), balls: null, fours: null, sixes: null });
+    }
+  }
+  return rows
+    .filter((r) => r.runs > 0)
+    .sort((a, b) => b.runs - a.runs || Number(b.notOut) - Number(a.notOut) || earlier(a, b))
+    .slice(0, LIST_SIZE);
+}
+
+/** The year's best bowling figures, an innings a row. */
+export function bestBowling(matches: YearMatch[], year: number): FiguresRow[] {
+  const rows: FiguresRow[] = [];
+  for (const m of matches) {
+    for (const p of m.lines) {
+      if (!p.bowlInns) continue;
+      const by = performance(m, p, year);
+      rows.push({ ...by, wickets: p.bestWickets, runs: p.bestRuns, balls: p.bowlInns === 1 ? p.bowlBalls || null : null });
+      if (p.bowlInns === 2) rows.push({ ...by, nth: 2, wickets: p.wickets - p.bestWickets, runs: p.bowlRuns - p.bestRuns, balls: null });
+    }
+  }
+  return rows
+    .filter((r) => r.wickets > 0)
+    .sort((a, b) => b.wickets - a.wickets || a.runs - b.runs || earlier(a, b))
+    .slice(0, LIST_SIZE);
+}

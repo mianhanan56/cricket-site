@@ -17,6 +17,7 @@ import {
   type RemoteIndex,
   type SearchEntity,
 } from '@/lib/searchIndex';
+import { searchRecords } from '@/lib/recordSearch';
 import { useFollows } from '@/lib/follows';
 import Icon, { type IconName } from '../ui/Icon';
 import { playerImageUrl } from '@/lib/api';
@@ -31,6 +32,7 @@ const GROUPS: Array<{ type: EntityType; title: string; icon: IconName }> = [
   { type: 'player', title: 'Players', icon: 'player' },
   { type: 'series', title: 'Series', icon: 'trophy' },
   { type: 'venue', title: 'Venues', icon: 'pin' },
+  { type: 'record', title: 'Records', icon: 'rankings' },
 ];
 
 const ICON_FOR: Record<EntityType | 'query', IconName> = {
@@ -39,6 +41,7 @@ const ICON_FOR: Record<EntityType | 'query', IconName> = {
   player: 'player',
   series: 'trophy',
   venue: 'pin',
+  record: 'rankings',
   query: 'search',
 };
 
@@ -116,7 +119,7 @@ function SearchDialog() {
   }, [pathname]);
 
   const entities = useMemo(() => buildIndex(matches, index), [matches, index]);
-  const results = useMemo(() => querySearch(entities, q), [entities, q]);
+  const results = useMemo(() => [...querySearch(entities, q), ...searchRecords(q, index?.recordYears)], [entities, q, index]);
 
   const suggestions = useMemo<SearchEntity[]>(() => {
     const live = entities.filter((e) => e.type === 'match' && e.status === 'LIVE' && !e.stumps).slice(0, 4);
@@ -221,7 +224,7 @@ function SearchDialog() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={onInputKeyDown}
-            placeholder="Search players, teams, series or matches"
+            placeholder="Search players, teams, series or records"
             role="combobox"
             aria-expanded="true"
             aria-controls="search-results"
@@ -255,7 +258,7 @@ function SearchDialog() {
             ) : (
               <div className={styles.none}>
                 <p className={styles.noneTitle}>No results found</p>
-                <p className={styles.noneBody}>Try a different name, team or series.</p>
+                <p className={styles.noneBody}>Try a different name, team, series or record.</p>
                 <button
                   type="button"
                   className={styles.noneAction}

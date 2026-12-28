@@ -297,19 +297,29 @@ News was removed from the site (user, 2026-11-19): no `/news` pages, nav/footer 
 ## Records
 
 `/records/[format]/[type]/[period]`: international leaders. `format` all/test/odi/t20i, `type`
-most-runs/-wickets/-hundreds/-fifties/-sixes/-fours, `period` `all-time` or a year. Slugs, labels and
+most-runs/-wickets/-hundreds/-fifties/-sixes/-fours, plus highest-scores and best-bowling (years only), `period` `all-time` or a year. Slugs, labels and
 `parsePeriod` in `lib/records.ts`; `/records`, `/records/:format` and `/records/:format/:type`
 redirect (`next.config.js`). All-time comes from the Worker's `/records/top`; a year from
 `/records/year`, built by the Worker's records builder (worker/README › Year records builder), and
 only years `/records/years` lists exist — any other year is a 404, and the Period menu
-(`components/records/RecordsPeriod`, `FilterMenu`) offers only those. A format switch on a year page
+offers only those. `/records/[format]/[type]/all-time/[team]` is one team's list (Worker
+`/records/team`): the 20 sides of `RECORD_TEAMS` (`lib/records.ts`, fixed keys and slugs), all-time only,
+no Tests for a side that never played one (404). Titles say "by England players", not "for England": the
+upstream files a player under one side but counts the whole career. Both pages render `components/records/RecordsView`.
+The years-only kinds (`yearOnly`) rank single innings, a row an innings linking its match: no team lists,
+and their `all-time` address redirects to the format's newest year.
+Search finds record pages from words ("pakistan runs", "most sixes t20i", "most wickets 2019") through
+`lib/recordSearch.ts`; the built years come with `/api/search-index` (`recordYears`).
+`components/records/RecordsHeader` holds the heading and its Record · Format · Team · Period
+menus (`FilterSheet` on phones); each pick is a navigation, prefetched on hover (`FilterMenu onIntent`).
+A format switch on a year page
 falls back to all-time where that format has no such year. Names through `/mapping`. ISR 1h,
 `generateStaticParams() { return [] }`; an outage, an empty all-time list or a failed name read throws
 (ISR keeps the last good page), while a finished year with nobody in a list (no T20I hundreds in 2005)
 shows an empty state — only the browser's "Load more" (`components/records/RecordsTable`, pages
 2–10) falls back to keys. Year tables add BBI and mark an unbeaten best score with `*`. Layout shares
 `components/stats/statBoard.module.scss` with `/series/[id]/stats/[kind]`. Nav: top bar, phone More
-sheet, footer. Sitemap: all-time lists plus the newest 10 years per format.
+sheet, footer. Sitemap: all-time lists, each team's runs and wickets, and the newest 10 years per format.
 
 ## Player series performance
 
@@ -560,7 +570,7 @@ imported only by the route, so none of it ships to the browser:
   (hidden with `phone-only`) and renders `components/ui/FilterSheet` beside them — a "Filters"
   button with an active count and removable chips, opening a bottom sheet with Reset / Apply. Used
   on Home (competition only; status tabs stay visible), Fixtures (format, competition; the week
-  strip stays), Series, Rankings (no chips — the title states the selection), Players (search stays)
+  strip stays), Series, Rankings and Records (no chips — the title states the selection), Players (search stays)
   and match Commentary.
 - Heading dropdowns (2026-10-22, Rankings joined 2026-10-23 on the user's ask): page-level choices
   are `components/ui/FilterMenu` dropdowns ("Format · All ▾") in the `PageHeader` aside, hidden on
@@ -570,6 +580,8 @@ imported only by the route, so none of it ships to the browser:
   Rankings: Gender · Format · Ranking (Batting / Bowling / All-rounder / Teams, one choice over
   `group` + `category`), in the title's order, with `highlight={false}` since no option means
   "everything". The phone sheet has the same three groups (`view` maps back to group/category).
+  Records: Record · Format · Team · Period (no Period on a team's list), each pick its own page;
+  `PageHeader stacked` keeps the menus under its long titles until `wide`.
 - Fixtures dates: `WeekStrip` in `FixturesFilter` — seven days from today a page, ‹ › by week,
   "All days" with the total, each day its count (multi-pick toggles as before), and the month grid
   (`FixtureCalendar`) behind a "Calendar" button at the head's end; its foot is Today + Clear.

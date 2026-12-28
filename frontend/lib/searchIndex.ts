@@ -4,9 +4,10 @@ import type { Match, TeamCrest } from '@/types';
 import { createPersisted } from './persisted';
 import { withTimeout } from './timeout';
 import { isAtStumps } from './matchState';
+import type { RecordYears } from './recordSearch';
 import { getApiMatchList, getApiScorecard, type PlayerCatalogueRow, type SeriesCatalogueEntry } from './api';
 
-export type EntityType = 'match' | 'team' | 'player' | 'series' | 'venue';
+export type EntityType = 'match' | 'team' | 'player' | 'series' | 'venue' | 'record';
 
 export interface SearchEntity {
   type: EntityType;
@@ -32,6 +33,8 @@ export interface RemoteIndex {
   players: Array<{ id: string; name: string; country: string; picks?: number }>;
   teams: TeamCrest[];
   series?: SeriesCatalogueEntry[];
+  /** Years with a finished records list, per format. */
+  recordYears?: RecordYears;
 }
 
 // Left out of initials: "Indian Premier League 2026" is "ipl", "Asia Cup of Nations" not "acon".
@@ -159,7 +162,7 @@ function mergeIndex(
     known.add(p.id);
     players.push({ ...p, picks: picks.get(p.id) ?? p.picks });
   }
-  return { teams: ranked?.teams ?? [], series: ranked?.series ?? [], players };
+  return { teams: ranked?.teams ?? [], series: ranked?.series ?? [], recordYears: ranked?.recordYears, players };
 }
 
 /**
@@ -310,7 +313,7 @@ export interface RecentSearch {
   type: EntityType | 'query';
 }
 
-const RECENT_TYPES = new Set<unknown>(['match', 'team', 'player', 'series', 'venue', 'query']);
+const RECENT_TYPES = new Set<unknown>(['match', 'team', 'player', 'series', 'venue', 'record', 'query']);
 
 const PROBE_ORIGIN = 'https://x.invalid';
 

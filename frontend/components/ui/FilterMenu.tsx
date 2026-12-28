@@ -4,6 +4,9 @@ import { useEffect, useId, useRef, useState } from 'react';
 import Icon from './Icon';
 import styles from './FilterMenu.module.scss';
 
+// Long enough that sweeping the pointer down the menu triggers nothing.
+const INTENT_MS = 80;
+
 export interface FilterMenuOption<T extends string> {
   value: T;
   label: string;
@@ -20,6 +23,7 @@ export default function FilterMenu<T extends string>({
   value,
   options,
   onChange,
+  onIntent,
   align = 'start',
   highlight = true,
 }: {
@@ -27,6 +31,8 @@ export default function FilterMenu<T extends string>({
   value: T;
   options: ReadonlyArray<FilterMenuOption<T>>;
   onChange: (value: T) => void;
+  /** The reader rests on an option: a chance to prefetch what it opens. */
+  onIntent?: (value: T) => void;
   /** Which edge of the button the menu lines up with. */
   align?: 'start' | 'end';
   /** Off where no option is "everything" — every pick is just a pick. */
@@ -56,6 +62,17 @@ export default function FilterMenu<T extends string>({
   useEffect(() => {
     if (open) document.getElementById(`${id}-${active}`)?.scrollIntoView({ block: 'nearest' });
   }, [open, active, id]);
+
+  const intent = useRef<(i: number) => void>(() => {});
+  intent.current = (i) => {
+    const option = options[i];
+    if (option && option.value !== value) onIntent?.(option.value);
+  };
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(() => intent.current(active), INTENT_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, active]);
 
   const show = () => {
     setActive(index);

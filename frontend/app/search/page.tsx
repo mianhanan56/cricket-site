@@ -5,7 +5,7 @@ import SearchSkeleton from '@/components/search/SearchSkeleton';
 
 export const metadata = pageMeta({
   title: 'Search',
-  description: 'Search across players, teams, series, venues and matches on PulseCrease.',
+  description: 'Search across players, teams, series, venues, matches and records on PulseCrease.',
   path: '/search',
   noindex: true,
 });

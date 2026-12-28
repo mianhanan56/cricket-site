@@ -86,10 +86,10 @@ export interface RouteDef {
 // Fixed here so callers can't send their own GraphQL. Records types: 0 runs, 1 wickets, 2 fifties,
 // 3 sixes, 4 fours, 6 hundreds (5, strike rate, fails upstream with an SQL error). Formats: -1 all,
 // 1 ODI, 2 T20I, 3 Test. `stid: 1, is_t: 0, sea: "-1"` is internationals across all seasons.
-// Bowling `inns` and `t` are left out: checked against known careers, both are wrong.
+// `tf` is a team key, "-1" for all. Bowling `inns` and `t` are left out: checked against known careers, both are wrong.
 const RECORDS_QUERY =
-  'query getFinalData($type: Int, $page: Int, $format: Int) { getFinalData(ty: $type, sea: "-1", stid: 1, is_t: 0, ' +
-  'v: "-1", tf: "-1", gst: 1, gnvt: 1, gfs: 1, page: $page, f: $format) { ' +
+  'query getFinalData($type: Int, $page: Int, $format: Int, $team: String) { getFinalData(ty: $type, sea: "-1", stid: 1, is_t: 0, ' +
+  'v: "-1", tf: $team, gst: 1, gnvt: 1, gfs: 1, page: $page, f: $format) { ' +
   'Bt { runs fk inns mat hs avg sr h ft f s tm } Bl { w fk mat avg sr er f tm } } }';
 
 // `{data: null}` or a null `getFinalData` without `errors` is a failure too, not an empty list.
@@ -98,6 +98,25 @@ const graphqlFailed = (body: unknown): boolean => {
   const result = (body as { data?: { getFinalData?: unknown } | null }).data?.getFinalData;
   return typeof result !== 'object' || result === null;
 };
+
+const RECORDS_ROUTE = {
+  base: 'graphql',
+  path: '/graphql',
+  method: 'POST',
+  // Changes only when a match finishes.
+  ttl: 3600,
+  buildBody: (p) => ({
+    operationName: 'getFinalData',
+    query: RECORDS_QUERY,
+    variables: { type: p.type, format: p.format, page: p.page, team: p.team ?? '-1' },
+  }),
+  failed: graphqlFailed,
+} satisfies Partial<RouteDef>;
+const RECORDS_PARAMS = {
+  type: { type: 'int', enum: [0, 1, 2, 3, 4, 6], default: 0 },
+  format: { type: 'int', enum: [-1, 1, 2, 3], default: -1 },
+  page: { type: 'int', default: 1, min: 1, max: 10 },
+} satisfies RouteDef['params'];
 
 const INNING_FILTERS = ['firstInning', 'secondInning', 'thirdInning', 'fourthInning'];
 
@@ -484,24 +503,18 @@ export const ROUTES: RouteDef[] = [
     note: "A player's innings by series: /player/matches?key=1IG&ft=3&bb=1&page=0",
   },
   {
-    // All-time international leaders, 10 a page. Changes only when a match finishes.
+    ...RECORDS_ROUTE,
     match: '/records/top',
-    base: 'graphql',
-    path: '/graphql',
-    method: 'POST',
-    ttl: 3600,
-    params: {
-      type: { type: 'int', enum: [0, 1, 2, 3, 4, 6], default: 0 },
-      format: { type: 'int', enum: [-1, 1, 2, 3], default: -1 },
-      page: { type: 'int', default: 1, min: 1, max: 10 },
-    },
-    buildBody: (p) => ({
-      operationName: 'getFinalData',
-      query: RECORDS_QUERY,
-      variables: { type: p.type, format: p.format, page: p.page },
-    }),
-    failed: graphqlFailed,
+    params: RECORDS_PARAMS,
     note: 'All-time international leaders: /records/top?type=1&format=3&page=1',
+  },
+  {
+    // Its own route, not a param on /records/top: unknown params are dropped, so a Worker without
+    // this would answer a team's list with everyone's.
+    ...RECORDS_ROUTE,
+    match: '/records/team',
+    params: { ...RECORDS_PARAMS, team: { type: 'string', required: true, pattern: KEY } },
+    note: "One team's all-time leaders: /records/team?team=U&type=0&format=3&page=1",
   },
 ];
 

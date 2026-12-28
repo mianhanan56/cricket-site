@@ -162,7 +162,7 @@ const BUILT: Record<string, { params: Record<string, ParamSpec>; ttl: (p: Record
     params: {
       year: { type: 'int', required: true, min: 1877, max: 2100 },
       format: { type: 'int', enum: [-1, 1, 2, 3], default: -1 },
-      type: { type: 'int', enum: [0, 1, 2, 3, 4, 6], default: 0 },
+      type: { type: 'int', enum: [0, 1, 2, 3, 4, 6, 7, 8], default: 0 },
       page: { type: 'int', default: 1, min: 1, max: 10 },
     },
     // A finished year only changes when a late card lands; the current one changes daily.

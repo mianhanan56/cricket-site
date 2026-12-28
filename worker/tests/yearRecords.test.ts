@@ -1,8 +1,8 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { readCard } from '../src/records/card';
-import { packMatch, rankYear, unpackMatch } from '../src/records/totals';
+import { readCard, type PlayerMatch } from '../src/records/card';
+import { bestBowling, highScores, packMatch, rankYear, unpackMatch } from '../src/records/totals';
 import { fixtureMatch, RecordsBuilder } from '../src/records/builder';
 
 // A 1950 Test as the upstream sends it (trimmed): Australia (Q) v England (S).
@@ -83,6 +83,27 @@ test('a year adds matches up and ranks each list, packed and unpacked on the way
   assert.equal(wickets[1].economy, 2.95);
 
   assert.deepEqual(year.batting[6].map((r) => r.player), ['MZH'], 'only players with a hundred');
+});
+
+test('single-innings lists take both innings of a Test, not outs first on a tie, and name the opponent', () => {
+  const none = { inns: 0, notOuts: 0, runs: 0, balls: 0, ballsRuns: 0, fours: 0, sixes: 0, high: 0, highNotOut: false, hundreds: 0, fifties: 0,
+    bowlInns: 0, bowlBalls: 0, bowlRuns: 0, wickets: 0, maidens: 0, fiveWickets: 0, bestWickets: 0, bestRuns: 0 };
+  const player = (p: Partial<PlayerMatch> & { player: string; team: string }): PlayerMatch => ({ ...none, ...p });
+  const test1 = { key: 'M1', format: 3, t: Date.UTC(2018, 11, 31, 22), t1: 'R', t2: 'S', lines: [
+    player({ player: 'A', team: 'R', inns: 2, notOuts: 1, runs: 300, high: 200, highNotOut: false, balls: 500, fours: 30 }),
+    player({ player: 'B', team: 'S', bowlInns: 2, bowlBalls: 200, bowlRuns: 90, wickets: 9, bestWickets: 6, bestRuns: 50 }),
+  ] };
+  const odi = { key: 'M2', format: 1, t: Date.UTC(2019, 5, 1, 9), t1: 'S', t2: 'R', lines: [
+    player({ player: 'A', team: 'R', inns: 1, runs: 100, high: 100, balls: 90, fours: 9, sixes: 2 }),
+    player({ player: 'B', team: 'S', bowlInns: 1, bowlBalls: 60, bowlRuns: 45, wickets: 6, bestWickets: 6, bestRuns: 45 }),
+    player({ player: 'C', team: 'S', inns: 1 }),
+  ] };
+  const scores = highScores([odi, test1], 2019);
+  assert.deepEqual(scores.map((r) => [r.runs, r.notOut, r.match, r.balls]), [[200, false, 'M1', null], [100, true, 'M1', null], [100, false, 'M2', 90]]);
+  assert.deepEqual(scores.map((r) => r.nth), [1, 2, 1]);
+  assert.deepEqual([scores[0].opponent, scores[2].opponent, scores[2].sixes], ['S', 'S', 2]);
+  assert.equal(scores[0].date, '2019-01-01', 'a New Year start in New Zealand is still the old year in UTC');
+  assert.deepEqual(bestBowling([test1, odi], 2019).map((r) => [r.wickets, r.runs, r.balls, r.opponent]), [[6, 45, 60, 'R'], [6, 50, null, 'R'], [3, 40, null, 'R']]);
 });
 
 test('only finished international-format rows with both sides become matches', () => {
@@ -205,6 +226,11 @@ test('the builder lists, checks the sides, reads the cards and serves finished y
   assert.equal(top.batting[0].player, 'MZH');
   assert.equal((await ask(b, '/year?format=-1&year=2026&type=1&page=1')).bowling[0].player, 'MZN');
   assert.equal((await b.fetch(new Request('https://records/year?format=1&year=2026&type=0&page=1'))).status, 404);
+  assert.equal((await b.fetch(new Request('https://records/year?format=1&year=2026&type=7&page=1'))).status, 404);
+  const high = (await ask(b, '/year?format=-1&year=2025&type=7&page=1')).innings;
+  assert.deepEqual([high[0].player, high[0].runs, high[0].notOut], ['MZH', 101, true]);
+  assert.deepEqual([...new Set(high.map((r: { format: number }) => r.format))].sort(), [1, 2, 3]);
+  assert.equal((await ask(b, '/year?format=3&year=2025&type=8&page=1')).figures[0].match, 'T2');
 
   // Everything is in: the next look is the hourly upkeep, which reads back to the newest result it had.
   assert.equal(alarm(), walked + 60 * 60_000);

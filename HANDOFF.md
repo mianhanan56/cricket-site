@@ -25,7 +25,9 @@ the data source "the upstream" — never name it (user rule); only `worker/src` 
   custom domain + Search Console.
 - Records (2026-12-22): all-time lists live. Phase 2: the Worker's records builder is deployed and
   filling every year from 1950 (~1.5 days; `/api/worker/records/status`). The site's year pages are
-  built but not pushed: check the years first (TODO.md), then ship.
+  built but not pushed: check the years first (TODO.md), then ship. Team lists (2026-12-28) are built,
+  not deployed, and so are the years' highest scores and best bowling: deploy the Worker first, their
+  pages error without `/records/team` and `/records/year` types 7 and 8.
 - Redesign: home and match centre have had their layout pass; next pages are the user's pick
   (series, fixtures, rankings, teams, players).
 

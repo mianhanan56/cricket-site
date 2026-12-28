@@ -64,13 +64,15 @@ cacheable and the frontend stays simple.
 | `/series/overview` | `POST stats /series/getSeriesOverview` | 30s | `key` — series f_key. Series overview; `i4` holds the tournament leaders — see below |
 | `/team/matches` | `POST oc /teamInside/getMatchForTeamID` | 5m | `key` — team f_key. The team's fixtures, grouped by series |
 | `/records/top` | `POST graphql /graphql` (`getFinalData`) | 1h | `type` 0 runs 1 wickets 2 50s 3 6s 4 4s 6 100s, `format` -1 all 1 ODI 2 T20I 3 Test, `page` 1–10 — all-time international leaders, 10 a page |
+| `/records/team` | the same query | 1h | `team` — team f_key, required; the rest as `/records/top`. The leaders among players the upstream files under that team, with their whole careers: Eoin Morgan is England's and his total includes Ireland. An empty list is a real answer |
 
-`/records/top` sends one fixed GraphQL query (`RECORDS_QUERY` in `src/routes.ts`); callers only
+`/records/top` and `/records/team` send one fixed GraphQL query (`RECORDS_QUERY` in `src/routes.ts`); callers only
 pick the variables. GraphQL reports failures as a 200 with `errors` (or with no `getFinalData`), so the route's `failed`
 check turns that into a 502 that is never cached. Type 5 (strike rate) fails upstream with an
 SQL error, and the bowling `inns` and `t` fields are wrong against known careers, so all three
-are left out. The query also filters by series (`sea` = series key, `stid`/`is_t`), team and
-venue; only internationals across all seasons are wired up.
+are left out. The query also filters by series (`sea` = series key, `stid`/`is_t`) and venue;
+only internationals across all seasons are wired up. The team filter is its own route because
+unknown params are dropped: an older Worker would answer `/records/top?team=` with everyone's list.
 
 `/records/year`, `/records/years` and `/records/status` don't reach the upstream: the
 records builder answers them from its own store (see "Year records builder").
@@ -467,7 +469,7 @@ The upstream has no per-year records, so a Durable Object (`src/records/builder.
 
 | Route | TTL | Answers |
 | --- | --- | --- |
-| `/records/year` | 1d past years, 10m this year | `year`, `format` (-1 all, 1 ODI, 2 T20I, 3 Test), `type` (as `/records/top`), `page` 1–10 → `{batting}` or `{bowling}` in `/records/top`'s row shape, plus `notOuts`, `highScoreNotOut`, `innings`, `balls`, `runs`, `bestBowling`. 404 until the year is finished (held 60s) |
+| `/records/year` | 1d past years, 10m this year | `year`, `format` (-1 all, 1 ODI, 2 T20I, 3 Test), `type` (as `/records/top`), `page` 1–10 → `{batting}` or `{bowling}` in `/records/top`'s row shape, plus `notOuts`, `highScoreNotOut`, `innings`, `balls`, `runs`, `bestBowling`. 404 until the year is finished (held 60s). Years only: `type` 7 highest scores → `{innings}`, 8 best bowling → `{figures}`, a row an innings with `opponent`, `match`, `nth`, `format`, `date` |
 | `/records/years` | 10m | `{years: {"-1": [...], "1": [...], "2": [...], "3": [...]}, building}` — the finished years per format, newest first |
 | `/records/status` | 1m | progress: walk and upkeep per format, matches counted/waiting/stuck/no play, team checks, writes today, halt reason, last error |
 
@@ -492,6 +494,10 @@ How it works, one alarm every 5 minutes, 40 upstream calls at most (the free pla
    and any other body is an error. A failed card is tried again after 10m, 1h, 6h, then daily;
    after three tries it no longer holds its year back (`stuck` in status).
 4. **Rebuild** each year/format a tick touched: top 100 per list, and the all-formats year.
+   Highest scores and best bowling aren't stored: they are ranked from the year's matches when
+   asked. A match keeps each player's best innings and totals, so a Test's other innings is the
+   difference; `balls`, `fours` and `sixes` are null there. `date` is the start in UTC+5 (local
+   date from New Zealand to England; a night game in the Americas can read a day late).
 
 A year is finished for a format when the walk has passed its 1 January and none of its matches
 is still waiting. After the walk, an hourly upkeep per format reads back from today until it is a

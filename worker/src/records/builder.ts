@@ -12,7 +12,7 @@ import { DurableObject } from 'cloudflare:workers';
 import type { ParamValue, RouteDef } from '../routes';
 import { fetchUpstream, READ_DEADLINE_MS } from '../upstream';
 import { isCard, readCard, type PlayerMatch } from './card';
-import { packMatch, rankYear, unpackMatch } from './totals';
+import { bestBowling, highScores, packMatch, rankYear, unpackMatch, type YearMatch } from './totals';
 
 export const BUILDER_EPOCH = 1;
 
@@ -52,6 +52,10 @@ const TEAM_QUERY =
   'gst: 1, gnvt: 1, gfs: 1, page: 1, f: -1) { Bt { fk } } }';
 const TEAM: RouteDef = { match: 'records:team', base: 'graphql', path: '/graphql', method: 'POST', ttl: 0,
   buildBody: (p) => ({ operationName: 'getFinalData', query: TEAM_QUERY, variables: { team: p.team } }) };
+
+// `type` codes of the lists only years have; /records/top's stop at 6.
+const HIGH_SCORES = 7;
+const BEST_BOWLING = 8;
 
 class Halt extends Error {}
 class Busy extends Error {}
@@ -584,11 +588,39 @@ export class RecordsBuilder extends DurableObject<unknown> {
 
   private year(format: number, year: number, type: number, page: number): Response {
     const ready = this.years().years[format]?.includes(year);
+    if (ready && (type === HIGH_SCORES || type === BEST_BOWLING)) return this.performances(format, year, type, page);
     const row = ready ? this.sql.exec('SELECT body FROM lists WHERE format = ? AND year = ?', format, year).toArray()[0] : undefined;
     if (!row) return Response.json({ error: 'Not built' }, { status: 404 });
     const lists = JSON.parse(String(row.body)) as ReturnType<typeof rankYear>;
     const slice = <T>(list: T[] | undefined) => (list ?? []).slice((page - 1) * 10, page * 10);
     return Response.json(type === 1 ? { bowling: slice(lists.bowling[1]) } : { batting: slice(lists.batting[type]) });
+  }
+
+  /**
+   * Single-innings lists, ranked from the year's stored matches when asked: every built year has
+   * them without a rebuild, and the edge cache holds the answer.
+   */
+  private performances(format: number, year: number, type: number, page: number): Response {
+    const formats = format === -1 ? FORMATS : [format];
+    const matches = formats.flatMap((f) =>
+      this.sql
+        .exec('SELECT key, format, t, t1, t2, data FROM matches WHERE year = ? AND format = ? AND state = 1', year, f)
+        .toArray()
+        .map((r): YearMatch => ({
+          key: String(r.key),
+          format: Number(r.format),
+          t: Number(r.t),
+          t1: String(r.t1),
+          t2: String(r.t2),
+          lines: unpackMatch(String(r.data)),
+        }))
+    );
+    const from = (page - 1) * 10;
+    return Response.json(
+      type === HIGH_SCORES
+        ? { innings: highScores(matches, year).slice(from, from + 10) }
+        : { figures: bestBowling(matches, year).slice(from, from + 10) }
+    );
   }
 
   private status() {

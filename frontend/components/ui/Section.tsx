@@ -46,6 +46,7 @@ export function PageHeader({
   children,
   aside,
   asideClassName,
+  stacked = false,
   titleAs: TitleTag = 'h1',
 }: {
   eyebrow?: string;
@@ -53,11 +54,13 @@ export function PageHeader({
   children?: React.ReactNode;
   aside?: React.ReactNode;
   asideClassName?: string;
+  /** Keeps the aside under the title until wide screens: for long titles. */
+  stacked?: boolean;
   /** 'p' for loading skeletons: the real page's h1 follows in the same document. */
   titleAs?: 'h1' | 'p';
 }) {
   return (
-    <header className={styles.page}>
+    <header className={`${styles.page} ${stacked ? styles.stacked : ''}`}>
       <div className={styles.pageMain}>
         {eyebrow && <span className={styles.eyebrow}>{eyebrow}</span>}
         <TitleTag className={styles.pageTitle}>{title}</TitleTag>

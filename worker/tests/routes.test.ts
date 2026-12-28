@@ -85,4 +85,6 @@ test('records take only the types and formats the upstream answers', () => {
   for (const bad of ['type=5', 'type=x', 'format=4', 'page=0', 'page=11']) {
     assert.throws(() => read('/records/top', bad), ParamError, bad);
   }
+  assert.deepEqual(read('/records/team', 'team=6X'), { type: 0, format: -1, page: 1, team: '6X' });
+  for (const bad of ['', 'team=-1', 'team=U%22']) assert.throws(() => read('/records/team', bad), ParamError, bad);
 });

@@ -1,0 +1,7 @@
+@use 'component' as *;
+
+.page {
+  @include container;
+  @include page-end;
+  min-width: 0;
+}

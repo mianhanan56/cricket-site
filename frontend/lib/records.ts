@@ -1,3 +1,4 @@
+import { formatInZone, SERVER_ZONE } from './datetime';
 import type { RecordFormat, RecordKind, RecordPeriod, RecordRow } from './api/records';
 
 export interface RecordKindSpec {
@@ -8,6 +9,8 @@ export interface RecordKindSpec {
   head: string;
   /** Unit under the leader's figure. */
   unit: string;
+  /** Ranks single innings, which only the year lists have: no all-time page, no team pages. */
+  yearOnly?: true;
 }
 
 export const RECORD_KINDS: RecordKindSpec[] = [
@@ -17,6 +20,8 @@ export const RECORD_KINDS: RecordKindSpec[] = [
   { kind: 'FIFTIES', slug: 'most-fifties', label: 'Most fifties', head: '50s', unit: 'fifties' },
   { kind: 'SIXES', slug: 'most-sixes', label: 'Most sixes', head: '6s', unit: 'sixes' },
   { kind: 'FOURS', slug: 'most-fours', label: 'Most fours', head: '4s', unit: 'fours' },
+  { kind: 'HIGH_SCORES', slug: 'highest-scores', label: 'Highest scores', head: 'Score', unit: 'runs', yearOnly: true },
+  { kind: 'BEST_BOWLING', slug: 'best-bowling', label: 'Best bowling', head: 'Figures', unit: 'figures', yearOnly: true },
 ];
 
 export interface RecordFormatSpec {
@@ -24,15 +29,17 @@ export interface RecordFormatSpec {
   slug: string;
   /** Switch label. */
   tab: string;
+  /** One match of it. */
+  single: string;
   /** "Most runs in …". */
   phrase: string;
 }
 
 export const RECORD_FORMATS: RecordFormatSpec[] = [
-  { format: 'all', slug: 'all', tab: 'All', phrase: 'international cricket' },
-  { format: 'test', slug: 'test', tab: 'Tests', phrase: 'Tests' },
-  { format: 'odi', slug: 'odi', tab: 'ODIs', phrase: 'ODIs' },
-  { format: 't20i', slug: 't20i', tab: 'T20Is', phrase: 'T20Is' },
+  { format: 'all', slug: 'all', tab: 'All', single: '', phrase: 'international cricket' },
+  { format: 'test', slug: 'test', tab: 'Tests', single: 'Test', phrase: 'Tests' },
+  { format: 'odi', slug: 'odi', tab: 'ODIs', single: 'ODI', phrase: 'ODIs' },
+  { format: 't20i', slug: 't20i', tab: 'T20Is', single: 'T20I', phrase: 'T20Is' },
 ];
 
 /** `all-time` or a four-digit year; whether that year is built is the Worker's to say. */
@@ -46,7 +53,70 @@ export const periodLabel = (period: RecordPeriod) => (period === 'all-time' ? 'A
 export const recordKindBySlug = (slug: string) => RECORD_KINDS.find((k) => k.slug === slug) ?? null;
 export const recordFormatBySlug = (slug: string) => RECORD_FORMATS.find((f) => f.slug === slug) ?? null;
 
-export const recordsPath = (format: string, kind: string, period: RecordPeriod | string = 'all-time') => `/records/${format}/${kind}/${period}`;
+export interface RecordTeam {
+  key: string;
+  slug: string;
+  name: string;
+  shortName: string;
+  /** Has played Tests; the others have no Test list. */
+  tests: boolean;
+}
+
+const team = (key: string, name: string, shortName: string, tests = false): RecordTeam => ({
+  key,
+  slug: name.toLowerCase().replace(/ /g, '-'),
+  name,
+  shortName,
+  tests,
+});
+
+/** The sides on the ICC ODI list. Fixed, so an outage can't take a team's pages down. */
+export const RECORD_TEAMS: RecordTeam[] = [
+  team('Y', 'Afghanistan', 'AFG', true),
+  team('Q', 'Australia', 'AUS', true),
+  team('W', 'Bangladesh', 'BAN', true),
+  team('70', 'Canada', 'CAN'),
+  team('S', 'England', 'ENG', true),
+  team('O', 'India', 'IND', true),
+  team('Z', 'Ireland', 'IRE', true),
+  team('6X', 'Namibia', 'NAM'),
+  team('19', 'Nepal', 'NEP'),
+  team('12', 'Netherlands', 'NED'),
+  team('R', 'New Zealand', 'NZ', true),
+  team('15', 'Oman', 'OMA'),
+  team('U', 'Pakistan', 'PAK', true),
+  team('10', 'Scotland', 'SCO'),
+  team('P', 'South Africa', 'SA', true),
+  team('T', 'Sri Lanka', 'SL', true),
+  team('11', 'United Arab Emirates', 'UAE'),
+  team('CD', 'United States', 'USA'),
+  team('V', 'West Indies', 'WI', true),
+  team('X', 'Zimbabwe', 'ZIM', true),
+];
+
+export const hasRecords = (t: RecordTeam, formatSlug: string) => t.tests || formatSlug !== 'test';
+
+export const recordTeamBySlug = (slug: string) => RECORD_TEAMS.find((t) => t.slug === slug) ?? null;
+
+export const recordsPath = (format: string, kind: string, period: RecordPeriod | string = 'all-time', teamSlug?: string) =>
+  `/records/${format}/${kind}/${period}${teamSlug ? `/${teamSlug}` : ''}`;
+
+/**
+ * "Most runs in Tests, 2019", "Most runs by Pakistan players in Tests", "Most runs by Pakistan players".
+ * "By … players", not "for": the upstream files a player under one side but counts the whole career
+ * (Eoin Morgan's England total has his Ireland runs).
+ */
+export function recordsTitle(kind: RecordKindSpec, format: RecordFormatSpec, period: RecordPeriod, forTeam?: RecordTeam | null): string {
+  const where = forTeam && format.format === 'all' ? '' : ` in ${format.phrase}`;
+  return `${kind.label}${forTeam ? ` by ${forTeam.name} players` : ''}${where}${period === 'all-time' ? '' : `, ${period}`}`;
+}
+
+/** The period if the format has that year (no T20Is before 2005), else all-time, or the newest year for a year-only list. */
+export const periodIn = (years: number[], period: string, yearOnly = false) =>
+  years.includes(Number(period)) ? period : yearOnly && years.length ? String(years[0]) : 'all-time';
+
+/** Window event sent before a menu changes page, so the table can save its loaded rows. */
+export const RECORDS_LEAVE = 'records:leave';
 
 export const RECORDS_HOME = recordsPath('all', 'most-runs');
 
@@ -57,6 +127,20 @@ export const whole = (n: number | null): string => (n === null ? '—' : n.toLoc
 export function recordCells(row: RecordRow): Record<string, string> {
   const b = row.batting;
   const w = row.bowling;
+  const i = row.innings;
+  if (i) {
+    return {
+      Opponent: i.opponent.name || '—',
+      Format: RECORD_FORMATS.find((f) => f.format === i.format)?.single ?? '—',
+      Balls: whole(i.balls),
+      Overs: i.balls ? `${Math.floor(i.balls / 6)}${i.balls % 6 ? `.${i.balls % 6}` : ''}` : '—',
+      SR: i.balls ? fig((i.runs / i.balls) * 100) : '—',
+      Econ: i.balls ? fig(i.runs / (i.balls / 6)) : '—',
+      '4s': whole(i.fours),
+      '6s': whole(i.sixes),
+      Date: formatInZone(`${i.date}T00:00:00Z`, 'date', SERVER_ZONE),
+    };
+  }
   if (w) {
     return {
       Mat: whole(w.matches),

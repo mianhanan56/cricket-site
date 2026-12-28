@@ -223,9 +223,19 @@ test('records send the fixed query and come back renamed', async () => {
     bowling: [{ player: '6M', team: 'T', matches: 133, wickets: 800, average: 22.7, strikeRate: 55, economy: 2.48, fiveWickets: 67 }],
   });
   const sent = JSON.parse(lastBody ?? '{}');
-  assert.deepEqual(sent.variables, { type: 1, format: 3, page: 1 });
+  assert.deepEqual(sent.variables, { type: 1, format: 3, page: 1, team: '-1' });
   assert.match(sent.query, /^query getFinalData/);
   assert.ok(calls[0].endsWith('crickapi.com/graphql'));
+});
+
+test("a team's records send its key, come back renamed and are cached apart from everyone's", async () => {
+  upstream = () => Response.json({ data: { getFinalData: { Bt: [{ runs: 1, fk: 'A', tm: 'U' }], Bl: [] } } });
+  assert.deepEqual(await (await get('/records/team?team=U')).json(), { batting: [{ player: 'A', team: 'U', runs: 1 }], bowling: [] });
+  assert.equal(JSON.parse(lastBody ?? '{}').variables.team, 'U');
+  await settle();
+  await get('/records/top');
+  await get('/records/team?team=O');
+  assert.equal(calls.length, 3);
 });
 
 test('a GraphQL error is an upstream failure and is not cached', async () => {

@@ -102,6 +102,18 @@
   }
 }
 
+.stacked {
+  @include tablet {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  @include wide {
+    flex-direction: row;
+    align-items: flex-end;
+  }
+}
+
 .pageMain {
   display: flex;
   flex-direction: column;

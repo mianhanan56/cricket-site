@@ -7,10 +7,10 @@ import { playerImageUrl, resolveKeys, toTeam, type NameCache } from './names';
 export type RecordFormat = 'all' | 'test' | 'odi' | 't20i';
 /** 'all-time' or a calendar year. */
 export type RecordPeriod = 'all-time' | number;
-export type RecordKind = 'RUNS' | 'WICKETS' | 'HUNDREDS' | 'FIFTIES' | 'SIXES' | 'FOURS';
+export type RecordKind = 'RUNS' | 'WICKETS' | 'HUNDREDS' | 'FIFTIES' | 'SIXES' | 'FOURS' | 'HIGH_SCORES' | 'BEST_BOWLING';
 
 const FORMAT_CODES: Record<RecordFormat, number> = { all: -1, test: 3, odi: 1, t20i: 2 };
-const KIND_CODES: Record<RecordKind, number> = { RUNS: 0, WICKETS: 1, FIFTIES: 2, SIXES: 3, FOURS: 4, HUNDREDS: 6 };
+const KIND_CODES: Record<RecordKind, number> = { RUNS: 0, WICKETS: 1, FIFTIES: 2, SIXES: 3, FOURS: 4, HUNDREDS: 6, HIGH_SCORES: 7, BEST_BOWLING: 8 };
 
 export const RECORD_PAGE_SIZE = 10;
 /** The Worker serves the top 100. */
@@ -46,10 +46,32 @@ interface ApiRecordBowling {
   fiveWickets: number;
 }
 
+/** One innings of the year lists that rank single innings; the runs are the batter's or the bowler's. */
+interface ApiRecordInnings {
+  player: string;
+  team: string;
+  opponent: string;
+  match: string;
+  /** 1 or 2: a player's two innings of a match can be alike. */
+  nth: number;
+  format: number;
+  date: string;
+  runs: number;
+  notOut?: boolean;
+  wickets?: number;
+  balls: number | null;
+  fours?: number | null;
+  sixes?: number | null;
+}
+
 interface ApiRecords {
   batting?: ApiRecordBatting[];
   bowling?: ApiRecordBowling[];
+  innings?: ApiRecordInnings[];
+  figures?: ApiRecordInnings[];
 }
+
+type ApiRecordRow = Partial<ApiRecordBatting & ApiRecordBowling & ApiRecordInnings> & { player: string };
 
 export interface RecordBatting {
   matches: number;
@@ -76,7 +98,24 @@ export interface RecordBowling {
   fiveWickets: number;
 }
 
+/** The match a single-innings record was made in. */
+export interface RecordInnings {
+  matchKey: string;
+  opponent: Team;
+  format: RecordFormat;
+  /** Calendar date, "2019-11-29". */
+  date: string;
+  runs: number;
+  notOut: boolean;
+  /** Null when the player had two innings in the match. */
+  balls: number | null;
+  fours: number | null;
+  sixes: number | null;
+}
+
 export interface RecordRow {
+  /** Unique within a list; a player can hold several innings. */
+  id: string;
   rank: number;
   playerKey: string;
   playerName: string;
@@ -84,8 +123,11 @@ export interface RecordRow {
   team: Team;
   /** The figure the list is ranked by. */
   value: number;
+  /** `value` as printed: "34,357", "335*", "8/60". */
+  figure: string;
   batting: RecordBatting | null;
   bowling: RecordBowling | null;
+  innings: RecordInnings | null;
 }
 
 export interface RecordPage {
@@ -96,14 +138,46 @@ export interface RecordPage {
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const count = (v: unknown): number => num(v) ?? 0;
 
-const VALUE: Record<RecordKind, (b: RecordBatting | null, w: RecordBowling | null) => number> = {
-  RUNS: (b) => b?.runs ?? 0,
-  WICKETS: (_, w) => w?.wickets ?? 0,
-  HUNDREDS: (b) => b?.hundreds ?? 0,
-  FIFTIES: (b) => b?.fifties ?? 0,
-  SIXES: (b) => b?.sixes ?? 0,
-  FOURS: (b) => b?.fours ?? 0,
+const VALUE: Record<RecordKind, (r: ApiRecordRow) => unknown> = {
+  RUNS: (r) => r.runs,
+  WICKETS: (r) => r.wickets,
+  HUNDREDS: (r) => r.hundreds,
+  FIFTIES: (r) => r.fifties,
+  SIXES: (r) => r.sixes,
+  FOURS: (r) => r.fours,
+  HIGH_SCORES: (r) => r.runs,
+  BEST_BOWLING: (r) => r.wickets,
 };
+
+const LISTS: Record<RecordKind, keyof ApiRecords> = {
+  RUNS: 'batting',
+  WICKETS: 'bowling',
+  HUNDREDS: 'batting',
+  FIFTIES: 'batting',
+  SIXES: 'batting',
+  FOURS: 'batting',
+  HIGH_SCORES: 'innings',
+  BEST_BOWLING: 'figures',
+};
+
+const formatOf = (code: number) => (Object.keys(FORMAT_CODES) as RecordFormat[]).find((f) => FORMAT_CODES[f] === code) ?? 'all';
+
+function toInnings(r: ApiRecordInnings, names: NameCache | null): RecordInnings {
+  return {
+    matchKey: r.match,
+    opponent: teamOf(r.opponent, names),
+    format: formatOf(r.format),
+    date: r.date,
+    runs: count(r.runs),
+    notOut: r.notOut === true,
+    balls: num(r.balls),
+    fours: num(r.fours),
+    sixes: num(r.sixes),
+  };
+}
+
+const teamOf = (key: string | undefined, names: NameCache | null): Team =>
+  names ? toTeam(key ?? '', names) : { id: key ?? '', name: key ?? '', shortName: key ?? '', country: '', logo: null };
 
 function toBatting(r: ApiRecordBatting): RecordBatting {
   return {
@@ -142,15 +216,20 @@ export async function getApiRecords(
   format: RecordFormat,
   page = 1,
   opts: FetchOpts = {},
-  period: RecordPeriod = 'all-time'
+  period: RecordPeriod = 'all-time',
+  /** One team's leaders, by team key; all-time only. */
+  teamKey?: string
 ): Promise<RecordPage> {
   const qs = new URLSearchParams({ type: String(KIND_CODES[kind]), format: String(FORMAT_CODES[format]), page: String(page) });
   if (period !== 'all-time') qs.set('year', String(period));
+  else if (teamKey) qs.set('team', teamKey);
+  const route = period !== 'all-time' ? 'year' : teamKey ? 'team' : 'top';
   // A finished year only moves when a late card lands; the current one moves with every result.
   const revalidate = period === 'all-time' ? 3600 : period < thisYear() ? 86_400 : 600;
-  const body = await apiGet<ApiRecords>(`/records/${period === 'all-time' ? 'top' : 'year'}?${qs}`, { revalidate, ...opts });
+  const body = await apiGet<ApiRecords>(`/records/${route}?${qs}`, { revalidate, ...opts });
 
-  const source: Array<ApiRecordBatting | ApiRecordBowling> = kind === 'WICKETS' ? body.bowling ?? [] : body.batting ?? [];
+  const list = LISTS[kind];
+  const source = (body[list] ?? []) as ApiRecordRow[];
   // Ranked by position in the upstream's page, so a skipped row doesn't shift the rest.
   const lines = source
     .map((r, i) => ({ r, rank: (page - 1) * RECORD_PAGE_SIZE + i + 1 }))
@@ -159,7 +238,7 @@ export async function getApiRecords(
   // On the server a failed name read fails the render, so ISR keeps the last good page rather
   // than caching keys for an hour; in the browser ("Load more") the keys stand in. One retry
   // first: the read sometimes misses for a moment upstream, and that alone took the page down.
-  const keys = { p: lines.map(({ r }) => r.player), t: lines.map(({ r }) => r.team).filter(Boolean) };
+  const keys = { p: lines.map(({ r }) => r.player), t: lines.flatMap(({ r }) => [r.team, r.opponent]).filter((k): k is string => Boolean(k)) };
   const names: NameCache | null = await resolveKeys(keys, opts)
     .catch(async () => {
       await new Promise((r) => setTimeout(r, NAME_RETRY_MS));
@@ -171,17 +250,21 @@ export async function getApiRecords(
     });
 
   const rows = lines.map(({ r, rank }): RecordRow => {
-    const batting = kind === 'WICKETS' ? null : toBatting(r as ApiRecordBatting);
-    const bowling = kind === 'WICKETS' ? toBowling(r as ApiRecordBowling) : null;
+    const innings = list === 'innings' || list === 'figures' ? toInnings(r as ApiRecordInnings, names) : null;
+    const value = count(VALUE[kind](r));
+    const figure = list === 'innings' ? `${value}${innings?.notOut ? '*' : ''}` : list === 'figures' ? `${value}/${count(r.runs)}` : value.toLocaleString('en-US');
     return {
+      id: innings ? `${r.player}:${innings.matchKey}:${r.nth}` : r.player,
       rank,
       playerKey: r.player,
       playerName: names?.p.get(r.player)?.name ?? r.player,
       playerImage: playerImageUrl(r.player),
-      team: names ? toTeam(r.team ?? '', names) : { id: r.team ?? '', name: r.team ?? '', shortName: r.team ?? '', country: '', logo: null },
-      value: VALUE[kind](batting, bowling),
-      batting,
-      bowling,
+      team: teamOf(r.team, names),
+      value,
+      figure,
+      batting: list === 'batting' ? toBatting(r as ApiRecordBatting) : null,
+      bowling: list === 'bowling' ? toBowling(r as ApiRecordBowling) : null,
+      innings,
     };
   });
 
