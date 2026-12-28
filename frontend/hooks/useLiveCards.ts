@@ -3,10 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InningsScore } from '@/types';
 import { getApiScorecard } from '@/lib/api';
+import { cardBehind } from '@/lib/liveScore';
 import { DEFAULT_BALLS_PER_OVER } from '@/lib/overs';
 import { IDLE_INTERVAL_MS, useApiMatches } from './useApiMatches';
 
 const POLL_MS = 30_000;
+// The first read can be answered with an old copy while the Worker fetches a new one; this one gets the new one.
+const SECOND_READ_MS = 8_000;
 // Both Form views ask for the same cards at once; one read serves every caller for a few seconds.
 const SHARE_MS = 5_000;
 const reads = new Map<string, { at: number; card: Promise<InningsScore[] | null> }>();
@@ -23,11 +26,13 @@ function readCard(id: string, ballsPerOver: number, fresh = false): Promise<Inni
 
 type Cards = ReadonlyMap<string, InningsScore[]>;
 
-/** Cards that arrived and differ from what's held; a failed read keeps the last good card. */
-function merged(prev: Cards, got: ReadonlyArray<readonly [string, InningsScore[] | null]>): Cards {
+/** Cards that arrived and moved on from what's held; a failed read or an older copy keeps the last good card. */
+function merged(prev: Cards, got: ReadonlyArray<readonly [string, InningsScore[] | null]>, ballsPerOver: number): Cards {
   let next: Map<string, InningsScore[]> | null = null;
   for (const [id, card] of got) {
-    if (!card?.length || JSON.stringify(card) === JSON.stringify(prev.get(id))) continue;
+    const held = prev.get(id);
+    if (!card?.length || (held && cardBehind(card, held, ballsPerOver))) continue;
+    if (JSON.stringify(card) === JSON.stringify(held)) continue;
     next ??= new Map(prev);
     next.set(id, card);
   }
@@ -35,8 +40,8 @@ function merged(prev: Cards, got: ReadonlyArray<readonly [string, InningsScore[]
 }
 
 /**
- * Scorecards of `matchIds` (a player's or a series' recent matches): each read once, the live ones again every
- * 30s while the page is open and once more as they finish, so the figures move with the match.
+ * Scorecards of `matchIds` (a player's or a series' recent matches): each read on opening and 8s later, then the
+ * live ones every 30s while the page is open and once more as they finish, so the figures move with the match.
  */
 export function useLiveCards(matchIds: readonly string[], ballsPerOver = DEFAULT_BALLS_PER_OVER): Cards {
   const wanted = [...new Set(matchIds)].sort().join(',');
@@ -53,12 +58,16 @@ export function useLiveCards(matchIds: readonly string[], ballsPerOver = DEFAULT
   const [cards, setCards] = useState<Cards>(() => new Map());
   const read = useCallback(async (ids: string[], fresh = false) => {
     const got = await Promise.all(ids.map(async (id) => [id, await readCard(id, ballsPerOver, fresh)] as const));
-    setCards((prev) => merged(prev, got));
+    setCards((prev) => merged(prev, got, ballsPerOver));
   }, [ballsPerOver]);
 
   // A match that finished minutes ago can still be ahead of the player records.
   useEffect(() => {
-    if (wanted) void read(wanted.split(','));
+    if (!wanted) return;
+    const ids = wanted.split(',');
+    void read(ids);
+    const second = setTimeout(() => void read(ids), SECOND_READ_MS);
+    return () => clearTimeout(second);
   }, [wanted, read]);
 
   const wasLive = useRef<string[]>([]);
@@ -75,6 +84,7 @@ export function useLiveCards(matchIds: readonly string[], ballsPerOver = DEFAULT
 
     let cancelled = false;
     let busy = false;
+    let returned = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const run = async () => {
       if (busy) return;
@@ -82,10 +92,13 @@ export function useLiveCards(matchIds: readonly string[], ballsPerOver = DEFAULT
       clearTimeout(timer);
       if (document.visibilityState === 'visible') await read(ids);
       busy = false;
-      if (!cancelled) timer = setTimeout(run, POLL_MS);
+      if (!cancelled) timer = setTimeout(run, returned ? SECOND_READ_MS : POLL_MS);
+      returned = false;
     };
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void run();
+      if (document.visibilityState !== 'visible') return;
+      returned = true;
+      void run();
     };
     void run();
     document.addEventListener('visibilitychange', onVisible);

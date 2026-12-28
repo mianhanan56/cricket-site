@@ -169,3 +169,17 @@ export async function getApiSeriesLeaders(
     sixes: asTotal(block.totals?.sixes),
   };
 }
+
+// The categories whose best figure only ever goes up; a strike rate or an economy moves both ways.
+const RISING: SeriesLeaderKind[] = ['RUNS', 'WICKETS', 'HIGHEST_SCORE', 'SIXES', 'FOURS'];
+
+/** Whether `next` looks like an older copy of the leaders held: some running count has gone down. */
+export function leadersBehind(next: SeriesLeaders, held: SeriesLeaders): boolean {
+  const figures = (l: SeriesLeaders) => [
+    l.fours ?? 0,
+    l.sixes ?? 0,
+    ...RISING.map((kind) => Number.parseInt(l.leaders.find((x) => x.kind === kind)?.value ?? '', 10) || 0),
+  ];
+  const before = figures(held);
+  return figures(next).some((n, i) => n < before[i]);
+}

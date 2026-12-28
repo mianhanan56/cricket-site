@@ -1,0 +1,62 @@
+@use 'component' as *;
+
+.ranks {
+  @include panel;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  overflow: hidden;
+  margin-bottom: $space-10;
+
+  > li {
+    display: grid;
+  }
+}
+
+.rank {
+  display: flex;
+  flex-direction: column;
+  gap: $space-2;
+  padding: $space-3;
+  // Hairline between tiles without doubling at the wrap.
+  box-shadow: -1px 0 0 $line, 0 -1px 0 $line;
+  transition: background-color $dur-2 $ease-out;
+  @include focus-ring;
+
+  &:is(a):hover {
+    background: $surface-2;
+  }
+
+  @include sm {
+    padding: $space-4;
+  }
+
+  @include tablet {
+    padding: $space-5;
+  }
+}
+
+.rankLabel {
+  @include eyebrow;
+}
+
+.rankPos {
+  @include display-num;
+  font-size: clamp(24px, 3vw, 30px);
+  color: $text;
+
+  .rank[data-best] & {
+    color: $signal-text;
+  }
+}
+
+.rankHash {
+  font-size: 0.55em;
+  color: $text-3;
+  margin-right: 2px;
+  vertical-align: 0.5em;
+}
+
+.rankRole {
+  font-size: $fs-sm;
+  color: $text-2;
+}

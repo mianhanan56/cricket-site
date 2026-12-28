@@ -92,7 +92,7 @@ commands inside `frontend/` or `worker/`.
   `php` (api.goscorer.com — live match list). Wrong host ⇒ "Invalid Host header".
 - Routes (TTL): `/matches/live` 2s · `/rankings` 1h · `/rankings/players` 1h · `/mapping` 6h ·
   `/fixtures` 5m · `/match/info` 5m · `/match/scorecard` 5s · `/match/commentary` 5s ·
-  `/player/overview` 1h · `/player/matches` 1h · `/series/matches` 5m · `/series/table` 5m · `/series/squads` 1h ·
+  `/player/overview` 1m · `/player/matches` 1m · `/series/matches` 5m · `/series/table` 5m · `/series/squads` 1h ·
   `/series/overview` 30s · `/team/matches` 5m · `/records/top` 1h (GraphQL on `crickapi.com`; a 200
   carrying `errors`, or no `getFinalData`, is a 502 via the route's `failed` check, never cached) ·
   `/records/year` 1d (this year 10m) · `/records/years` 10m — those two from the records builder, not the
@@ -382,10 +382,15 @@ scores back, and a NetworkOnly route was just an extra hop on every poll. The re
 failure). Patterns must be RegExps — Workbox serialises matchers with `toString()`.
 Series leaders (`/series/overview`, Worker TTL 30s) use a 15s revalidate while the series has a
 live match; `hooks/useSeriesLeaders` re-reads them when the match Stats tab or the series page is opened,
-then every 30s while any match in the series is live and for three reads after. The ranking pages (`/series/[id]/stats/[kind]`) are ISR:
+again 8s later, then every 31s while any match in the series is live and for three reads after. The ranking pages (`/series/[id]/stats/[kind]`) are ISR:
 the server hands `StatBoard` the finished matches already summed (`getApiSeriesStatSource`), and
 `hooks/useSeriesStatTable` re-reads on opening (and the schedule on return to the tab) only the schedule and the cards that can still change, then the
-live cards every 30s. Rankings leave out a tour's warm-ups (`matchNo` "Tour"), as the upstream's leaders do.
+live cards every 30s. The Worker answers with its old copy (up to 5 minutes) while it fetches a new one, hence the
+second read at 8s, and a reply behind what's on screen is dropped (`cardBehind`, `totalsBehind`, `leadersBehind`). Rankings leave out a tour's warm-ups (`matchNo` "Tour"), as the upstream's leaders do.
+The player page is ISR (1h), so its HTML can be hours old: `components/player/LiveProfile` (ranks, recent form, career)
+and `SeriesPerformance` (By series) read their data again on opening through `hooks/useRefresh` — 8s later once more, on
+return to the tab, and every minute while one of the player's recent matches is live. A tour's practice matches
+(`matchNumber` "Tour") are dropped in `lib/api/playerMatches.ts` from both Form views, so a series total equals the ranking's.
 Player Form (Recent and By series) re-reads the last six days' matches off their scorecards, since
 the upstream's player records are cached for an hour and lag a live innings: on the server at render
 (`withFreshForm`, `PlayerSeriesSection` via `freshCards`), then in the browser every 30s for any of
@@ -694,7 +699,12 @@ Audit and remediation 2026-11-11: `SECURITY_AUDIT_2026-11-11.md` (findings PC-01
 - `noindex`: `/my`, `/automations`, `/search`, `/insights`.
 - Rankings: each of the 20 ICC lists is its own indexable URL via the query (`lib/rankingsPages.ts`):
   `rankingsPath` drops defaults (and `category` on team lists) for the canonical, `rankingsMeta` names
-  the list ("ICC Women's T20I Team Rankings"). Filter switching is unchanged.
+  the list ("ICC Women's T20I Team Rankings"). Each list is still a cached page, not a render per
+  visit: `rankingsRewrites` in `next.config.js` (beforeFiles, keyed on which params are present and
+  their exact values) sends `/rankings?…` to `/rankings/view/[group]/[format]/[gender]/[category]`
+  (36 prerendered pages, 1h, `dynamicParams = false`); the URL shown stays the query. A value the rules
+  don't know (`?format=T20I`) lands on `/rankings`, and `RankingsView` reads the URL after mount.
+  Filter switching is `useQueryTabs` (no server read).
 - Share cards (`shareCard`): `/matches/[id]`, `/teams/[key]`, `/players/[id]` each have an `opengraph-image.tsx`.
 - Finished and live matches: the page reads the full card on the server (`getApiScorecardSeeded`,
   1h finished, 30s live; the finished read adds `final=1`, which the Worker drops, because Next keys

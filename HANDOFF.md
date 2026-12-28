@@ -67,8 +67,8 @@ cd frontend && npm run check:live               # audits today's live feed (netw
   with `worker/scripts/probe.sh`. "Invalid Host header" = wrong upstream host.
 - Deploy the Worker before the site whenever a shape changes (`SHAPE_VERSION`).
 - New pages must stay static/ISR: no server `searchParams`, `generateStaticParams() { return [] }` on
-  dynamic segments, filters read after mount (`lib/urlFilters.ts`, `useQueryTabs`). Only `/series/[id]`,
-  `/rankings`, `/api/quiz` are dynamic.
+  dynamic segments, filters read after mount (`lib/urlFilters.ts`, `useQueryTabs`). Only `/series/[id]`
+  and `/api/quiz` are dynamic; `/rankings` lists are static pages reached by query rewrites (ARCHITECTURE › SEO).
 - `lib/api` is split by domain: decoders in the domain module, shared lookups in `names.ts`, export from
   `index.ts` only what callers outside need. Wrap a loader that `generateMetadata` shares in React `cache()`.
 - Polls that change nothing keep the previous objects; for a per-poll tick read `lastUpdated` from

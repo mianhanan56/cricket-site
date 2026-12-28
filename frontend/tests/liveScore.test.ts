@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { InningsScore, Match, Team } from '../types';
-import { keepNewest } from '../lib/liveScore';
+import { cardBehind, keepNewest } from '../lib/liveScore';
 
 const team = (id: string): Team => ({ id, name: id, shortName: id, country: id });
 const inn = (runs: number, overs: number): InningsScore => ({ teamId: 'A', teamShortName: 'A', runs, wickets: 2, overs }) as InningsScore;
@@ -43,5 +43,30 @@ describe('keepNewest', () => {
   it('passes through matches it has not seen', () => {
     const n = match('UPCOMING', []);
     assert.equal(keepNewest([], [n])[0], n);
+  });
+});
+
+describe('cardBehind', () => {
+  const card = (runs: number, overs: number, wickets = 2, taken = wickets): InningsScore[] => [
+    inn(247, 75.4),
+    { ...inn(runs, overs), wickets, bowling: [{ name: 'B', overs, maidens: 0, runs, wickets: taken }] } as InningsScore,
+  ];
+
+  it('spots an older copy by balls, then runs, then wickets', () => {
+    assert.equal(cardBehind(card(204, 49.5), card(208, 50)), true);
+    assert.equal(cardBehind(card(204, 50), card(208, 50)), true);
+    assert.equal(cardBehind(card(208, 50.1, 2), card(208, 50.1, 3)), true);
+    assert.equal(cardBehind(card(208, 50.1, 3, 2), card(208, 50.1, 3, 3)), true);
+  });
+
+  it('takes a newer or equal copy, and a new innings', () => {
+    assert.equal(cardBehind(card(208, 50), card(204, 49.5)), false);
+    assert.equal(cardBehind(card(208, 50), card(208, 50)), false);
+    assert.equal(cardBehind([...card(208, 50), inn(4, 0.3)], card(208, 50)), false);
+  });
+
+  it('counts five-ball sets in The Hundred', () => {
+    assert.equal(cardBehind([inn(80, 9.4)], [inn(80, 10)], 5), true);
+    assert.equal(cardBehind([inn(80, 10)], [inn(80, 9.4)], 5), false);
   });
 });

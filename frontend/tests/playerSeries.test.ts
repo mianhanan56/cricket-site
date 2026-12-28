@@ -9,6 +9,7 @@ import {
   limitingDiscipline,
   listsCovering,
   mergeLists,
+  refreshLists,
   seriesFormatOptions,
   type PageFetcher,
   type PlayerSeries,
@@ -152,6 +153,29 @@ describe('series lists', () => {
     const covered = await listsCovering(first, 'old', fetchPage, 8);
     assert.ok(mergeLists(covered).some((s) => s.id === 'old'));
     assert.deepEqual(asked.sort(), ['batting:0', 'batting:1', 'bowling:0', 'bowling:1']);
+  });
+});
+
+describe('refreshLists', () => {
+  const list = (...series: PlayerSeriesRecord[]) => ({ series, next: 1 });
+  const none = { series: [], next: null };
+
+  it('takes new series and innings, and keeps the older pages', () => {
+    const held = { batting: { ...list(record('a', '2026-08-01'), record('old', '2025-01-01')), next: 3 }, bowling: none };
+    const fresh = {
+      batting: list(record('new', '2026-09-01'), record('a', '2026-08-01', [inn({}), inn({ inningsOfMatch: 2, runs: 9 })])),
+      bowling: none,
+    };
+    const out = refreshLists(held, fresh).batting;
+    assert.deepEqual(out.series.map((s) => s.id), ['new', 'a', 'old']);
+    assert.equal(out.series[1].formats[0].innings.length, 2);
+    assert.equal(out.next, 3);
+  });
+
+  it('keeps a series that came back with an innings fewer', () => {
+    const two = record('a', '2026-08-01', [inn({}), inn({ inningsOfMatch: 2 })]);
+    const out = refreshLists({ batting: list(two), bowling: none }, { batting: list(record('a', '2026-08-01')), bowling: none });
+    assert.equal(out.batting.series[0], two);
   });
 });
 

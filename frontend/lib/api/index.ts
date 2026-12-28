@@ -19,9 +19,9 @@ export type { SeriesScheduleMatch, SeriesSchedule } from './series';
 export { getApiFixtureSchedule, getApiFixtureRange, getApiFixtureRangeChecked, getApiFixturesPage, getApiSeriesCatalogue } from './fixtures';
 export type { Fixture, SeriesCatalogueEntry } from './fixtures';
 export { freshCards, getApiPlayerProfile, withFreshForm } from './player';
-export { getApiPlayerSeriesPage } from './playerMatches';
+export { getApiPlayerPage, getApiPlayerSeriesPage } from './playerMatches';
 export { getApiSeriesTable } from './standings';
-export { getApiSeriesLeaders } from './leaders';
+export { getApiSeriesLeaders, leadersBehind } from './leaders';
 export {
   seriesStatLabel,
   SERIES_STAT_KINDS,
@@ -32,6 +32,7 @@ export {
   rankTotals,
   sourceTotals,
   sumTotals,
+  totalsBehind,
 } from './statTables';
 export type { SeriesStatSource } from './statTables';
 export { getApiRecords, getRecordYears, RECORD_MAX_PAGE } from './records';

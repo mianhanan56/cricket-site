@@ -17,6 +17,11 @@ export interface FetchOpts {
   /** Next.js revalidate window, in seconds. Ignored in the browser. */
   revalidate?: number;
   signal?: AbortSignal;
+  /**
+   * A second read of something just read. The caches in front of the Worker hold an answer for up to
+   * 30s, even an old one it sent while fetching a newer; the extra param (the Worker ignores it) gets past them.
+   */
+  again?: boolean;
 }
 
 // The upstream's live list has been seen to hang rather than fail; without a ceiling a
@@ -30,7 +35,8 @@ const API_TIMEOUT_MS = 15_000;
 const newReads = () => new Map<string, Promise<string>>();
 const renderReads = typeof cache === 'function' ? cache(newReads) : newReads;
 
-export async function apiGet<T>(path: string, opts: FetchOpts = {}): Promise<T> {
+export async function apiGet<T>(route: string, opts: FetchOpts = {}): Promise<T> {
+  const path = opts.again ? `${route}${route.includes('?') ? '&' : '?'}again=1` : route;
   // A caller's own signal can abort its read, so only reads without one are shared.
   if (opts.signal) return JSON.parse(await readText(path, opts)) as T;
 

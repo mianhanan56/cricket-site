@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MatchStatus, SeriesStatKind, SeriesStatTable } from '@/types';
-import { cardTotals, countedMatches, getApiSeriesSchedule, rankTotals, sumTotals } from '@/lib/api';
+import { cardTotals, countedMatches, getApiSeriesSchedule, rankTotals, sumTotals, totalsBehind } from '@/lib/api';
 import type { SeriesScheduleMatch, SeriesStatSource } from '@/lib/api';
 import { DEFAULT_BALLS_PER_OVER, HUNDRED_BALLS_PER_OVER } from '@/lib/overs';
 import { IDLE_INTERVAL_MS, useApiMatches } from './useApiMatches';
@@ -13,7 +13,7 @@ const RETRY_MS = 30_000;
 
 /**
  * A series ranking kept current: the page is cached, so opening it re-reads every card that can
- * still change, and the live ones again every 30s. `source` is null once the series is settled.
+ * still change, once more 8s later, and the live ones every 30s. `source` is null once the series is settled.
  */
 export function useSeriesStatTable(
   seriesId: string,
@@ -93,7 +93,9 @@ export function useSeriesStatTable(
     const atRender = new Map(source.open.map((o) => [o.match.matchKey, o.totals]));
     const open = played.flatMap(({ id, match }) => {
       const card = cards.get(id);
-      return card ? cardTotals(match, card) : atRender.get(id) ?? [];
+      const rendered = atRender.get(id);
+      const read = card && cardTotals(match, card);
+      return (read && rendered && totalsBehind(read, rendered) ? rendered : read ?? rendered) ?? [];
     });
     return rankTotals(kind, sumTotals([source.settled, ...open]));
   }, [source, initial, kind, played, cards]);

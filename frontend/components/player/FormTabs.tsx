@@ -1,10 +1,12 @@
 'use client';
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { shownBowling } from '@/lib/playerForm';
 import { isSeriesFormatKey } from '@/lib/playerSeries';
 import Segmented from '../ui/Segmented';
 import { SectionHead } from '../ui/Section';
 import type { Discipline } from './FormCard';
+import { useLiveProfile } from './LiveProfile';
 
 export type FormView = 'recent' | 'series';
 
@@ -22,23 +24,26 @@ export function useFormDiscipline(fallback: Discipline): [Discipline, (d: Discip
  * series picked in one visit to the tab is still there on the next.
  */
 export default function FormTabs({
-  recent,
+  recent: recentView,
   series,
   className,
 }: {
-  recent: ReactNode | null;
+  recent: ReactNode;
   series: ReactNode;
   className?: string;
 }) {
-  const [view, setView] = useState<FormView>(recent ? 'recent' : 'series');
+  const player = useLiveProfile();
+  const recent = player.recentBatting.length > 0 || shownBowling(player).length > 0;
+  const [picked, setView] = useState<FormView>(recent ? 'recent' : 'series');
+  const view = recent ? picked : 'series';
   // A link that names a series or a format came for the series view.
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     const format = q.get('format');
     if (/^[A-Za-z0-9]{1,12}$/.test(q.get('series') ?? '') || (isSeriesFormatKey(format) && format !== 'all')) setView('series');
   }, []);
-  const [picked, pick] = useState<Discipline | null>(null);
-  const shared = useMemo(() => ({ picked, pick }), [picked]);
+  const [discipline, pick] = useState<Discipline | null>(null);
+  const shared = useMemo(() => ({ picked: discipline, pick }), [discipline]);
 
   return (
     <DisciplineContext.Provider value={shared}>
@@ -56,7 +61,7 @@ export default function FormTabs({
             />
           )}
         </SectionHead>
-        {recent && <div hidden={view !== 'recent'}>{recent}</div>}
+        {recent && <div hidden={view !== 'recent'}>{recentView}</div>}
         <div hidden={view !== 'series'}>{series}</div>
       </section>
     </DisciplineContext.Provider>

@@ -1,5 +1,5 @@
-import type { Match } from '@/types';
-import { ballsFrom } from './overs';
+import type { InningsScore, Match } from '@/types';
+import { DEFAULT_BALLS_PER_OVER, ballsFrom } from './overs';
 
 const STATUS_ORDER: Record<Match['status'], number> = { UPCOMING: 0, LIVE: 1, COMPLETED: 2 };
 
@@ -13,7 +13,8 @@ function progress(m: Match): [number, number, number] {
   return [STATUS_ORDER[m.status], balls, batted.length];
 }
 
-function behind(a: [number, number, number], b: [number, number, number]): boolean {
+/** Whether `a` is less far on than `b`, the most significant figure first. */
+export function behind(a: readonly number[], b: readonly number[]): boolean {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
   return false;
 }
@@ -31,4 +32,19 @@ export function keepNewest(prev: Match[], next: Match[]): Match[] {
     const old = before.get(m.id);
     return old && behind(progress(m), progress(old)) ? old : m;
   });
+}
+
+// Wickets last: a copy a few seconds old can match on balls and runs and still miss the wicket.
+function cardProgress(card: InningsScore[], ballsPerOver: number): number[] {
+  const sum = (figure: (i: InningsScore) => number) => card.reduce((n, i) => n + (i.notStarted ? 0 : figure(i)), 0);
+  return [
+    sum((i) => ballsFrom(i.overs, ballsPerOver)),
+    sum((i) => i.runs),
+    sum((i) => i.wickets + (i.bowling ?? []).reduce((n, b) => n + b.wickets, 0)),
+  ];
+}
+
+/** Whether a scorecard is an older copy of the one held; the Worker can answer with one minutes old. */
+export function cardBehind(next: InningsScore[], held: InningsScore[], ballsPerOver = DEFAULT_BALLS_PER_OVER): boolean {
+  return behind(cardProgress(next, ballsPerOver), cardProgress(held, ballsPerOver));
 }

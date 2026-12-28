@@ -1,10 +1,10 @@
 // /player/matches: a player's innings, grouped by series then format, newest series first.
-import type { PlayerDiscipline, PlayerSeriesPage, PlayerSeriesRecord } from '@/types';
+import type { PlayerDiscipline, PlayerProfile, PlayerSeriesPage, PlayerSeriesRecord } from '@/types';
 import { ordinal } from '../text';
 import { knockoutStage } from './codes';
 import { apiGet, type FetchOpts } from './client';
 import { cleanKey, resolveKeys } from './names';
-import { INTERNATIONAL_COMPETITIONS, playerFormatLabel } from './player';
+import { INTERNATIONAL_COMPETITIONS, getApiPlayerProfile, playerFormatLabel } from './player';
 
 /** One innings. */
 interface ApiPlayerInningsRow {
@@ -37,6 +37,9 @@ interface ApiPlayerSeriesRow {
   formats?: Array<{ format?: number; innings?: ApiPlayerInningsRow[] }>;
 }
 
+/** A tour's practice matches, which count towards nothing and are not shown on a player. */
+const isPractice = (i: ApiPlayerInningsRow) => i.matchNumber === 'Tour';
+
 /** The upstream sends six series on the first page and three on every later one. */
 const PLAYER_SERIES_PAGE = (page: number) => (page === 0 ? 6 : 3);
 
@@ -59,21 +62,50 @@ function seriesFormatLabel(st: number, ft: number): string {
   return ({ 1: 'List A', 2: 'T20', 3: 'First class', 4: 'T10', 5: '100B' } as Record<number, string>)[ft] ?? 'Match';
 }
 
+async function readPage(
+  key: string,
+  query: { format: number; discipline: PlayerDiscipline; page: number },
+  opts: FetchOpts
+): Promise<ApiPlayerSeriesRow[]> {
+  const qs = new URLSearchParams({
+    key: cleanKey(key),
+    ft: String(query.format),
+    bb: query.discipline === 'batting' ? '1' : '0',
+    page: String(query.page),
+  });
+  const raw = await apiGet<ApiPlayerSeriesRow[]>(`/player/matches?${qs}`, { revalidate: 3600, ...opts });
+  return Array.isArray(raw) ? raw : [];
+}
+
+/** A player's profile with practice matches out of the recent form, whose own rows don't mark them. */
+export async function getApiPlayerPage(key: string, opts: FetchOpts = {}): Promise<PlayerProfile | null> {
+  const read = (discipline: PlayerDiscipline) =>
+    readPage(key, { format: 0, discipline, page: 0 }, opts).catch((err) => {
+      // A render without the marks leaves recent form to the browser, which keeps the profile it has.
+      if (typeof window === 'undefined') return null;
+      throw err;
+    });
+  const [profile, ...lists] = await Promise.all([getApiPlayerProfile(key, opts), read('batting'), read('bowling')]);
+  if (!profile) return null;
+  if (lists.includes(null)) return { ...profile, recentBatting: [], recentBowling: [] };
+  const practice = new Set(
+    lists.flatMap((l) => l ?? []).flatMap((s) => (s.formats ?? []).flatMap((f) => (f.innings ?? []).filter(isPractice).map((i) => cleanKey(i.matchKey))))
+  );
+  const counted = (e: { matchId: string | null }) => !practice.has(e.matchId ?? '');
+  return {
+    ...profile,
+    recentBatting: profile.recentBatting.filter(counted),
+    recentBowling: profile.recentBowling.filter(counted),
+  };
+}
+
 /** One page of a player's series record for one discipline. `format` is the upstream's `ft` (0 for all). */
 export async function getApiPlayerSeriesPage(
   key: string,
   query: { format: number; discipline: PlayerDiscipline; page: number },
   opts: FetchOpts = {}
 ): Promise<PlayerSeriesPage> {
-  const id = cleanKey(key);
-  const qs = new URLSearchParams({
-    key: id,
-    ft: String(query.format),
-    bb: query.discipline === 'batting' ? '1' : '0',
-    page: String(query.page),
-  });
-  const raw = await apiGet<ApiPlayerSeriesRow[]>(`/player/matches?${qs}`, { revalidate: 3600, ...opts });
-  const rows = Array.isArray(raw) ? raw : [];
+  const rows = await readPage(key, query, opts);
 
   const names = await resolveKeys(
     {
@@ -108,6 +140,7 @@ export async function getApiPlayerSeriesPage(
             code: g.format as number,
             label: seriesFormatLabel(st, g.format as number),
             innings: (g.innings ?? [])
+              .filter((i) => !isPractice(i))
               .map((i) => ({
                 matchId: cleanKey(i.matchKey) || null,
                 matchLabel: seriesMatchLabel(i.matchNumber, i.formatName),

@@ -472,9 +472,8 @@ export const ROUTES: RouteDef[] = [
     base: 'stats',
     path: '/player/getPlayerOverview',
     method: 'POST',
-    // A career, not a scoreboard: it moves once a match finishes. An hour is the
-    // same window the rankings use and collapses every reader onto one call.
-    ttl: 3600,
+    // The recent form moves by the ball, and the page reads it on opening.
+    ttl: 60,
     params: {
       key: { type: 'string', required: true, pattern: KEY },
     },
@@ -492,7 +491,7 @@ export const ROUTES: RouteDef[] = [
     path: '/player/getPlayerMatches',
     method: 'POST',
     // Same cadence as the overview, so a series record and the form beside it agree.
-    ttl: 3600,
+    ttl: 60,
     params: {
       key: { type: 'string', required: true, pattern: KEY },
       ft: { type: 'int', enum: [0, 1, 2, 3, 4, 5], default: 0 },

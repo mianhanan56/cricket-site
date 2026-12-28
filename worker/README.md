@@ -56,8 +56,8 @@ cacheable and the frontend stays simple.
 | `/fixtures` | `POST stats /fixture/getFixture` | 5m | `wise` 1=date 2=series 3=team, `page` (negative = past), `gender`, `format`, `level` — see below |
 | `/rankings/players` | `POST oc /ranking/getRanking` | 1h | `category`, `play`, `type`, `gender`, `page` — **strings**, see below |
 | `/match/info` | `GET php /getIV4` | 5m | `key` — match f_key. Pre-match squads, captain/keeper, broadcast, weather |
-| `/player/overview` | `POST stats /player/getPlayerOverview` | 1h | `key` — player f_key. Profile, career stats, recent form — see below |
-| `/player/matches` | `POST stats /player/getPlayerMatches` | 1h | `key`, `ft` (0 all, 1 ODI, 2 T20, 3 Test, 4 T10, 5 100B), `bb` (1 batting, 0 bowling), `page` — every innings, grouped by series |
+| `/player/overview` | `POST stats /player/getPlayerOverview` | 1m | `key` — player f_key. Profile, career stats, recent form — see below |
+| `/player/matches` | `POST stats /player/getPlayerMatches` | 1m | `key`, `ft` (0 all, 1 ODI, 2 T20, 3 Test, 4 T10, 5 100B), `bb` (1 batting, 0 bowling), `page` — every innings, grouped by series |
 | `/series/matches` | `POST oc /seriesInside/getMatchForSeriesID` | 5m | `key` — series f_key. Every match in the series, by date |
 | `/series/table` | `POST oc /seriesInside/getPTableForSeriesID` | 5m | `key` — series f_key. Standings, one entry per group — see below |
 | `/series/squads` | `POST oc /seriesInside/getSqaudForSeriesID` | 1h | `key` — series f_key. Squads by team, players as f_keys |

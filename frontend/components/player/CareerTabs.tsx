@@ -6,7 +6,7 @@ import { SectionHead } from '../ui/Section';
 
 export type CareerLevel = 'international' | 'domestic';
 
-/** The career tables, one level at a time; the tables are rendered on the server and only swapped here. */
+/** The career tables, one level at a time. */
 export default function CareerTabs({
   levels,
   className,

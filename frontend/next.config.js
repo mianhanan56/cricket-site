@@ -123,6 +123,31 @@ const withPWA = withPWAInit({
   },
 });
 
+// /rankings?group=teams&format=t20i → its cached page under /rankings/view, one rule per set of params
+// given. Values as lib/tabs.ts; a value outside them falls to /rankings, whose view then reads the URL.
+const RANKINGS_PARAMS = {
+  group: ['players', 'teams'],
+  format: ['test', 'odi', 't20i'],
+  gender: ['men', 'women'],
+  category: ['batting', 'bowling', 'all-rounder'],
+};
+const RANKINGS_DEFAULTS = { group: 'players', format: 'odi', gender: 'men', category: 'batting' };
+
+function rankingsRewrites() {
+  const keys = Object.keys(RANKINGS_PARAMS);
+  const rules = [];
+  for (let mask = 1; mask < 1 << keys.length; mask++) {
+    const given = keys.filter((_, i) => mask & (1 << i));
+    rules.push({
+      source: '/rankings',
+      has: given.map((key) => ({ type: 'query', key, value: `(?<${key}>${RANKINGS_PARAMS[key].join('|')})` })),
+      missing: keys.filter((key) => !given.includes(key)).map((key) => ({ type: 'query', key })),
+      destination: `/rankings/view/${keys.map((key) => (given.includes(key) ? `:${key}` : RANKINGS_DEFAULTS[key])).join('/')}`,
+    });
+  }
+  return rules;
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -142,7 +167,11 @@ const nextConfig = {
     dirs: ['app', 'components', 'lib', 'hooks', 'data', 'types'],
   },
   async rewrites() {
-    return [{ source: `${WORKER_PROXY_PATH}/:path*`, destination: `${WORKER_URL.replace(/\/$/, '')}/:path*` }];
+    return {
+      // Before the filesystem: /rankings is a page of its own, which would otherwise answer every query.
+      beforeFiles: rankingsRewrites(),
+      afterFiles: [{ source: `${WORKER_PROXY_PATH}/:path*`, destination: `${WORKER_URL.replace(/\/$/, '')}/:path*` }],
+    };
   },
   async headers() {
     return [{ source: '/:path*', headers: SECURITY_HEADERS }];

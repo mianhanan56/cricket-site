@@ -1,6 +1,7 @@
 // Series rankings aggregated from every played match's scorecard: the upstream's own
 // leaderboard is a GraphQL call keyed by ids nothing public resolves.
 import type { InningsScore, SeriesBattingTotals, SeriesBowlingTotals, SeriesStatKind, SeriesStatRow, SeriesStatTable, Team } from '@/types';
+import { behind } from '../liveScore';
 import { DEFAULT_BALLS_PER_OVER, HUNDRED_BALLS_PER_OVER, ballsFrom, oversFrom } from '../overs';
 import { inWidth, type FetchOpts } from './client';
 import { cleanKey, playerImageUrl } from './names';
@@ -284,6 +285,15 @@ export function sumTotals(parts: StatTotals[]): StatTotals {
   }
 
   return { matchesCounted: parts.reduce((n, part) => n + part.matchesCounted, 0), players: [...players.values()] };
+}
+
+/** Whether one match's totals come from an older copy of its card than `held` does. */
+export function totalsBehind(next: StatTotals, held: StatTotals): boolean {
+  const progress = ({ players }: StatTotals) => {
+    const sum = (figure: (p: PlayerTotals) => number) => players.reduce((n, p) => n + figure(p), 0);
+    return [sum((p) => p.bowl.balls), sum((p) => p.bat.runs), sum((p) => p.bowl.wickets)];
+  };
+  return behind(progress(next), progress(held));
 }
 
 /** A series' figures at render, split so the browser re-reads only the cards that can still change. */

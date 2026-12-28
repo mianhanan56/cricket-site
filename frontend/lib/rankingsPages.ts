@@ -1,19 +1,22 @@
+import { pickParam, type RawParam } from './queryParams';
 import {
   RANKINGS_CATEGORY_KEYS,
   RANKINGS_FORMAT_KEYS,
   RANKINGS_GENDER_KEYS,
+  RANKINGS_GROUP_KEYS,
   type RankingsCategory,
   type RankingsFormat,
   type RankingsGender,
   type RankingsGroup,
 } from './tabs';
 
-export interface RankingsQuery {
+// A type, not an interface: useQueryTabs takes it as a string record.
+export type RankingsQuery = {
   group: RankingsGroup;
   format: RankingsFormat;
   gender: RankingsGender;
   category: RankingsCategory;
-}
+};
 
 export const RANKINGS_DEFAULTS: RankingsQuery = { group: 'players', format: 'odi', gender: 'men', category: 'batting' };
 
@@ -28,6 +31,18 @@ const CATEGORY_NOUN: Record<RankingsCategory, string> = {
   bowling: 'bowlers',
   'all-rounder': 'all-rounders',
 };
+
+/** The list a URL names: anything unknown takes its default, and a women's Test list (none exists) is ODI. */
+export function readRankingsQuery(params: Partial<Record<keyof RankingsQuery, RawParam>>): RankingsQuery {
+  const gender = pickParam(params.gender, RANKINGS_GENDER_KEYS, RANKINGS_DEFAULTS.gender);
+  const format = pickParam(params.format, RANKINGS_FORMAT_KEYS, RANKINGS_DEFAULTS.format);
+  return {
+    group: pickParam(params.group, RANKINGS_GROUP_KEYS, RANKINGS_DEFAULTS.group),
+    format: gender === 'women' && format === 'test' ? 'odi' : format,
+    gender,
+    category: pickParam(params.category, RANKINGS_CATEGORY_KEYS, RANKINGS_DEFAULTS.category),
+  };
+}
 
 /** One canonical URL per list: defaults dropped, and no `category` on team lists (it doesn't apply). */
 export function rankingsPath(q: RankingsQuery): string {

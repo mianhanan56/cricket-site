@@ -1,0 +1,120 @@
+@use 'component' as *;
+
+.career {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: $space-8;
+  padding-top: $space-2;
+}
+
+.tableWrap {
+  @include panel;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  @include focus-ring;
+}
+
+.table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  @include data-num;
+  font-size: $fs-md;
+
+  th,
+  td {
+    height: 44px;
+    padding-inline: $space-3;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  thead th {
+    @include eyebrow;
+    height: 40px;
+    border-bottom: 1px solid $line;
+  }
+
+  th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    padding-left: $space-4;
+    text-align: left;
+    background: $surface;
+  }
+
+  tbody th {
+    font-family: $font-sans;
+    font-weight: 700;
+    font-stretch: $stretch-wide;
+    color: $text;
+  }
+
+  td {
+    color: $text-2;
+  }
+
+  tbody tr + tr {
+    border-top: 1px solid $line;
+  }
+
+  tbody tr:hover {
+    th,
+    td {
+      background: $surface-2;
+    }
+  }
+
+  tbody th.slice {
+    font-weight: 600;
+    color: $text-2;
+  }
+
+  tfoot tr {
+    border-top: 1px solid $line-2;
+  }
+
+  tfoot th,
+  tfoot td {
+    font-weight: 700;
+    color: $text;
+  }
+
+  tfoot th {
+    font-family: $font-sans;
+  }
+
+  td:last-child,
+  th:last-child {
+    padding-right: $space-4;
+  }
+}
+
+.figure {
+  font-weight: 700;
+
+  .table & {
+    color: $text;
+  }
+}
+
+.sliceLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: $space-1;
+}
+
+.cellLink {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: $line-3;
+  text-underline-offset: 3px;
+  @include focus-ring;
+  @include tap-area;
+
+  &:hover {
+    color: $text;
+    text-decoration-color: $data;
+  }
+}

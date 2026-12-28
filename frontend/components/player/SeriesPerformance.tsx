@@ -14,6 +14,7 @@ import { SERVER_ZONE, formatInZone } from '@/lib/datetime';
 import { oversFrom } from '@/lib/overs';
 import { recentSeriesMatches, withCardFigures } from '@/lib/liveFigures';
 import { useLiveCards } from '@/hooks/useLiveCards';
+import { useRefresh } from '@/hooks/useRefresh';
 import {
   battingSummary,
   bowlingSummary,
@@ -25,6 +26,7 @@ import {
   limitingDiscipline,
   listsCovering,
   mergeLists,
+  refreshLists,
   seriesFormatCode,
   seriesFormatOptions,
   type PageFetcher,
@@ -43,19 +45,17 @@ import { useFormDiscipline } from './FormTabs';
 import form from './FormCard.module.scss';
 import styles from './SeriesPerformance.module.scss';
 
-// One request per page for the life of the tab, however often a format is revisited.
+// One request per older page for the life of the tab. The first page holds the current series, so it is always read.
 const pages = new Map<string, Promise<PlayerSeriesPage>>();
 
 function pageFetcher(playerId: string, format: SeriesFormatKey): PageFetcher {
   return (discipline, page) => {
+    const read = () => getApiPlayerSeriesPage(playerId, { format: seriesFormatCode(format), discipline, page });
+    if (page === 0) return read();
     const key = `${playerId}|${format}|${discipline}|${page}`;
     let request = pages.get(key);
     if (!request) {
-      request = getApiPlayerSeriesPage(playerId, {
-        format: seriesFormatCode(format),
-        discipline,
-        page,
-      });
+      request = read();
       request.catch(() => pages.delete(key));
       pages.set(key, request);
     }
@@ -80,6 +80,10 @@ function optionMeta(s: PlayerSeries): string {
   const formats = [...new Set([...s.batting, ...s.bowling].map((f) => f.label))].join(', ');
   return [s.team, span, formats].filter(Boolean).join(' · ');
 }
+
+/** Lists read further back, with whatever a refresh brought in meanwhile. */
+const withNewer = (extended: SeriesLists, held: SeriesLists | undefined): SeriesLists =>
+  held ? refreshLists(extended, held) : extended;
 
 function writeUrl(format: SeriesFormatKey, series: string | null) {
   const url = new URL(window.location.href);
@@ -292,7 +296,8 @@ export default function SeriesPerformance({
 
   const formatOptions = useMemo(() => seriesFormatOptions(formatCodes), [formatCodes]);
   const raw = lists[format];
-  const liveCards = useLiveCards(useMemo(() => (raw ? recentSeriesMatches(raw) : []), [raw]));
+  const recentIds = useMemo(() => (raw ? recentSeriesMatches(raw) : []), [raw]);
+  const liveCards = useLiveCards(recentIds);
   const current = useMemo(() => (raw ? withCardFigures(raw, playerId, liveCards) : raw), [raw, playerId, liveCards]);
   const series = useMemo(() => (current ? mergeLists(current) : []), [current]);
   const selectedId = selected[format] ?? null;
@@ -302,6 +307,28 @@ export default function SeriesPerformance({
     () => series.map((s) => ({ id: s.id, name: s.name, meta: optionMeta(s) })),
     [series]
   );
+
+  // The lists in the HTML can be hours old. `auto` holds the series opened by default, which a newer one replaces.
+  const held = useRef(lists);
+  held.current = lists;
+  const auto = useRef<Partial<Record<SeriesFormatKey, string | null>>>({ [initialFormat]: initialSeries });
+  useRefresh((again) => {
+    const fetchPage: PageFetcher = (d, page) =>
+      getApiPlayerSeriesPage(playerId, { format: seriesFormatCode(format), discipline: d, page }, { again });
+    firstLists(fetchPage)
+      .then((fresh) => {
+        const before = held.current[format];
+        if (!before) return;
+        setLists((prev) => ({ ...prev, [format]: refreshLists(prev[format] ?? before, fresh) }));
+        const was = auto.current[format];
+        const now = defaultSeries(mergeLists(refreshLists(before, fresh)))?.id;
+        if (was === undefined || !now || now === was) return;
+        auto.current[format] = now;
+        setSelected((prev) => ({ ...prev, [format]: now }));
+        if (new URLSearchParams(window.location.search).get('series') === was) writeUrl(format, now);
+      })
+      .catch(() => {});
+  }, recentIds, format);
 
   const busy = status === 'loading';
 
@@ -315,8 +342,10 @@ export default function SeriesPerformance({
       if (want && search) loaded = await listsCovering(loaded, want, fetchPage, URL_SEARCH_PAGES);
       if (ticket !== request.current) return;
       const merged = mergeLists(loaded);
-      const pick = merged.find((s) => s.id === want)?.id ?? defaultSeries(merged)?.id ?? null;
-      setLists((prev) => ({ ...prev, [next]: loaded }));
+      const wanted = merged.find((s) => s.id === want)?.id;
+      const pick = wanted ?? defaultSeries(merged)?.id ?? null;
+      auto.current[next] = wanted ? undefined : pick;
+      setLists((prev) => ({ ...prev, [next]: withNewer(loaded, prev[next]) }));
       setSelected((prev) => ({ ...prev, [next]: pick }));
       setStatus('ready');
       writeUrl(next, pick);
@@ -333,6 +362,7 @@ export default function SeriesPerformance({
   };
 
   const changeSeries = (id: string) => {
+    auto.current[format] = undefined;
     setSelected((prev) => ({ ...prev, [format]: id }));
     writeUrl(format, id);
   };
@@ -342,7 +372,7 @@ export default function SeriesPerformance({
     setLoadingMore(true);
     try {
       const extended = await extendLists(current, pageFetcher(playerId, format));
-      setLists((prev) => ({ ...prev, [format]: extended }));
+      setLists((prev) => ({ ...prev, [format]: withNewer(extended, prev[format]) }));
     } catch {
       // The button stays, so the reader can try again.
     } finally {
@@ -355,6 +385,7 @@ export default function SeriesPerformance({
     const params = new URLSearchParams(window.location.search);
     const urlFormat = params.get('format') ?? 'all';
     const urlSeries = params.get('series');
+    if (urlSeries) auto.current[initialFormat] = undefined;
     const offered = urlFormat === 'all' || formatOptions.some((f) => f.value === urlFormat);
     const valid = isSeriesFormatKey(urlFormat) && offered;
     const next = valid ? urlFormat : initialFormat;

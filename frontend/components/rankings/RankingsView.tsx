@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ON_INTENT } from '@/lib/intentPrefetch';
 import type { RankingEntry, TeamRankingEntry } from '@/types';
 import { useQueryTabs } from '@/hooks/useQueryTabs';
+import { RANKINGS_DEFAULTS, readRankingsQuery } from '@/lib/rankingsPages';
 import type {
   RankingsCategory as Category,
   RankingsFormat as Format,
@@ -145,12 +146,13 @@ export interface RankingsViewProps {
 const PODIUM = 3;
 
 export default function RankingsView({ data, teams, asOf, initial }: RankingsViewProps) {
-  const [{ group, format, gender, category }, setQuery] = useQueryTabs(initial, {
-    group: 'players',
-    format: 'odi',
-    gender: 'men',
-    category: 'batting',
-  });
+  const [{ group, format, gender, category }, setQuery] = useQueryTabs(
+    initial,
+    RANKINGS_DEFAULTS,
+    // Only changes anything on a URL the rewrites couldn't place (?format=T20I): it lands on the default page.
+    // No query keeps the server's list, which a bare /rankings/view/… path names in the path instead.
+    (query) => (query.toString() ? readRankingsQuery(Object.fromEntries(query)) : initial)
+  );
 
   // The ICC publishes no Women's Test rankings.
   const formats = gender === 'women' ? FORMATS.filter((f) => f.value !== 'test') : FORMATS;

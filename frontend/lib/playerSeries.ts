@@ -113,6 +113,22 @@ export interface PlayerSeries {
   latest: string | null;
 }
 
+const inningsIn = (s: PlayerSeriesRecord) => s.formats.reduce((n, f) => n + f.innings.length, 0);
+
+/** Lists with their newest page read again; a series that came back with fewer innings is an older copy. */
+export function refreshLists(held: SeriesLists, fresh: SeriesLists): SeriesLists {
+  const refresh = (d: PlayerDiscipline): DisciplineList => {
+    const before = new Map(held[d].series.map((s) => [s.id, s]));
+    const newest = fresh[d].series.map((s) => {
+      const old = before.get(s.id);
+      return old && inningsIn(old) > inningsIn(s) ? old : s;
+    });
+    const ids = new Set(newest.map((s) => s.id));
+    return { series: [...newest, ...held[d].series.filter((s) => !ids.has(s.id))], next: held[d].next };
+  };
+  return { batting: refresh('batting'), bowling: refresh('bowling') };
+}
+
 /**
  * Every series both lists have answered for, newest first. A series one list has
  * not reached yet is held back rather than shown with half its record missing.
