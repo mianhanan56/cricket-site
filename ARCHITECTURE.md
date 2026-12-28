@@ -437,7 +437,11 @@ caller's signal are never shared.
 Home first paint: the page hands the browser the names behind its list
 (`getApiMatchListSeeded` → `HomeMatches initialNames` → `seedNames`), so the first list refresh
 makes no `/mapping` read. The hero shows only the newest over, so its first feed walk stops once
-that over is held from its first ball (`wholeOver`): 1 read in play instead of 3–5.
+that over is held from its first ball (`wholeOver`): 1 read in play instead of 3–5. The server
+also reads the stage match's card and newest over (`heroSeed` in `app/page.tsx`, every read at the
+page's 60s revalidate) and hands them to `LiveHero` as `initialInnings`/`initialBalls` with the
+card's names, so the crease is in the HTML (~0.3s instead of ~1.5–2s) and the first poll needs
+no `/mapping`. Used only for the first stage match: coming back to it later, the copy is old.
 
 ## Fixtures
 
@@ -692,9 +696,15 @@ Audit and remediation 2026-11-11: `SECURITY_AUDIT_2026-11-11.md` (findings PC-01
   `rankingsPath` drops defaults (and `category` on team lists) for the canonical, `rankingsMeta` names
   the list ("ICC Women's T20I Team Rankings"). Filter switching is unchanged.
 - Share cards (`shareCard`): `/matches/[id]`, `/teams/[key]`, `/players/[id]` each have an `opengraph-image.tsx`.
-- Finished matches: the page reads the full card on the server (`getApiScorecard`, 1h) and seeds
-  `MatchDetail` (`initialCard` → `useApiMatchExtras({ initialInnings })`); the Summary tab shows
-  `TopPerformers` (top two bats + best bowler per innings, linked).
+- Finished and live matches: the page reads the full card on the server (`getApiScorecardSeeded`,
+  1h finished, 30s live; the finished read adds `final=1`, which the Worker drops, because Next keys
+  its fetch cache by URL alone and would hand it a live read's pre-finish copy for the hour) and seeds
+  `MatchDetail` (`initialCard` → `useApiMatchExtras({ initialInnings })`,
+  `initialNames` → `seedNames`), so the crease and card are in the HTML and the first poll makes no
+  `/mapping` read. The page's first feed walk is `wholeOver` (1 read live, not 3–5): the Live and
+  Commentary tabs' innings depth comes from `useApiCommentaryHistory`, read in parallel. A finished
+  match's newest pages are post-match text, so its walk still reads ~5 pages, but its card is already
+  on screen. The Summary tab shows `TopPerformers` (top two bats + best bowler per innings, linked).
 - `/about` and `/privacy` (`components/info/InfoPage`), linked from the footer's PulseCrease column.
   `CONTACT_EMAIL` in `lib/site.ts` is null (user, 2026-11-10: no public address yet); set it and the
   contact lines appear on both pages. Privacy copy describes what the code stores — update it with any

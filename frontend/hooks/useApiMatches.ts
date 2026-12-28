@@ -445,6 +445,8 @@ export function useApiMatchExtras(
     status?: MatchStatus;
     /** A card read on the server, shown until the first fetch answers. */
     initialInnings?: InningsScore[];
+    /** Balls read on the server, merged into by the first fetch. */
+    initialBalls?: CommentaryBall[];
     /** The match list's innings, which say which one is in play — see `settleCard`. */
     listInnings?: InningsScore[];
     /** See `FeedWalkOpts.wholeOver`; for a view that shows only the newest over. */
@@ -458,12 +460,13 @@ export function useApiMatchExtras(
     ballsPerOver,
     status,
     initialInnings,
+    initialBalls,
     listInnings,
     wholeOver = false,
   } = options;
 
   const [innings, setInnings] = useState<InningsScore[]>(initialInnings ?? []);
-  const [commentary, setCommentary] = useState<CommentaryBall[]>([]);
+  const [commentary, setCommentary] = useState<CommentaryBall[]>(initialBalls ?? []);
   const [events, setEvents] = useState<MatchEvent[]>([]);
   const [overs, setOvers] = useState<OverSummary[]>([]);
   const [notes, setNotes] = useState<FeedNote[]>([]);

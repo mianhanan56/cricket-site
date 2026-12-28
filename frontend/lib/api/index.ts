@@ -7,7 +7,7 @@ export { getApiMatches, toMatchStatus, toMatchFormat, toMatch, resultText, getAp
 export type { ApiRawMatch, ApiMatchesResponse } from './matches';
 export { decodeMatchNote, isStaleStoppage, feedCheckedNote, clearResumedStoppages } from './notes';
 export type { StoppageWatch } from './notes';
-export { getApiScorecard, scorecardFromRaw } from './scorecard';
+export { getApiScorecard, getApiScorecardSeeded, scorecardFromRaw } from './scorecard';
 export type { ApiScorecardBody } from './scorecard';
 export { getApiMatchInfo } from './matchInfo';
 export { getApiInningsBalls, getApiInningsFeed, getApiMatchFeed, feedFromRows } from './commentary';

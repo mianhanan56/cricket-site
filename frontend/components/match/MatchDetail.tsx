@@ -17,7 +17,7 @@ import { useLiveStatus } from '@/lib/live/socket';
 import { DEFAULT_BALLS_PER_OVER, formatProgressShort } from '@/lib/overs';
 import { battedInnings, formatTeamScore, inningsFor, withCard } from '@/lib/innings';
 import { creaseContext, matchSituation, type MatchSituation } from '@/lib/situation';
-import { isStaleStoppage, attributeResult } from '@/lib/api';
+import { isStaleStoppage, attributeResult, seedNames, type NameSeed } from '@/lib/api';
 import { inningsUnderway, matchStateOf } from '@/lib/matchState';
 import { quizKind } from '@/lib/quiz';
 import { breakFromFeed } from '@/lib/feedBreak';
@@ -71,11 +71,14 @@ export default function MatchDetail({
   seriesTable,
   seriesLeaders,
   initialCard,
+  initialNames,
 }: {
   matchId: string;
   initial: Match;
-  /** A finished match's full card, read on the server so the first HTML carries it. */
+  /** The card read on the server, so the first HTML carries it. */
   initialCard?: InningsScore[] | null;
+  /** The names behind `initialCard`, held before the first poll so it asks for none. */
+  initialNames?: NameSeed;
   /** A scheduled fixture with no upstream key yet — nothing match-keyed exists upstream. */
   preview?: boolean;
   headToHead?: HeadToHead | null;
@@ -83,6 +86,7 @@ export default function MatchDetail({
   /** The series' leaders, for the Stats tab; null where the upstream has none yet. */
   seriesLeaders?: SeriesLeaders | null;
 }) {
+  useState(() => seedNames(initialNames));
   const [match, setMatch] = useState<Match>(() => withCard(initial, initialCard ?? undefined));
   // Offered only once questions exist, so a match the model can't quiz never shows an empty tab.
   // The clock only gates a fetch, never markup, so reading it in render can't break hydration.
@@ -134,6 +138,8 @@ export default function MatchDetail({
     ballsPerOver: match.ballsPerOver,
     status: match.status,
     initialInnings: initialCard ?? undefined,
+    // The newest over is enough: the innings' depth comes from the history read, in parallel.
+    wholeOver: true,
     // Not `match`, whose innings are already the card's.
     listInnings: (polled ?? initial).scorecard?.innings,
   });
@@ -484,7 +490,7 @@ export default function MatchDetail({
         {tab === 'info' && (
           <InfoPanel
             match={match}
-            events={apiExtras.events}
+            events={feedEvents}
             squads={squads}
             squadsPending={squadsPending}
             conditions={conditions}

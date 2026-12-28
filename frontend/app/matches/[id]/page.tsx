@@ -7,7 +7,7 @@ import {
   getApiMatch,
   getApiMatchSeriesSquads,
   getApiScheduledMatch,
-  getApiScorecard,
+  getApiScorecardSeeded,
   getApiSeriesLeaders,
   getApiSeriesTable,
   parseScheduledMatchId,
@@ -103,7 +103,8 @@ export default async function MatchDetailPage(props: {
 
   // Head-to-head, standings, series squads (upcoming only — the floor under an
   // announced XI) and leaders: static for the life of the page, each on its own cache window.
-  // A finished card is final, so it's read here and cached: the first HTML then carries every batter and bowler.
+  // The card is read here so the first HTML carries every batter and bowler: a finished one is final and
+  // cached for an hour, a live one at the page's own window. Its names come too, so the first poll asks for none.
   const [record, table, squads, leaders, card] = await Promise.all([
     cachedHeadToHead(match.homeTeam, match.awayTeam, params.id).catch(() => null),
     match.series.id
@@ -115,10 +116,13 @@ export default async function MatchDetailPage(props: {
     match.series.id
       ? getApiSeriesLeaders(match.series.id, { revalidate: match.status === 'LIVE' ? REVALIDATE : 300 }).catch(() => null)
       : Promise.resolve(null as SeriesLeaders | null),
-    match.status === 'COMPLETED' && !preview
-      ? getApiScorecard(match.id, { revalidate: 3600, ballsPerOver: match.ballsPerOver, status: match.status }).catch(
-          () => null
-        )
+    match.status !== 'UPCOMING' && !preview
+      ? getApiScorecardSeeded(match.id, {
+          revalidate: match.status === 'COMPLETED' ? 3600 : REVALIDATE,
+          final: match.status === 'COMPLETED',
+          ballsPerOver: match.ballsPerOver,
+          status: match.status,
+        }).catch(() => null)
       : Promise.resolve(null),
   ]);
 
@@ -137,7 +141,8 @@ export default async function MatchDetailPage(props: {
         headToHead={record}
         seriesTable={table}
         seriesLeaders={leaders}
-        initialCard={card?.length ? card : null}
+        initialCard={card?.innings.length ? card.innings : null}
+        initialNames={card?.names}
       />
     </>
   );

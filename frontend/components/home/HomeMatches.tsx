@@ -23,7 +23,7 @@ import { seedNames, seriesFromMatches, type NameSeed } from '@/lib/api';
 import { readerZone } from '@/lib/datetime';
 import { dayKeyIn } from '@/lib/fixtureDays';
 import { SeriesList } from '../series/SeriesFilter';
-import LiveHero from './LiveHero';
+import LiveHero, { type HeroSeed } from './LiveHero';
 import NextUpHero from './NextUpHero';
 import ScoreTicker from './ScoreTicker';
 import UpcomingRail from './UpcomingRail';
@@ -48,11 +48,15 @@ export interface HomeMatchesProps {
   /** Server-rendered seed for the live poll. */
   initialMatches?: Match[];
   initialNames?: NameSeed;
+  initialHero?: HeroSeed | null;
 }
 
-export default function HomeMatches({ initialMatches, initialNames }: HomeMatchesProps) {
+export default function HomeMatches({ initialMatches, initialNames, initialHero }: HomeMatchesProps) {
   // Before the first poll (an effect), so the list's refresh finds every name held.
-  useState(() => seedNames(initialNames));
+  useState(() => {
+    seedNames(initialNames);
+    seedNames(initialHero?.names);
+  });
   const { matches, isLoading, error, refresh, isRefreshing } = useApiMatches({ initial: initialMatches });
   const follows = useFollows();
   const [{ tab: picked, type: typeKey }, setQuery] = useQueryTabs(HOME_QUERY_DEFAULTS, { type: 'all' }, readHomeQuery);
@@ -120,6 +124,9 @@ export default function HomeMatches({ initialMatches, initialNames }: HomeMatche
   if (featured && (featured !== held?.match || liveList.includes(featured)))
     lastFeatured.current = { match: featured, seen: Date.now() };
   if (featured && featured.id !== featuredId) setFeaturedId(featured.id);
+  // Only for the first stage: coming back to that match later, the page's copy is old news.
+  const heroSeed = useRef(initialHero);
+  if (heroSeed.current && featured?.id !== heroSeed.current.id) heroSeed.current = null;
 
   // With nothing live the page still has a job: the competitions under way.
   const ongoingSeries = useMemo(
@@ -168,6 +175,7 @@ export default function HomeMatches({ initialMatches, initialNames }: HomeMatche
           <LiveHero
             key={featured.id}
             match={featured}
+            seed={heroSeed.current ?? undefined}
             switcher={
               liveList.length > 1 ? (
                 <ScoreTicker matches={liveList} activeId={featured.id} onSelect={setFeaturedId} />

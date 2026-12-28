@@ -21,7 +21,7 @@ import type {
 } from '@/types';
 import { DEFAULT_BALLS_PER_OVER, ballsFrom, oversFrom } from '../overs';
 import { apiGet, type FetchOpts } from './client';
-import { cleanKey, resolveKeys, shortName, type NameCache } from './names';
+import { cleanKey, nameSeed, resolveKeys, shortName, type NameCache, type NameSeed } from './names';
 
 interface ApiScorecardInnings {
   /** The batting side. */
@@ -312,11 +312,37 @@ export async function getApiScorecard(
   matchKey: string,
   opts: FetchOpts & { ballsPerOver?: number; status?: MatchStatus } = {}
 ): Promise<InningsScore[]> {
-  const raw = await apiGet<ApiScorecardBody>(`/match/scorecard?key=${encodeURIComponent(matchKey)}`, {
+  return scorecardFromRaw(await readCard(matchKey, opts), opts);
+}
+
+// `final` marks a finished card's read with a param the Worker drops: Next keys its fetch cache by URL
+// alone, so the hour-long read would otherwise take the copy a live read wrote before the last ball.
+const readCard = (matchKey: string, opts: FetchOpts & { final?: boolean }) =>
+  apiGet<ApiScorecardBody>(`/match/scorecard?key=${encodeURIComponent(matchKey)}${opts.final ? '&final=1' : ''}`, {
     revalidate: 5,
     ...opts,
   });
-  return scorecardFromRaw(raw, opts);
+
+/** A card with the names behind it, for a server render to hand the browser (`seedNames`). */
+export async function getApiScorecardSeeded(
+  matchKey: string,
+  opts: FetchOpts & { ballsPerOver?: number; status?: MatchStatus; final?: boolean } = {}
+): Promise<{ innings: InningsScore[]; names: NameSeed }> {
+  const raw = await readCard(matchKey, opts);
+  const innings = await scorecardFromRaw(raw, opts);
+  return { innings, names: nameSeed(cardKeys(Array.isArray(raw) ? raw : Object.values(raw ?? {}))) };
+}
+
+// Batters, bowlers and every fielder credited in a dismissal — a miss prints "c 6QP b BGT".
+function cardKeys(innings: ApiScorecardInnings[]): { p: string[]; t: string[] } {
+  const p = innings.flatMap((i) => [
+    ...(i.batting ?? []).flatMap((line) => {
+      const head = lineHead(line);
+      return [head[0], head[BOWLER_INDEX], head[FIELDER_INDEX]];
+    }),
+    ...(i.bowling ?? []).map((line) => line.split('.')[0]),
+  ]);
+  return { p: p.filter((k): k is string => Boolean(k)), t: innings.map((i) => cleanKey(i.teamKey)).filter(Boolean) };
 }
 
 export type ApiScorecardBody = ApiScorecardInnings[] | Record<string, ApiScorecardInnings>;
@@ -330,17 +356,7 @@ export async function scorecardFromRaw(
   const innings = Array.isArray(raw) ? raw : Object.values(raw ?? {});
   if (!innings.length) return [];
 
-  // Batters, bowlers and every fielder credited in a dismissal — a miss prints "c 6QP b BGT".
-  const playerKeys = innings.flatMap((i) => [
-    ...(i.batting ?? []).flatMap((line) => {
-      const head = lineHead(line);
-      return [head[0], head[BOWLER_INDEX], head[FIELDER_INDEX]];
-    }),
-    ...(i.bowling ?? []).map((line) => line.split('.')[0]),
-  ]);
-  const teamKeys = innings.map((i) => cleanKey(i.teamKey)).filter(Boolean);
-
-  const names = await resolveKeys({ p: playerKeys.filter(Boolean), t: teamKeys }, opts);
+  const names = await resolveKeys(cardKeys(innings), opts);
 
   // The card lists innings in slot order, so a side's second entry is its second innings.
   const seenPerTeam = new Map<string, number>();

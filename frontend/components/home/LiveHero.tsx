@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { ON_INTENT } from '@/lib/intentPrefetch';
 import { useMemo, type ReactNode } from 'react';
-import type { Match, Team } from '@/types';
+import type { CommentaryBall, InningsScore, Match, Team } from '@/types';
+import type { NameSeed } from '@/lib/api';
 import { useApiMatchExtras } from '@/hooks/useApiMatches';
 import { matchStateOf } from '@/lib/matchState';
 import { PHASE_LABEL, equationSentence, inningsProgress, inningsStarted, isChaseTight, liveEquation } from '@/lib/telemetry';
@@ -27,6 +28,14 @@ import { matchFormat } from '@/lib/seriesFormat';
 
 const HERO_INTERVAL_MS = 10_000;
 
+/** The stage match's card and newest over, read with the page so the hero is whole at first paint. */
+export interface HeroSeed {
+  id: string;
+  innings: InningsScore[];
+  balls: CommentaryBall[];
+  names: NameSeed;
+}
+
 function opponentLine(match: Match, team: Team): string | null {
   const s = formatTeamScore(inningsFor(match, team), match.format === 'TEST');
   return s || null;
@@ -39,13 +48,15 @@ function fixtureScore(match: Match, team: Team, perOver: number): { score: strin
 }
 
 
-export default function LiveHero({ match, switcher }: { match: Match; switcher?: ReactNode }) {
+export default function LiveHero({ match, switcher, seed }: { match: Match; switcher?: ReactNode; seed?: HeroSeed }) {
   const extras = useApiMatchExtras(match.id, {
     intervalMs: HERO_INTERVAL_MS,
     ballsPerOver: match.ballsPerOver,
     status: match.status,
     listInnings: match.scorecard?.innings,
     wholeOver: true,
+    initialInnings: seed?.innings,
+    initialBalls: seed?.balls,
   });
 
   const card = extras.innings.length ? extras.innings : undefined;
