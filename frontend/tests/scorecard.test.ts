@@ -12,7 +12,9 @@
 import assert from 'node:assert/strict';
 import { describe, it, mock } from 'node:test';
 import { getApiScorecard, getApiMatchFeed, resultText, toMatch } from '../lib/api';
+import { settleCard } from '../lib/innings';
 import { matchSituation, creaseContext } from '../lib/situation';
+import { equationSentence, liveEquation } from '../lib/telemetry';
 import type { InningsScore, Match, Team } from '../types';
 
 // --- fixtures ---------------------------------------------------------------
@@ -186,7 +188,8 @@ describe('partnerships', () => {
   // The upstream lists the new pair's stand a ball after the wicket; until then the last stand is a broken one.
   it('does not call a stand unbroken once one of its batters is out', async (t) => {
     t.after(() => mock.restoreAll());
-    stubFetch([{ ...SL_INNINGS, partnerships: SL_INNINGS.partnerships.slice(0, -1) }]);
+    // The card on the wicket ball itself: 171/4, before the new pair have faced one.
+    stubFetch([{ ...SL_INNINGS, total: '171/4(270', partnerships: SL_INNINGS.partnerships.slice(0, -1) }]);
 
     const [inn] = await getApiScorecard('12WY');
 
@@ -516,6 +519,185 @@ describe('follow-ons in the match list', () => {
       feedNames({ '1CJ': 'KHU', '1CN': 'CHT' })
     );
     assert.deepEqual(sides(m), ['201/10 & 323/10', '250/10 & 264/10']);
+  });
+});
+
+// --- an innings closed by mistake -----------------------------------------------
+//
+// 15P9 on 2026-12-28: closed at 149/5, then played on. The second innings stayed listed at 0/0
+// and the stand at the crease stayed at 7.
+
+const MIT = {
+  teamKey: '1L2',
+  total: '226/5(267',
+  extras: '0.4.6.0.0',
+  batting: [
+    '9MV.12.11.2.0.21.30.2.9I9.MXN/-/',
+    'G1Q.20.14.2.1.32.37.5.9I9/-/',
+    'QD9.8.25.1.0.84.62.1.5XS/-/',
+    'R0B.93.132.10.2/-',
+    'BH8.0.1.0.0.91.62.5.AZ8/-/',
+    '9T5.39.41.1.3.179.142.2.9LY.4QP/-/',
+    '7MU.44.43.5.1/-',
+  ],
+  partnerships: [
+    '9MV.12.11.G1Q.15.10.30.21',
+    'G1Q.5.4.QD9.0.7.7.11',
+    'QD9.8.18.R0B.16.34.25.52',
+    'R0B.0.6.BH8.0.1.0.7',
+    'R0B.40.47.9T5.39.41.80.88',
+    'R0B.4.5.7MU.3.4.7.9',
+  ],
+};
+const KA = { teamKey: '1L3', total: '0/0(0', batting: ['MXN/-', '5XS/-'] };
+
+const oneDay = (over: Partial<Parameters<typeof toMatch>[1]> = {}) =>
+  toMatch(
+    '15P9',
+    {
+      team1Key: '1L2',
+      team2Key: '1L3',
+      seriesKey: 'S',
+      venueKey: 'V',
+      format: 'List A',
+      packedState: 5,
+      currentInnings: 1,
+      firstInningsScore: '226/5(44.3',
+      secondInningsScore: '0/0(0.0',
+      startTime: 1798432200000,
+      ...over,
+    },
+    feedNames({ '1L2': 'MIT', '1L3': 'KA' })
+  );
+
+describe('an innings the upstream closed by mistake', () => {
+  it('leaves no chase in the match list', () => {
+    const m = oneDay();
+    assert.deepEqual(sides(m), ['226/5*', '']);
+    assert.equal(liveEquation(m)?.target, null);
+  });
+
+  it('leaves the first innings in play on the card', async (t) => {
+    t.after(() => mock.restoreAll());
+    stubFetch([MIT, KA]);
+    const m = oneDay();
+    const card = settleCard(await getApiScorecard('15P9', { status: 'LIVE' }), m.scorecard?.innings);
+    const eq = liveEquation(m, card, { target: 150, balls: 300 });
+    assert.equal(eq?.battingTeam.shortName, 'MIT');
+    assert.equal(eq?.crr?.toFixed(2), '5.08');
+    assert.equal(eq?.rrr, null);
+    assert.equal(card[1].notStarted, true);
+  });
+
+  it('still opens a real chase before its first ball', async (t) => {
+    t.after(() => mock.restoreAll());
+    stubFetch([{ ...MIT, total: '260/5(300' }, KA]);
+    const m = oneDay({ currentInnings: 2, firstInningsScore: '260/5(50.0' });
+    const card = settleCard(await getApiScorecard('15P9', { status: 'LIVE' }), m.scorecard?.innings);
+    assert.equal(equationSentence(liveEquation(m, card)!), 'KA need 261 runs from 300 balls');
+  });
+
+  it('keeps forfeited innings, which are blank but played', () => {
+    const m = oneDay({
+      format: 'Test',
+      packedState: 42,
+      currentInnings: 6,
+      firstInningsScore: '!300/5(80.0',
+      secondInningsScore: '!0/0(0.0',
+      thirdInningsScore: '!0/0(0.0',
+      fourthInningsScore: '50/2(12.0',
+    });
+    const innings = m.scorecard?.innings ?? [];
+    assert.equal(innings.length, 4);
+    assert.equal(settleCard(innings, innings), innings);
+  });
+
+  it('brings a frozen stand up to the score', async (t) => {
+    t.after(() => mock.restoreAll());
+    stubFetch([MIT]);
+    const [inn] = await getApiScorecard('15P9', { status: 'LIVE' });
+    const { partnership: p } = creaseContext([inn]);
+    assert.deepEqual([p?.runs, p?.balls], [84, 88]);
+    assert.deepEqual([p?.a.runs, p?.a.balls, p?.b.runs, p?.b.balls], [37, 45, 44, 43]);
+    assert.deepEqual(inn.partnerships?.slice(0, 5).map((s) => s.runs), [30, 7, 25, 0, 80]);
+  });
+
+  it('adds the stand at the crease when the upstream stops listing them', async (t) => {
+    t.after(() => mock.restoreAll());
+    // Verbatim, 1 wicket on: four balls into the seventh stand with six listed.
+    const batting = MIT.batting
+      .map((b) => (b.startsWith('7MU') ? '7MU.44.45.5.1.269.226.2.9I9.2PU/-/' : b.replace('R0B.93.132', 'R0B.94.133')))
+      .concat('FPR.4.3.1.0/-', '6JP/-');
+    stubFetch([{ ...MIT, total: '231/6(273', batting }]);
+    const [inn] = await getApiScorecard('15P9', { status: 'LIVE' });
+    assert.deepEqual(inn.partnerships?.slice(-2).map((s) => [s.runs, s.balls]), [[84, 90], [5, 4]]);
+    const { partnership: p } = creaseContext([inn]);
+    assert.deepEqual([p?.a.name, p?.a.runs, p?.a.balls, p?.b.name, p?.b.runs, p?.b.balls], ['R0B', 1, 1, 'FPR', 4, 3]);
+
+    // Off the wicket ball itself there is no stand yet.
+    stubFetch([{ ...MIT, total: '226/6(269', batting }]);
+    const [fallen] = await getApiScorecard('15P9', { status: 'LIVE' });
+    assert.equal(creaseContext([fallen]).partnership, null);
+  });
+
+  it('keeps up when more wickets fall with the stands still unlisted', async (t) => {
+    t.after(() => mock.restoreAll());
+    const batting = MIT.batting
+      .map((b) => (b.startsWith('7MU') ? '7MU.44.45.5.1.269.226.2.9I9.2PU/-/' : b.replace('R0B.93.132', 'R0B.97.139')))
+      .concat('FPR.6.7.1.0.281.236.1.GN/-/', '6JP.1.4.0.0/-', 'FPV/-');
+    stubFetch([{ ...MIT, total: '238/7(285', batting }]);
+    const [inn] = await getApiScorecard('15P9', { status: 'LIVE' });
+    assert.deepEqual(inn.partnerships?.slice(5).map((s) => [s.runs, s.balls]), [[84, 90], [10, 12], [2, 4]]);
+    const { partnership: p } = creaseContext([inn]);
+    assert.deepEqual([p?.a.name, p?.b.name, p?.b.runs], ['R0B', '6JP', 1]);
+  });
+
+  it('never gives a batter a negative share', async (t) => {
+    t.after(() => mock.restoreAll());
+    // A no-ball and a dot to the new batter: two faced, one ball of the over gone.
+    const batting = MIT.batting
+      .map((b) => (b.startsWith('7MU') ? '7MU.44.45.5.1.269.226.2.9I9.2PU/-/' : b))
+      .concat('FPR.0.2.0.0/-');
+    stubFetch([{ ...MIT, total: '227/6(270', batting }]);
+    const [inn] = await getApiScorecard('15P9', { status: 'LIVE' });
+    const p = inn.partnerships?.at(-1);
+    assert.deepEqual([p?.runs, p?.balls, p?.a.runs, p?.a.balls], [1, 1, 0, 0]);
+  });
+
+  it('brings it up to date once broken, too, and leaves an innings with a retirement alone', async (t) => {
+    t.after(() => mock.restoreAll());
+    const out = MIT.batting.map((b) => (b.startsWith('7MU') ? '7MU.44.43.5.1.267.226.1.AZ8/-/' : b));
+    stubFetch([{ ...MIT, total: '230/6(270', batting: out, partnerships: [...MIT.partnerships, 'R0B.4.3.6JP.0.0.4.3'] }]);
+    const [broken] = await getApiScorecard('15P9', { status: 'LIVE' });
+    assert.deepEqual(broken.partnerships?.slice(-2).map((s) => s.runs), [84, 4]);
+
+    stubFetch([{ ...MIT, batting: [...MIT.batting, '6JP.5.6.0.0.200.160.11/-/'] }]);
+    const [retired] = await getApiScorecard('15P9', { status: 'LIVE' });
+    assert.equal(retired.partnerships?.at(-1)?.runs, 7);
+  });
+});
+
+describe('a batter who retired and came back', () => {
+  it('leaves the stands as the upstream has them', async (t) => {
+    t.after(() => mock.restoreAll());
+    // A retires at 20 and resumes at 50; four stands, three wickets, nobody still marked retired.
+    stubFetch([
+      {
+        teamKey: 'O',
+        total: '100/3(100',
+        batting: ['A.25.25.0.0.90.90.1.X/-/', 'B.30.30.0.0.50.50.1.X/-/', 'C.35.35.0.0.100.100.1.X/-/', 'D.10.10.0.0/-'],
+        partnerships: ['A.10.10.B.10.10.20.20', 'B.20.20.C.10.10.30.30', 'C.20.20.A.15.15.40.40', 'C.5.5.D.5.5.10.10'],
+      },
+    ]);
+    const [inn] = await getApiScorecard('R', { status: 'COMPLETED' });
+    assert.deepEqual(inn.partnerships?.map((p) => p.runs), [20, 30, 40, 10]);
+  });
+});
+
+describe('the first innings of a Test', () => {
+  it('is not a lead over a side yet to bat', () => {
+    const innings = [{ teamId: 'O', teamShortName: 'IND', runs: 319, wickets: 8, overs: 88, inningsNumber: 1 }];
+    assert.equal(matchSituation(testMatch(), innings).margin, null);
   });
 });
 

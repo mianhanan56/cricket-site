@@ -48,7 +48,8 @@ const byType = new Map<string, Shaper>([
   ['pm', fields({ ...event, n: 'name', pf: 'playerKey', s: 'runs', b: 'balls' })],
   ['tm', fields({ ...event, n: 'name', s: 'runs' })],
   ['ic2', fields({ ...event, n: 'name', score: 'score', o: 'overs' })],
-  ['tc', fields({ ...note, rrr: 'requiredRunRate' })],
+  // `sh` is 0 on a row the upstream has withdrawn.
+  ['tc', fields({ ...note, rrr: 'requiredRunRate', sh: 'shown' })],
   ['to', fields(note)],
   ['t', fields({ ...note, sub_type: 'subType' })],
   ['ac', fields({ ...event, review_left: 'reviewsLeft' })],

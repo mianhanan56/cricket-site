@@ -154,8 +154,13 @@ Match-list innings (`feedInnings`): the upstream's `j/k/l/m` are the innings in 
 assume the sides alternate; `followedOn` swaps the last two for a follow-on — live when `d` (3 = the
 side that batted first is in its second innings, 4 = the other side's) points at the other slot,
 finished from the result (won by wickets → batted last; lost by runs → batted last; won by an
-innings → batted once). Draws stay as sent. A finished match's 0/0 in 0 overs is an unplayed
-innings and is dropped. Pinned in `tests/scorecard.test.ts` › follow-ons. The home scoreboard
+innings → batted once). Draws stay as sent. A 0/0 in 0 overs that `d` doesn't
+name as in play is an innings nobody has batted and is dropped: the upstream sends one mid-innings after
+closing an innings by mistake. The card has the same phantom; `settleCard` (`innings.ts`, applied in
+`useApiMatchExtras`) marks it not started, and `feedFromRows` drops the withdrawn `tc` row (`sh` 0);
+`withoutMistakenClose` (`telemetry.ts`) drops the innings end and target an open page already holds.
+The card's stands can freeze at the same moment; `caughtUpStands` (`scorecard.ts`) rebuilds those
+behind the fall of wickets and adds any no longer listed. `npm run check:live` audits today's matches for all of these. Pinned in `tests/scorecard.test.ts` › follow-ons. The home scoreboard
 still prefers the fetched card (`withCard` in `LiveHero`) and shows a Test's `matchSituation`.
 
 Formats: `MatchFormat` is `TEST | ODI | T20 | T10`. T10 comes from `fo`, the `n % 4 == 3` slot

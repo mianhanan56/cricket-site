@@ -100,6 +100,8 @@ export function matchSituation(match: Match, innings: InningsScore[]): MatchSitu
 
   const ownInnings = batted.filter((inn) => sameSide(inn, battingId)).length;
   const theirInnings = batted.filter((inn) => sameSide(inn, opponentId)).length;
+  // Nothing to lead or trail until the other side has batted.
+  if (!theirInnings) return none;
   const deficit = theirs - own;
 
   // A fourth innings is a chase, and a chase is a target, not a deficit: 40 runs
@@ -118,9 +120,7 @@ export function matchSituation(match: Match, innings: InningsScore[]): MatchSitu
       ? `${side} trail by ${plural(deficit, 'run')}`
       : deficit < 0
         ? `${side} lead by ${plural(-deficit, 'run')}`
-        : theirInnings > 0
-          ? 'Scores level'
-          : null;
+        : 'Scores level';
 
   // The follow-on is live in exactly one situation: a side batting its first
   // innings against a completed one, still short of the margin. `theirInnings`

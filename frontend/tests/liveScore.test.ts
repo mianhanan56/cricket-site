@@ -35,6 +35,11 @@ describe('keepNewest', () => {
     assert.equal(keepNewest([second], [match('LIVE', [inn(150, 20)])])[0], second);
   });
 
+  it('lets play go on in an innings closed by mistake', () => {
+    const resumed = match('LIVE', [inn(150, 33.1)]);
+    assert.equal(keepNewest([match('LIVE', [inn(149, 33), { ...inn(0, 0), wickets: 0 }])], [resumed])[0], resumed);
+  });
+
   it('passes through matches it has not seen', () => {
     const n = match('UPCOMING', []);
     assert.equal(keepNewest([], [n])[0], n);

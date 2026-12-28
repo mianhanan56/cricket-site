@@ -42,6 +42,7 @@ export default function InsightCard({ match }: { match: Match }) {
     intervalMs: CARD_INTERVAL_MS,
     ballsPerOver: match.ballsPerOver,
     status: match.status,
+    listInnings: match.scorecard?.innings,
   });
   const state = matchStateOf(
     match,

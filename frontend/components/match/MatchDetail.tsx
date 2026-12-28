@@ -21,7 +21,7 @@ import { isStaleStoppage, attributeResult } from '@/lib/api';
 import { inningsUnderway, matchStateOf } from '@/lib/matchState';
 import { quizKind } from '@/lib/quiz';
 import { breakFromFeed } from '@/lib/feedBreak';
-import { inningsProgress, liveEquation, targetFromFeed } from '@/lib/telemetry';
+import { inningsProgress, liveEquation, targetFromFeed, withoutMistakenClose } from '@/lib/telemetry';
 import { creaseFromCard } from '@/lib/crease';
 import { dedupeDeliveries, groupBalls, reachedByCard, toBallEntry, type BallEntry } from '@/lib/balls';
 import { mergeFeedItems } from '@/lib/live/frames';
@@ -134,6 +134,8 @@ export default function MatchDetail({
     ballsPerOver: match.ballsPerOver,
     status: match.status,
     initialInnings: initialCard ?? undefined,
+    // Not `match`, whose innings are already the card's.
+    listInnings: (polled ?? initial).scorecard?.innings,
   });
   const extrasPending = extrasEnabled && !apiExtras.loaded;
 
@@ -249,21 +251,28 @@ export default function MatchDetail({
     return [...byId.values()].sort((a, b) => b.inning - a.inning || b.over - a.over);
   }, [apiExtras.overs, history.overs]);
 
+  const heldBalls = useMemo(
+    () => mergeFeedItems(history.balls, apiExtras.commentary, Infinity),
+    [history.balls, apiExtras.commentary]
+  );
   const feedNotes = useMemo(() => {
     const byId = new Map<string, FeedNote>();
     for (const n of apiExtras.notes) byId.set(n.id, n);
     for (const n of history.notes) byId.set(n.id, n);
-    return [...byId.values()];
-  }, [apiExtras.notes, history.notes]);
+    return withoutMistakenClose([...byId.values()], heldBalls);
+  }, [apiExtras.notes, history.notes, heldBalls]);
 
-  const feedEvents = useMemo(() => mergeFeedItems(history.events, apiExtras.events, Infinity), [apiExtras.events, history.events]);
+  const feedEvents = useMemo(
+    () => withoutMistakenClose(mergeFeedItems(history.events, apiExtras.events, Infinity), heldBalls),
+    [apiExtras.events, history.events, heldBalls]
+  );
 
   const chasing = isLive && !multiInnings && apiExtras.innings.filter((i) => !i.notStarted).length === 2 ? 1 : null;
   const chaseRows = useChaseTarget(matchId, chasing);
   // Rates and crease read the fetched card — only it returns innings in innings order.
   const revised = useMemo(
-    () => (isLive ? targetFromFeed(chaseRows.length ? [...feedEvents, ...chaseRows] : feedEvents) : null),
-    [isLive, feedEvents, chaseRows]
+    () => (isLive ? targetFromFeed([...feedEvents, ...withoutMistakenClose(chaseRows, heldBalls)]) : null),
+    [isLive, feedEvents, chaseRows, heldBalls]
   );
   const eq = useMemo(
     () => (isLive ? liveEquation(match, apiExtras.innings.length ? apiExtras.innings : undefined, revised) : null),

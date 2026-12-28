@@ -94,3 +94,25 @@ export function withCard(match: Match, card: InningsScore[] | undefined): Match 
   );
   return { ...match, scorecard: { ...match.scorecard, innings } };
 }
+
+const isBlank = (i: InningsScore): boolean => i.runs === 0 && i.wickets === 0 && i.overs === 0;
+
+/**
+ * The upstream can list the next innings at 0/0 while this one is still on; the match list (`feed`)
+ * names the one in play. Only blanks after it are unbegun: one before it was forfeited.
+ */
+export function settleCard(card: InningsScore[], feed: InningsScore[] | undefined): InningsScore[] {
+  const inPlay = feed?.find((f) => f.phase === 'CURRENT');
+  if (!inPlay) return card;
+
+  const last = card.reduce((at, i, n) => {
+    const named = i.teamId === inPlay.teamId && (i.inningsNumber ?? 1) === (inPlay.inningsNumber ?? 1);
+    return !i.notStarted && (named || !isBlank(i)) ? n : at;
+  }, -1);
+  if (last < 0 || !card.some((i, n) => n > last && !i.notStarted)) return card;
+
+  return card.map((i, n): InningsScore => {
+    if (n > last) return { ...i, notStarted: true, phase: 'UPCOMING' };
+    return n === last ? { ...i, phase: 'CURRENT' } : i;
+  });
+}

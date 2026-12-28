@@ -86,6 +86,28 @@ export function targetFromFeed(
   return best?.target ?? null;
 }
 
+// The upstream re-posts the odd old ball under a new id, so one late ball is not play resuming.
+const RESUMED_BALLS = 6;
+
+/**
+ * Rows less the innings end and target of an innings the upstream closed by mistake and played on
+ * in; an open page still holds both. Feed ids are the rows' own epoch ms.
+ */
+export function withoutMistakenClose<T extends { id: string; kind: string; inning?: number | null }>(
+  rows: T[],
+  balls: ReadonlyArray<{ id: string; inning?: number }>
+): T[] {
+  const mistaken = (r: T): boolean => {
+    const kind = r.kind.toUpperCase().replace('_', '');
+    if (kind !== 'TARGET' && kind !== 'INNINGSEND') return false;
+    // A target is filed under the chase, an innings end under the innings it ends.
+    const closed = (r.inning ?? 0) - (kind === 'TARGET' ? 1 : 0);
+    const after = balls.filter((b) => b.inning !== undefined && b.inning <= closed && Number(b.id) > Number(r.id));
+    return after.length >= RESUMED_BALLS;
+  };
+  return rows.some(mistaken) ? rows.filter((r) => !mistaken(r)) : rows;
+}
+
 /**
  * What a second innings is chasing and over how many balls: the feed's stated target, else first
  * innings + 1. A revision holds once reached or once its balls are up, but not both — play past a

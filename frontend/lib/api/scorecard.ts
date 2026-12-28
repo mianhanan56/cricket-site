@@ -16,9 +16,10 @@ import type {
   InningsScore,
   MatchStatus,
   Partnership,
+  PartnershipBatsman,
   RetirementKind,
 } from '@/types';
-import { DEFAULT_BALLS_PER_OVER, oversFrom } from '../overs';
+import { DEFAULT_BALLS_PER_OVER, ballsFrom, oversFrom } from '../overs';
 import { apiGet, type FetchOpts } from './client';
 import { cleanKey, resolveKeys, shortName, type NameCache } from './names';
 
@@ -178,6 +179,75 @@ function decodePartnerships(
 }
 
 /**
+ * The stands, with any the upstream froze (15P9: 7 when 84 had been added) brought up to the score
+ * at each wicket, and any it stopped listing added. Left as sent where they don't pair with the wickets.
+ */
+function caughtUpStands(
+  inn: Pick<InningsScore, 'runs' | 'wickets' | 'overs'> & {
+    batting: BatsmanLine[];
+    partnerships: Partnership[];
+    fallOfWickets: FallOfWicket[];
+  },
+  perOver: number
+): Partnership[] {
+  const { partnerships, fallOfWickets: falls, batting } = inn;
+  const has = (p: Partnership | undefined, id: string) => p?.a.playerId === id || p?.b.playerId === id;
+  if (!partnerships.length || falls.length !== inn.wickets || batting.some((b) => b.retired)) return partnerships;
+
+  const listed = partnerships.length;
+  const stands = [...partnerships];
+  // The stand at the crease counts from its first ball.
+  const underway = inn.wickets < 10 && inn.overs > (falls.at(-1)?.overs ?? 0);
+  while (stands.length < inn.wickets + (underway ? 1 : 0)) {
+    const n = stands.length;
+    const { a, b } = stands[n - 1];
+    const stayed = a.playerId === falls[n - 1].playerId ? b : a;
+    // Batters are listed in the order they came in.
+    const next = batting[n + 1];
+    if (!next) break;
+    const blank = { runs: 0, balls: 0 };
+    stands.push({ a: { ...stayed, ...blank }, b: { playerId: next.playerId, name: next.name, ...blank }, ...blank });
+  }
+
+  // Each wicket ends its stand. A batter who retired and came back opens one with no wicket, and is no longer marked.
+  const paired =
+    stands.length <= inn.wickets + 1 &&
+    falls.every((f, n) => has(stands[n], f.playerId) && !has(stands[n + 1], f.playerId));
+  if (!paired) return partnerships;
+
+  // Newest first: a batter's share of one stand is what their total leaves after all the others, and
+  // the newest is the one whose split the incoming batter's own total settles.
+  for (let n = stands.length - 1; n >= 0; n--) {
+    const stand = stands[n];
+    const from = falls[n - 1];
+    const to = falls[n] ?? inn;
+    const runs = to.runs - (from?.runs ?? 0);
+    const balls = ballsFrom(to.overs, perOver) - ballsFrom(from?.overs ?? 0, perOver);
+    if (n < listed && (runs <= stand.runs || balls < stand.balls)) continue;
+
+    const others = stands.flatMap((s, i) => (i === n ? [] : [s.a, s.b]));
+    const left = (half: PartnershipBatsman): PartnershipBatsman => {
+      const line = batting.find((l) => l.playerId === half.playerId);
+      const elsewhere = others.filter((h) => h.playerId === half.playerId);
+      return {
+        ...half,
+        runs: Math.max(half.runs, (line?.runs ?? 0) - elsewhere.reduce((sum, h) => sum + h.runs, 0)),
+        balls: Math.max(half.balls, (line?.balls ?? 0) - elsewhere.reduce((sum, h) => sum + h.balls, 0)),
+      };
+    };
+    // Balls faced include no-balls, which the stand's count doesn't, so what a partner leaves can dip below 0.
+    const capped = (half: PartnershipBatsman, partner: PartnershipBatsman): PartnershipBatsman => {
+      if (!has(stands[n - 1], half.playerId)) return half;
+      const faced = Math.min(half.balls, Math.max(0, balls - partner.balls));
+      return { ...half, balls: faced, runs: faced ? Math.min(half.runs, Math.max(0, runs - partner.runs)) : 0 };
+    };
+    const [first, second] = [left(stand.a), left(stand.b)];
+    stands[n] = { ...stand, a: capped(first, second), b: capped(second, first), runs, balls };
+  }
+  return stands;
+}
+
+/**
  * The fall of wickets, from the team score stamped on each departing batter's line,
  * sorted into the order the wickets fell. Retirements are skipped: no wicket fell.
  */
@@ -325,8 +395,8 @@ export async function scorecardFromRaw(
     const gone = new Set(inn.batting.filter((b) => b.dismissal !== 'not out').map((b) => b.playerId));
     return {
       ...inn,
-      partnerships: inn.partnerships.map((p, j) =>
-        j === inn.partnerships.length - 1 &&
+      partnerships: caughtUpStands(inn, perOver).map((p, j, stands) =>
+        j === stands.length - 1 &&
         inn.wickets < 10 &&
         !inn.notStarted &&
         !gone.has(p.a.playerId) &&

@@ -19,7 +19,9 @@ import {
   getApiMatchFeed,
   isStaleStoppage,
 } from '../lib/api';
+import { settleCard } from '../lib/innings';
 import { creaseContext, matchSituation } from '../lib/situation';
+import { liveEquation, targetFromFeed } from '../lib/telemetry';
 
 let problems = 0;
 const flag = (message: string): void => {
@@ -34,10 +36,11 @@ for (const match of matches) {
   const tag = `${match.id} ${match.homeTeam.shortName}v${match.awayTeam.shortName} ${match.format} ${match.status}`;
 
   try {
-    const innings = await getApiScorecard(match.id, {
+    const card = await getApiScorecard(match.id, {
       status: match.status,
       ballsPerOver: match.ballsPerOver,
     });
+    const innings = settleCard(card, match.scorecard?.innings);
 
     for (const inn of innings) {
       const fow = inn.fallOfWickets ?? [];
@@ -76,6 +79,9 @@ for (const match of matches) {
     if (match.format !== 'TEST' && (situation.margin || situation.followOn || situation.target)) {
       flag(`${tag}: a limited-overs match was given ${JSON.stringify(situation)}`);
     }
+    if (situation.margin && innings.filter((i) => !i.notStarted).length < 2) {
+      flag(`${tag}: "${situation.margin}" with only one innings begun`);
+    }
     const { partnership, lastWicket } = creaseContext(innings);
     const current = innings.filter((i) => !i.notStarted).pop();
     if (lastWicket && current && lastWicket.wicket !== current.wickets) {
@@ -109,6 +115,31 @@ for (const match of matches) {
       if (over.balls.length > 12) flag(`${tag}: over ${over.over} has ${over.balls.length} deliveries`);
       const heads = feed.balls.filter((b) => b.over + 1 === over.over && b.inning === over.inning);
       if (heads.length > 12) flag(`${tag}: over ${over.over} heads ${heads.length} deliveries`);
+    }
+
+    // The innings on show has to be the one the balls are being bowled in, unless the list has just
+    // opened it: the feed's newest delivery is then still the last innings'.
+    const batted = innings.filter((i) => !i.notStarted);
+    const eq = match.status === 'LIVE' ? liveEquation(match, innings, targetFromFeed(feed.events)) : null;
+    const newest = feed.balls[0]?.inning;
+    const listed = match.scorecard?.innings.find((i) => i.phase === 'CURRENT');
+    const justOpened = eq?.ballsBowled === 0 && listed?.teamId === eq.innings.teamId;
+    if (eq && newest !== undefined && !justOpened) {
+      const shown = batted.indexOf(eq.innings);
+      if (shown !== newest) flag(`${tag}: shows innings ${shown + 1}, but the last ball was in innings ${newest + 1}`);
+    }
+    if (eq && listed && listed.teamId !== eq.innings.teamId) {
+      flag(`${tag}: the list has ${listed.teamShortName} batting and the card ${eq.innings.teamShortName}`);
+    }
+    if (eq?.target != null && eq.innings === batted[0]) flag(`${tag}: a first innings is chasing ${eq.target}`);
+
+    // The stand at the crease is whatever has been added since the last wicket, unless someone retired.
+    if (partnership && current && !(current.batting ?? []).some((b) => b.retired)) {
+      const added = current.runs - (lastWicket?.runs ?? 0);
+      const paired = (current.partnerships ?? []).length === current.wickets + 1;
+      if (paired && partnership.runs < added) {
+        flag(`${tag}: a stand of ${partnership.runs} with ${added} added since the last wicket`);
+      }
     }
 
     console.log(

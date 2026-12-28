@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { InningsScore, Match, MatchEvent, Team } from '../types';
-import { chaseOf, liveEquation, targetFromFeed } from '../lib/telemetry';
+import { chaseOf, liveEquation, targetFromFeed, withoutMistakenClose } from '../lib/telemetry';
 import { feedFromRows } from '../lib/api/commentary';
 import {
   hasSuperOvers,
@@ -87,6 +87,33 @@ describe('super overs', () => {
   it('leaves a Test alone', () => {
     assert.equal(hasSuperOvers(card, 'TEST'), false);
     assert.equal(regulationInnings(card, 'TEST').length, 4);
+  });
+});
+
+describe('an innings closed by mistake', () => {
+  const rows = [
+    { id: '101', kind: 'TARGET', inning: 1 },
+    { id: '100', kind: 'INNINGS_END', inning: 0 },
+    { id: '90', kind: 'WICKET', inning: 0 },
+  ];
+  const balls = (n: number, inning: number) => Array.from({ length: n }, (_, i) => ({ id: String(110 + i), inning }));
+
+  it('drops its end and its target once an over more is bowled in it', () => {
+    assert.deepEqual(withoutMistakenClose(rows, balls(6, 0)).map((r) => r.kind), ['WICKET']);
+    const notes = [{ id: '101', kind: 'target', inning: 1 }, { id: '100', kind: 'inningsEnd', inning: 0 }];
+    assert.equal(withoutMistakenClose(notes, balls(6, 0)).length, 0);
+  });
+
+  it('keeps both through the chase, and through an old ball re-posted under a new id', () => {
+    assert.equal(withoutMistakenClose(rows, balls(60, 1)), rows);
+    assert.equal(withoutMistakenClose(rows, balls(1, 0)), rows);
+  });
+
+  it('drops a target the upstream has withdrawn', () => {
+    const tc = { type: 'tc', id: 1798439986834, inning: 1, text: 'KA needs 150 runs in 300 balls' };
+    const gone = feedFromRows([{ ...tc, shown: 0 }]);
+    assert.deepEqual([gone.events.length, gone.notes.length], [0, 0]);
+    assert.equal(feedFromRows([{ ...tc, shown: 1 }]).events[0]?.kind, 'TARGET');
   });
 });
 

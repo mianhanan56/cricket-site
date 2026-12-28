@@ -44,6 +44,7 @@ export default function LiveHero({ match, switcher }: { match: Match; switcher?:
     intervalMs: HERO_INTERVAL_MS,
     ballsPerOver: match.ballsPerOver,
     status: match.status,
+    listInnings: match.scorecard?.innings,
     wholeOver: true,
   });
 

@@ -214,15 +214,16 @@ function feedInnings(
   ];
 
   const out: InningsScore[] = [];
+  const inPlay = status === 'LIVE' ? slots.findIndex((s) => s.inningsNumber === pair && s.side === battingSide) : -1;
 
-  for (const slot of slots) {
+  for (const [at, slot] of slots.entries()) {
     const parsed = parseScore(slot.raw, slot.team.shortName);
     if (!parsed) continue;
-    // A finished match can carry a 0/0 in an innings nobody batted (the last one after an innings win).
-    if (status === 'COMPLETED' && isUnplayed(parsed)) continue;
+    // The feed can carry a 0/0 for an innings nobody has batted: the last one after an innings win,
+    // or the next one while this one is still on. A live 0/0 before the one in play was forfeited.
+    if (isUnplayed(parsed) && (status === 'COMPLETED' || at > inPlay)) continue;
 
-    const current =
-      status === 'LIVE' && slot.inningsNumber === pair && slot.side === battingSide;
+    const current = at === inPlay;
 
     out.push({
       ...parsed,

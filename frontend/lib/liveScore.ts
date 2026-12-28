@@ -3,11 +3,14 @@ import { ballsFrom } from './overs';
 
 const STATUS_ORDER: Record<Match['status'], number> = { UPCOMING: 0, LIVE: 1, COMPLETED: 2 };
 
-/** How far a match has got: status first, then innings started, then balls bowled. */
+/**
+ * How far a match has got: status first, then balls bowled, then innings started. Balls outrank
+ * innings because the upstream can close an innings by mistake and then play on in it.
+ */
 function progress(m: Match): [number, number, number] {
   const batted = (m.scorecard?.innings ?? []).filter((i) => !i.notStarted);
   const balls = batted.reduce((n, i) => n + ballsFrom(i.overs, m.ballsPerOver || undefined), 0);
-  return [STATUS_ORDER[m.status], batted.length, balls];
+  return [STATUS_ORDER[m.status], balls, batted.length];
 }
 
 function behind(a: [number, number, number], b: [number, number, number]): boolean {

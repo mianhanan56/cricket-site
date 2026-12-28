@@ -75,6 +75,8 @@ export interface ApiBallFeed {
   overs?: string;
   /** Target: "7.30". */
   requiredRunRate?: string;
+  /** Target: 0 once the upstream has withdrawn it (an innings closed by mistake). */
+  shown?: number;
   /** Note: "f" a featured note. */
   subType?: string | number;
 
@@ -413,7 +415,8 @@ export async function getApiMatchFeed(
 export type ApiFeedRow = ApiBallFeed;
 
 /** Deliveries, events, over cards and notes from rows already in hand — a walk's, or the live socket's page. */
-export function feedFromRows(feed: ApiBallFeed[]): Pick<ApiMatchFeed, 'balls' | 'events' | 'overs' | 'notes'> {
+export function feedFromRows(rows: ApiBallFeed[]): Pick<ApiMatchFeed, 'balls' | 'events' | 'overs' | 'notes'> {
+  const feed = rows.filter((f) => !(f.type === 'tc' && f.shown === 0));
   const balls = feed
     .filter(isDelivery)
     .map((f) => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type {
   CommentaryBall,
   InningsScore,
@@ -24,6 +24,7 @@ import {
   scorecardFromRaw,
 } from '@/lib/api';
 import type { ApiFeedRow, ApiMatchFeed, ApiMatchesResponse, ApiScorecardBody, StoppageWatch } from '@/lib/api';
+import { settleCard } from '@/lib/innings';
 import { keepNewest } from '@/lib/liveScore';
 import { dedupeDeliveries } from '@/lib/balls';
 import {
@@ -444,6 +445,8 @@ export function useApiMatchExtras(
     status?: MatchStatus;
     /** A card read on the server, shown until the first fetch answers. */
     initialInnings?: InningsScore[];
+    /** The match list's innings, which say which one is in play — see `settleCard`. */
+    listInnings?: InningsScore[];
     /** See `FeedWalkOpts.wholeOver`; for a view that shows only the newest over. */
     wholeOver?: boolean;
   } = {}
@@ -455,6 +458,7 @@ export function useApiMatchExtras(
     ballsPerOver,
     status,
     initialInnings,
+    listInnings,
     wholeOver = false,
   } = options;
 
@@ -603,7 +607,9 @@ export function useApiMatchExtras(
     };
   }, [active, matchKey, intervalMs, repeat, ballsPerOver, status, wholeOver]);
 
-  return { innings, commentary, events, overs, notes, loaded, fetchedAt };
+  const settled = useMemo(() => settleCard(innings, listInnings), [innings, listInnings]);
+
+  return { innings: settled, commentary, events, overs, notes, loaded, fetchedAt };
 }
 
 /** The held list when a merge changed nothing, so the state setter bails out. */
