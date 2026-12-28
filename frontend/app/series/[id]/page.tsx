@@ -222,7 +222,7 @@ export default async function SeriesDetailPage(props: {
         </div>
 
         {hasFigures && leaders && (
-          <LiveLeaderFigures seriesId={series.id} initial={leaders} live={live.length > 0} className={styles.figures} />
+          <LiveLeaderFigures seriesId={series.id} initial={leaders} className={styles.figures} />
         )}
       </section>
 
@@ -279,7 +279,7 @@ export default async function SeriesDetailPage(props: {
       {tab === 'stats' && leaders && (
         <section>
           <SectionHead title="Top performers" level={3} />
-          <LiveLeadersBoard seriesId={series.id} initial={leaders} live={live.length > 0}>
+          <LiveLeadersBoard seriesId={series.id} initial={leaders}>
             <Suspense fallback={<MilestonesSkeleton />}>
               <SeriesMilestones seriesId={series.id} />
             </Suspense>

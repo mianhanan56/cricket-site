@@ -296,7 +296,7 @@ export default function MatchDetail({
   // Nobody is in at stumps, so no side carries the batting mark.
   const battingId = state.key === 'STUMPS' ? null : eq?.battingTeam.id ?? null;
 
-  const leaders = useSeriesLeaders(match.series.id, seriesLeaders ?? null, isLive && tab === 'stats');
+  const leaders = useSeriesLeaders(match.series.id, seriesLeaders ?? null, tab === 'stats');
   const hasTable = offered.table;
   const hasStats = Boolean(leaders && rankedLeaders(leaders).length);
   const tabs: Array<{ key: TabKey; label: string }> = [

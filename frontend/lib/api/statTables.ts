@@ -5,7 +5,7 @@ import { DEFAULT_BALLS_PER_OVER, HUNDRED_BALLS_PER_OVER, ballsFrom, oversFrom } 
 import { inWidth, type FetchOpts } from './client';
 import { cleanKey, playerImageUrl } from './names';
 import { getApiScorecard } from './scorecard';
-import { getApiSeriesSchedule, type SeriesScheduleMatch } from './series';
+import { FORMAT_DAYS, getApiSeriesSchedule, type SeriesScheduleMatch } from './series';
 
 /** Matches whose cards are read for one table. Two full seasons of a league. */
 const STAT_MATCH_CAP = 80;
@@ -18,13 +18,13 @@ const STAT_REVALIDATE = 900;
 const perOverOf = (match: SeriesScheduleMatch): number =>
   match.format === 'HUNDRED' ? HUNDRED_BALLS_PER_OVER : DEFAULT_BALLS_PER_OVER;
 
-interface StatAccumulator {
+/** One player's figures over any number of matches. */
+export interface PlayerTotals {
   playerKey: string;
   name: string;
-  teamKey: string;
   team: Team;
   /** Matches the player appeared in, either discipline. */
-  matches: Set<string>;
+  matches: number;
   bat: {
     innings: number;
     runs: number;
@@ -50,13 +50,17 @@ interface StatAccumulator {
   };
 }
 
-function emptyAccumulator(playerKey: string, name: string, team: Team): StatAccumulator {
+export interface StatTotals {
+  matchesCounted: number;
+  players: PlayerTotals[];
+}
+
+function emptyTotals(playerKey: string, name: string, team: Team): PlayerTotals {
   return {
     playerKey,
     name,
-    teamKey: team.id,
     team,
-    matches: new Set(),
+    matches: 1,
     bat: {
       innings: 0,
       runs: 0,
@@ -187,159 +191,201 @@ export function seriesStatLabel(kind: SeriesStatKind): string {
 
 export const SERIES_STAT_KINDS = Object.keys(STAT_SPECS) as SeriesStatKind[];
 
-/** Every player's series totals, read once off the cards. Null before the first card. */
-async function seriesStatRows(
-  seriesKey: string,
-  opts: FetchOpts = {}
-): Promise<{ rows: SeriesStatRow[]; matchesCounted: number } | null> {
-  const schedule = await getApiSeriesSchedule(seriesKey, {
-    revalidate: STAT_REVALIDATE,
-    ...opts,
-  }).catch(() => null);
-  if (!schedule) return null;
+/**
+ * The matches a series' figures count. A tour's warm-ups sit in the same schedule, but their
+ * runs are not series runs and the upstream's own leaders leave them out.
+ */
+export function countedMatches(matches: SeriesScheduleMatch[]): SeriesScheduleMatch[] {
+  const proper = matches.filter((m) => m.matchNo !== 'Tour');
+  return proper.length ? proper : matches;
+}
 
-  // Only matches that have produced a card. A live match counts: its innings so
-  // far are real runs, and the upstream's own tables include them.
-  const played = schedule.matches
-    .filter((m) => m.matchKey && m.status !== 'UPCOMING')
-    .slice(-STAT_MATCH_CAP);
-  if (!played.length) return null;
+/** What one match's card adds to each player's series. */
+export function cardTotals(match: SeriesScheduleMatch, innings: InningsScore[]): StatTotals {
+  const players = new Map<string, PlayerTotals>();
+  const perOver = perOverOf(match);
+  const entry = (playerId: string, name: string, team: Team): PlayerTotals => {
+    const key = cleanKey(playerId);
+    const held = players.get(key) ?? emptyTotals(key, name, team);
+    players.set(key, held);
+    return held;
+  };
 
-  const cards = await inWidth(played, STAT_FETCH_WIDTH, async (match) => ({
-    match,
-    innings: await getApiScorecard(match.matchKey as string, {
-      revalidate: match.status === 'LIVE' ? 15 : STAT_REVALIDATE,
-      ballsPerOver: perOverOf(match),
-      signal: opts.signal,
-    }).catch(() => [] as InningsScore[]),
-  }));
+  for (const inn of innings) {
+    const awayBatted = Boolean(inn.teamId) && match.awayTeam.id === cleanKey(inn.teamId);
+    const [batted, bowled] = awayBatted ? [match.awayTeam, match.homeTeam] : [match.homeTeam, match.awayTeam];
 
-  const players = new Map<string, StatAccumulator>();
-  let matchesCounted = 0;
+    for (const line of inn.batting ?? []) {
+      if (!line.playerId) continue;
+      const { bat } = entry(line.playerId, line.name, batted);
+      bat.innings += 1;
+      bat.runs += line.runs;
+      bat.balls += line.balls;
+      bat.fours += line.fours;
+      bat.sixes += line.sixes;
+      // Retired hurt is not an innings ended by the bowler, but it is not a
+      // not-out for averaging either: the upstream counts it as one, so this does too.
+      if (!line.out) bat.notOuts += 1;
+      if (line.runs >= 100) bat.hundreds += 1;
+      else if (line.runs >= 50) bat.fifties += 1;
+      keepBestBat(bat, line.runs, !line.out);
+    }
 
-  const sideOf = (match: SeriesScheduleMatch, teamId: string | undefined): Team =>
-    teamId && match.awayTeam.id === cleanKey(teamId) ? match.awayTeam : match.homeTeam;
-  const opposite = (match: SeriesScheduleMatch, teamId: string | undefined): Team =>
-    sideOf(match, teamId).id === match.homeTeam.id ? match.awayTeam : match.homeTeam;
-
-  for (const { match, innings } of cards) {
-    if (!innings.length) continue;
-    matchesCounted += 1;
-
-    for (const inn of innings) {
-      const batted = sideOf(match, inn.teamId);
-      const bowled = opposite(match, inn.teamId);
-
-      for (const line of inn.batting ?? []) {
-        if (!line.playerId) continue;
-        const key = cleanKey(line.playerId);
-        const acc = players.get(key) ?? emptyAccumulator(key, line.name, batted);
-        players.set(key, acc);
-
-        acc.matches.add(match.key);
-        acc.bat.innings += 1;
-        acc.bat.runs += line.runs;
-        acc.bat.balls += line.balls;
-        acc.bat.fours += line.fours;
-        acc.bat.sixes += line.sixes;
-        // Retired hurt is not an innings ended by the bowler, but it is not a
-        // not-out for averaging either: the upstream counts it as one, so this does too.
-        if (!line.out) acc.bat.notOuts += 1;
-        if (line.runs >= 100) acc.bat.hundreds += 1;
-        else if (line.runs >= 50) acc.bat.fifties += 1;
-
-        if (line.runs > acc.bat.best) {
-          acc.bat.best = line.runs;
-          acc.bat.bestNotOut = !line.out;
-        } else if (line.runs === acc.bat.best && !line.out) {
-          acc.bat.bestNotOut = true;
-        }
-      }
-
-      for (const line of inn.bowling ?? []) {
-        if (!line.playerId) continue;
-        const key = cleanKey(line.playerId);
-        const acc = players.get(key) ?? emptyAccumulator(key, line.name, bowled);
-        players.set(key, acc);
-
-        acc.matches.add(match.key);
-        acc.bowl.innings += 1;
-        acc.bowl.perOver = perOverOf(match);
-        acc.bowl.balls += ballsFrom(line.overs, acc.bowl.perOver);
-        acc.bowl.runs += line.runs;
-        acc.bowl.wickets += line.wickets;
-        if (line.wickets >= 5) acc.bowl.fiveFors += 1;
-
-        if (
-          line.wickets > acc.bowl.bestWickets ||
-          (line.wickets === acc.bowl.bestWickets && line.runs < acc.bowl.bestRuns)
-        ) {
-          acc.bowl.bestWickets = line.wickets;
-          acc.bowl.bestRuns = line.runs;
-        }
-      }
+    for (const line of inn.bowling ?? []) {
+      if (!line.playerId) continue;
+      const { bowl } = entry(line.playerId, line.name, bowled);
+      bowl.innings += 1;
+      bowl.perOver = perOver;
+      bowl.balls += ballsFrom(line.overs, perOver);
+      bowl.runs += line.runs;
+      bowl.wickets += line.wickets;
+      if (line.wickets >= 5) bowl.fiveFors += 1;
+      keepBestBowl(bowl, line.wickets, line.runs);
     }
   }
 
-  if (!players.size) return null;
-
-  const rows: SeriesStatRow[] = [...players.values()].map((acc) => {
-    const dismissals = acc.bat.innings - acc.bat.notOuts;
-
-    const batting: SeriesBattingTotals = {
-      matches: acc.matches.size,
-      innings: acc.bat.innings,
-      runs: acc.bat.runs,
-      balls: acc.bat.balls,
-      highest: acc.bat.best < 0 ? '—' : `${acc.bat.best}${acc.bat.bestNotOut ? '*' : ''}`,
-      notOuts: acc.bat.notOuts,
-      average: ratio(acc.bat.runs, dismissals),
-      strikeRate: acc.bat.balls > 0 ? Math.round((acc.bat.runs / acc.bat.balls) * 10000) / 100 : null,
-      fours: acc.bat.fours,
-      sixes: acc.bat.sixes,
-      fifties: acc.bat.fifties,
-      hundreds: acc.bat.hundreds,
-    };
-
-    const bowling: SeriesBowlingTotals = {
-      matches: acc.matches.size,
-      innings: acc.bowl.innings,
-      overs: oversFrom(acc.bowl.balls, acc.bowl.perOver),
-      runs: acc.bowl.runs,
-      wickets: acc.bowl.wickets,
-      best: acc.bowl.bestWickets < 0 ? '—' : `${acc.bowl.bestWickets}/${acc.bowl.bestRuns}`,
-      average: ratio(acc.bowl.runs, acc.bowl.wickets),
-      economy:
-        acc.bowl.balls > 0
-          ? Math.round((acc.bowl.runs / (acc.bowl.balls / acc.bowl.perOver)) * 100) / 100
-          : null,
-      strikeRate: ratio(acc.bowl.balls, acc.bowl.wickets),
-      fiveFors: acc.bowl.fiveFors,
-    };
-
-    return {
-      rank: 0,
-      playerKey: acc.playerKey,
-      playerName: acc.name,
-      playerImage: acc.playerKey ? playerImageUrl(acc.playerKey) : null,
-      team: acc.team,
-      value: '',
-      batting,
-      bowling,
-    };
-  });
-
-  return { rows, matchesCounted };
+  return { matchesCounted: innings.length ? 1 : 0, players: [...players.values()] };
 }
 
-function rankStat(
-  kind: SeriesStatKind,
-  rows: SeriesStatRow[],
-  matchesCounted: number,
-  limit: number
-): SeriesStatTable | null {
+function keepBestBat(bat: PlayerTotals['bat'], runs: number, notOut: boolean) {
+  if (runs > bat.best) {
+    bat.best = runs;
+    bat.bestNotOut = notOut;
+  } else if (runs === bat.best && notOut) {
+    bat.bestNotOut = true;
+  }
+}
+
+function keepBestBowl(bowl: PlayerTotals['bowl'], wickets: number, runs: number) {
+  if (wickets > bowl.bestWickets || (wickets === bowl.bestWickets && runs < bowl.bestRuns)) {
+    bowl.bestWickets = wickets;
+    bowl.bestRuns = runs;
+  }
+}
+
+/** Totals over separate sets of matches, added together. The parts are left as they were. */
+export function sumTotals(parts: StatTotals[]): StatTotals {
+  const players = new Map<string, PlayerTotals>();
+
+  for (const p of parts.flatMap((part) => part.players)) {
+    const held = players.get(p.playerKey);
+    if (!held) {
+      players.set(p.playerKey, { ...p, bat: { ...p.bat }, bowl: { ...p.bowl } });
+      continue;
+    }
+    held.matches += p.matches;
+    for (const k of ['innings', 'runs', 'balls', 'fours', 'sixes', 'notOuts', 'fifties', 'hundreds'] as const) {
+      held.bat[k] += p.bat[k];
+    }
+    keepBestBat(held.bat, p.bat.best, p.bat.bestNotOut);
+    for (const k of ['innings', 'balls', 'runs', 'wickets', 'fiveFors'] as const) held.bowl[k] += p.bowl[k];
+    if (p.bowl.innings) held.bowl.perOver = p.bowl.perOver;
+    keepBestBowl(held.bowl, p.bowl.bestWickets, p.bowl.bestRuns);
+  }
+
+  return { matchesCounted: parts.reduce((n, part) => n + part.matchesCounted, 0), players: [...players.values()] };
+}
+
+/** A series' figures at render, split so the browser re-reads only the cards that can still change. */
+export interface SeriesStatSource {
+  /** Matches not to read again: their cards are final and summed, or they fall outside the cap. */
+  settledIds: string[];
+  settled: StatTotals;
+  /** Every other match, with what its card said at render: null before the first ball or on a failed read. */
+  open: Array<{ match: SeriesScheduleMatch; totals: StatTotals | null }>;
+}
+
+/** Finished, with its scheduled days and one more behind it, so the cached card is the final one. */
+const isSettled = (m: SeriesScheduleMatch, now: number): boolean =>
+  m.status === 'COMPLETED' && now - +new Date(m.startTime) > (FORMAT_DAYS[m.format] + 1) * 86_400_000;
+
+export async function getApiSeriesStatSource(
+  matches: SeriesScheduleMatch[],
+  opts: FetchOpts = {}
+): Promise<SeriesStatSource> {
+  const counted = countedMatches(matches).filter((m) => m.matchKey);
+  // A live match counts: its innings so far are real runs, and the upstream's own tables include them.
+  const started = counted.filter((m) => m.status !== 'UPCOMING');
+  const played = started.slice(-STAT_MATCH_CAP);
+
+  const cards = await inWidth(played, STAT_FETCH_WIDTH, async (match) => ({
+    match,
+    totals: await getApiScorecard(match.matchKey as string, {
+      revalidate: match.status === 'LIVE' ? 15 : STAT_REVALIDATE,
+      ballsPerOver: perOverOf(match),
+      signal: opts.signal,
+    }).then(
+      (innings) => cardTotals(match, innings),
+      () => null
+    ),
+  }));
+
+  const now = Date.now();
+  const settled: StatTotals[] = [];
+  const settledIds = started.slice(0, -STAT_MATCH_CAP).map((m) => m.matchKey as string);
+  const open: SeriesStatSource['open'] = [];
+  for (const { match, totals } of cards) {
+    if (totals && isSettled(match, now)) {
+      settled.push(totals);
+      settledIds.push(match.matchKey as string);
+    } else {
+      open.push({ match, totals });
+    }
+  }
+  for (const match of counted) if (match.status === 'UPCOMING') open.push({ match, totals: null });
+
+  return { settledIds, settled: sumTotals(settled), open };
+}
+
+function rowOf(acc: PlayerTotals): SeriesStatRow {
+  const batting: SeriesBattingTotals = {
+    matches: acc.matches,
+    innings: acc.bat.innings,
+    runs: acc.bat.runs,
+    balls: acc.bat.balls,
+    highest: acc.bat.best < 0 ? '—' : `${acc.bat.best}${acc.bat.bestNotOut ? '*' : ''}`,
+    notOuts: acc.bat.notOuts,
+    average: ratio(acc.bat.runs, acc.bat.innings - acc.bat.notOuts),
+    strikeRate: acc.bat.balls > 0 ? Math.round((acc.bat.runs / acc.bat.balls) * 10000) / 100 : null,
+    fours: acc.bat.fours,
+    sixes: acc.bat.sixes,
+    fifties: acc.bat.fifties,
+    hundreds: acc.bat.hundreds,
+  };
+
+  const bowling: SeriesBowlingTotals = {
+    matches: acc.matches,
+    innings: acc.bowl.innings,
+    overs: oversFrom(acc.bowl.balls, acc.bowl.perOver),
+    runs: acc.bowl.runs,
+    wickets: acc.bowl.wickets,
+    best: acc.bowl.bestWickets < 0 ? '—' : `${acc.bowl.bestWickets}/${acc.bowl.bestRuns}`,
+    average: ratio(acc.bowl.runs, acc.bowl.wickets),
+    economy:
+      acc.bowl.balls > 0
+        ? Math.round((acc.bowl.runs / (acc.bowl.balls / acc.bowl.perOver)) * 100) / 100
+        : null,
+    strikeRate: ratio(acc.bowl.balls, acc.bowl.wickets),
+    fiveFors: acc.bowl.fiveFors,
+  };
+
+  return {
+    rank: 0,
+    playerKey: acc.playerKey,
+    playerName: acc.name,
+    playerImage: acc.playerKey ? playerImageUrl(acc.playerKey) : null,
+    team: acc.team,
+    value: '',
+    batting,
+    bowling,
+  };
+}
+
+/** One ranking, the top `limit` players; null while nobody qualifies. */
+export function rankTotals(kind: SeriesStatKind, totals: StatTotals, limit = 10): SeriesStatTable | null {
   const spec = STAT_SPECS[kind];
-  const ranked = rows
+  const ranked = totals.players
+    .map(rowOf)
     .filter(spec.qualifies)
     .sort((a, b) => {
       const ka = spec.keys(a);
@@ -359,35 +405,21 @@ function rankStat(
     label: spec.label,
     discipline: spec.discipline,
     rows: ranked,
-    matchesCounted,
+    matchesCounted: totals.matchesCounted,
     qualifier: spec.qualifier,
   };
 }
 
-/**
- * One ranking for one series — the top `limit` players, with the batting or
- * bowling totals behind the figure.
- *
- * Returns null where the series has no completed card to read, which is every
- * series before its first result.
- */
-export async function getApiSeriesStatTable(
-  seriesKey: string,
-  kind: SeriesStatKind,
-  opts: FetchOpts & { limit?: number } = {}
-): Promise<SeriesStatTable | null> {
-  const totals = await seriesStatRows(seriesKey, opts);
-  return totals ? rankStat(kind, totals.rows, totals.matchesCounted, opts.limit ?? 10) : null;
-}
+export const sourceTotals = (source: SeriesStatSource): StatTotals =>
+  sumTotals([source.settled, ...source.open.flatMap((o) => o.totals ?? [])]);
 
-/** Several rankings off one read of the cards, rather than one read each. */
+/** Several rankings off one read of the cards; each null where the series has no card to read yet. */
 export async function getApiSeriesStatTables(
   seriesKey: string,
   kinds: SeriesStatKind[],
   opts: FetchOpts & { limit?: number } = {}
 ): Promise<Partial<Record<SeriesStatKind, SeriesStatTable | null>>> {
-  const totals = await seriesStatRows(seriesKey, opts);
-  return Object.fromEntries(
-    kinds.map((kind) => [kind, totals ? rankStat(kind, totals.rows, totals.matchesCounted, opts.limit ?? 10) : null])
-  );
+  const schedule = await getApiSeriesSchedule(seriesKey, { revalidate: STAT_REVALIDATE, ...opts }).catch(() => null);
+  const totals = schedule ? sourceTotals(await getApiSeriesStatSource(schedule.matches, opts)) : null;
+  return Object.fromEntries(kinds.map((kind) => [kind, totals ? rankTotals(kind, totals, opts.limit) : null]));
 }

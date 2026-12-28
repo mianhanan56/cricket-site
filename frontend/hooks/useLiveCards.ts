@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InningsScore } from '@/types';
 import { getApiScorecard } from '@/lib/api';
+import { DEFAULT_BALLS_PER_OVER } from '@/lib/overs';
 import { IDLE_INTERVAL_MS, useApiMatches } from './useApiMatches';
 
 const POLL_MS = 30_000;
@@ -10,12 +11,13 @@ const POLL_MS = 30_000;
 const SHARE_MS = 5_000;
 const reads = new Map<string, { at: number; card: Promise<InningsScore[] | null> }>();
 
-function readCard(id: string, fresh = false): Promise<InningsScore[] | null> {
+function readCard(id: string, ballsPerOver: number, fresh = false): Promise<InningsScore[] | null> {
   const now = Date.now();
-  const hit = reads.get(id);
+  const key = `${id}|${ballsPerOver}`;
+  const hit = reads.get(key);
   if (!fresh && hit && now - hit.at < SHARE_MS) return hit.card;
-  const card = getApiScorecard(id).catch(() => null);
-  reads.set(id, { at: now, card });
+  const card = getApiScorecard(id, { ballsPerOver }).catch(() => null);
+  reads.set(key, { at: now, card });
   return card;
 }
 
@@ -33,10 +35,10 @@ function merged(prev: Cards, got: ReadonlyArray<readonly [string, InningsScore[]
 }
 
 /**
- * Scorecards of `matchIds` (a player's recent matches): each read once, the live ones again every
- * 30s while the page is open and once more as they finish, so the player's figures move with the match.
+ * Scorecards of `matchIds` (a player's or a series' recent matches): each read once, the live ones again every
+ * 30s while the page is open and once more as they finish, so the figures move with the match.
  */
-export function useLiveCards(matchIds: readonly string[]): Cards {
+export function useLiveCards(matchIds: readonly string[], ballsPerOver = DEFAULT_BALLS_PER_OVER): Cards {
   const wanted = [...new Set(matchIds)].sort().join(',');
   const { matches } = useApiMatches({ enabled: wanted !== '', intervalMs: IDLE_INTERVAL_MS });
   const live = useMemo(() => {
@@ -49,22 +51,26 @@ export function useLiveCards(matchIds: readonly string[]): Cards {
   }, [matches, wanted]);
 
   const [cards, setCards] = useState<Cards>(() => new Map());
-  const read = async (ids: string[], fresh = false) => {
-    const got = await Promise.all(ids.map(async (id) => [id, await readCard(id, fresh)] as const));
+  const read = useCallback(async (ids: string[], fresh = false) => {
+    const got = await Promise.all(ids.map(async (id) => [id, await readCard(id, ballsPerOver, fresh)] as const));
     setCards((prev) => merged(prev, got));
-  };
+  }, [ballsPerOver]);
 
   // A match that finished minutes ago can still be ahead of the player records.
   useEffect(() => {
     if (wanted) void read(wanted.split(','));
-  }, [wanted]);
+  }, [wanted, read]);
 
   const wasLive = useRef<string[]>([]);
   useEffect(() => {
     const ids = live ? live.split(',') : [];
     const ended = wasLive.current.filter((id) => !ids.includes(id));
     wasLive.current = ids;
-    if (ended.length) void read(ended, true);
+    if (ended.length) {
+      void read(ended, true);
+      // Again shortly after: the first can fail, or be a copy cached before the last ball.
+      setTimeout(() => void read(ended, true), POLL_MS);
+    }
     if (!ids.length) return;
 
     let cancelled = false;
@@ -88,7 +94,7 @@ export function useLiveCards(matchIds: readonly string[]): Cards {
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [live]);
+  }, [live, read]);
 
   return cards;
 }

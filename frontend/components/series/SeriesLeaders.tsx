@@ -112,11 +112,12 @@ export function SeriesLeadersBoard({
     <div className={styles.board}>
       <div className={styles.grid}>
         {shown.map((leader) => (
-          <Link {...ON_INTENT}
+          <Link
+            key={leader.kind}
+            {...ON_INTENT}
             href={hrefFor(seriesId, leader.kind)}
             className={styles.card}
             data-featured={leader.kind === 'RUNS' || leader.kind === 'WICKETS' ? '' : undefined}
-            key={leader.kind}
           >
             <span className={styles.cardHead}>
               <span className={styles.cardLabel}>{leader.label}</span>

@@ -22,7 +22,18 @@ export { freshCards, getApiPlayerProfile, withFreshForm } from './player';
 export { getApiPlayerSeriesPage } from './playerMatches';
 export { getApiSeriesTable } from './standings';
 export { getApiSeriesLeaders } from './leaders';
-export { seriesStatLabel, SERIES_STAT_KINDS, getApiSeriesStatTable, getApiSeriesStatTables } from './statTables';
+export {
+  seriesStatLabel,
+  SERIES_STAT_KINDS,
+  cardTotals,
+  countedMatches,
+  getApiSeriesStatSource,
+  getApiSeriesStatTables,
+  rankTotals,
+  sourceTotals,
+  sumTotals,
+} from './statTables';
+export type { SeriesStatSource } from './statTables';
 export { getApiRecords, getRecordYears, RECORD_MAX_PAGE } from './records';
 export type { RecordFormat, RecordKind, RecordPage, RecordPeriod, RecordRow } from './records';
 export { getApiMatchSeriesSquads, getApiPlayerCatalogue, getApiSeriesSquadTeams, getApiTeamSquad } from './squads';

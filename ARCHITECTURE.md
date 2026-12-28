@@ -381,8 +381,11 @@ scores back, and a NetworkOnly route was just an extra hop on every poll. The re
 `/api/worker/*` (same-origin since 2026-11-04) is NetworkFirst with no network timeout (the cache answers only on a network
 failure). Patterns must be RegExps — Workbox serialises matchers with `toString()`.
 Series leaders (`/series/overview`, Worker TTL 30s) use a 15s revalidate while the series has a
-live match, and `hooks/useSeriesLeaders` re-reads them every 30s on the match Stats tab and the
-series page while live. Stat tables read a live match's card at 15s (finished cards 900s).
+live match; `hooks/useSeriesLeaders` re-reads them when the match Stats tab or the series page is opened,
+then every 30s while any match in the series is live and for three reads after. The ranking pages (`/series/[id]/stats/[kind]`) are ISR:
+the server hands `StatBoard` the finished matches already summed (`getApiSeriesStatSource`), and
+`hooks/useSeriesStatTable` re-reads on opening (and the schedule on return to the tab) only the schedule and the cards that can still change, then the
+live cards every 30s. Rankings leave out a tour's warm-ups (`matchNo` "Tour"), as the upstream's leaders do.
 Player Form (Recent and By series) re-reads the last six days' matches off their scorecards, since
 the upstream's player records are cached for an hour and lag a live innings: on the server at render
 (`withFreshForm`, `PlayerSeriesSection` via `freshCards`), then in the browser every 30s for any of
