@@ -9,7 +9,7 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
   Upcoming / Results / All tabs, competition filter, upcoming rail with infinite scroll, results,
   My Cricket band, match quiz card. First list server-rendered.
 - **Match centre**: score header, live panel (crease, pulse, ball timeline), scorecard (captain /
-  wicket-keeper labels, ball-by-ball popups), commentary (reader-timezone stamps, notes and stat cards
+  wicket-keeper labels, ball-by-ball popups, average and strike rate of players yet to bat), commentary (reader-timezone stamps, notes and stat cards
   in the feed), key moments, momentum worm, win probability (DLS targets), head-to-head, Info tab
   (Playing XI + bench, broadcasters / "Watch live" links), Stats tab, AI quiz (Gemini free tier).
   Tab in `?tab=`.
@@ -23,6 +23,7 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
   at `…/all-time/[team]`): runs, wickets, 100s, 50s, 6s, 4s by format, top 100 with "Load more";
   all-time, or a calendar year from the Worker's records builder (years being built and checked,
   TODO); each year also has highest scores and best bowling.
+- **Share button**: match, player, team, series and records pages.
 - **Search**: overlay + `/search`; teams, ~14k players, ~1.3k series, abbreviations, record lists.
 - **Follows, alerts, notifications**: multi-moment alerts, "Live match" scope, notification centre;
   delivery only while a tab is open (no push server).
@@ -33,7 +34,7 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 
 ## Health
 
-- Tests: frontend 259 pass (2026-12-22); worker 54 pass. tsc and lint clean.
+- Tests: frontend 312 pass (2026-12-28); worker 64 pass. tsc and lint clean.
 - Build: production `next build` passes from an isolated copy on Next 15.5.29.
 - Deploy: frontend on Vercel (team paused 2026-11-21, lifts 2026-12-21); Worker on Cloudflare,
   deployed 2026-12-22 (records builder included); `WORKER_PROXY_SECRET` set 2026-12-23.

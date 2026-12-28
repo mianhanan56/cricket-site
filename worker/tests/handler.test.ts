@@ -336,3 +336,16 @@ test('year records come from the builder, checked and cached; a year not built y
   assert.equal(asked.length, 2, 'a missing year is held for a minute');
   assert.equal(calls.length, 0, 'the upstream is never called');
 });
+
+test("a scorecard keeps each batter's record and drops what follows it", async () => {
+  upstream = () =>
+    Response.json([{ c: 'QV', d: '167/4(114', b: ['C0N.10.8.0.1.112.160.1.OQC/16.67-94.79/x', '7WK/14.19-121.14', 'MDC/-', 'KLG'], a: ['QVP.34.24.0.1.9'] }]);
+  assert.deepEqual(await (await get('/match/scorecard?key=15OG')).json(), [
+    {
+      teamKey: 'QV',
+      total: '167/4(114',
+      batting: ['C0N.10.8.0.1.112.160.1.OQC/16.67-94.79', '7WK/14.19-121.14', 'MDC/-', 'KLG'],
+      bowling: ['QVP.34.24.0.1'],
+    },
+  ]);
+});

@@ -33,8 +33,8 @@ const scorecardInnings: Rename = {
   c: 'teamKey',
   d: 'total',
   e: 'extras',
-  // After the "/" is the batter's wagon-wheel data, which the site doesn't draw.
-  b: ['batting', eachLine((line) => line.split('/')[0])],
+  // After the first "/" is the batter's record before the match; what follows it is unread.
+  b: ['batting', eachLine((line) => line.split('/').slice(0, 2).join('/'))],
   // An optional sixth field counts dot balls; nothing shows it.
   a: ['bowling', eachLine((line) => line.split('.').slice(0, 5).join('.'))],
   p: 'partnerships',

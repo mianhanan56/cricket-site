@@ -202,16 +202,12 @@ export default function ScorecardPanel({
         ) : pending ? (
           <ScorecardSkeleton />
         ) : yetToBat.length ? (
-          // Before the first ball the lineup reads as the card it will become.
           <TableScroll className={mc.tableWrap} label={`${current?.teamShortName ?? ''} playing XI`.trim()}>
             <table className={mc.table}>
               <thead>
                 <tr>
                   <th scope="col" className={mc.left}>Batter</th>
-                  <th scope="col">R</th>
-                  <th scope="col">B</th>
-                  <th scope="col">4s</th>
-                  <th scope="col">6s</th>
+                  <th scope="col">Avg</th>
                   <th scope="col">SR</th>
                 </tr>
               </thead>
@@ -225,8 +221,8 @@ export default function ScorecardPanel({
                       </span>
                       <span className={styles.dismissal}>Yet to bat</span>
                     </td>
-                    {[0, 1, 2, 3, 4].map((c) => (
-                      <td key={c} className={`${mc.num} ${styles.blank}`}>–</td>
+                    {[p.record?.average, p.record?.strikeRate].map((v, i) => (
+                      <td key={i} className={`${mc.num} ${v === undefined ? styles.blank : ''}`}>{v?.toFixed(1) ?? '–'}</td>
                     ))}
                   </tr>
                 ))}
@@ -250,6 +246,11 @@ export default function ScorecardPanel({
                   <span className={styles.ytbNum}>{batting.length + i + 1}</span>
                   <PlayerLink id={p.playerId} name={p.name} />
                   <PlayerMarks {...roleMarks.get(p.playerId)} />
+                  {inProgress && p.record && (
+                    <span className={styles.ytbRecord}>
+                      Avg {p.record.average.toFixed(1)} · SR {p.record.strikeRate.toFixed(1)}
+                    </span>
+                  )}
                 </li>
               ))}
             </ol>

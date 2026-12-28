@@ -27,6 +27,7 @@ import SeriesMatchStrip from '../../../components/series/SeriesMatchStrip';
 import SeriesMilestones, { MilestonesSkeleton } from '../../../components/series/SeriesMilestones';
 import SeriesSquads, { SquadsSkeleton } from '../../../components/series/SeriesSquads';
 import FollowButton from '../../../components/follow/FollowButton';
+import ShareButton from '@/components/ui/ShareButton';
 import EmptyState from '../../../components/ui/EmptyState';
 import SeedNames from '../../../components/ui/SeedNames';
 import BackButton from '../../../components/ui/BackButton';
@@ -177,7 +178,13 @@ export default async function SeriesDetailPage(props: {
       <PageHeader
         eyebrow={`${seriesFormatPhrase(series)} series`}
         title={series.name}
-        aside={<FollowButton kind="series" entity={ref} />}
+        asideClassName={styles.actions}
+        aside={
+          <>
+            <FollowButton kind="series" entity={ref} />
+            <ShareButton title={series.name} />
+          </>
+        }
       >
         <div className={styles.meta}>
           <StateChip state={seriesState(series.status)} />

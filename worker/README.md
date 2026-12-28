@@ -126,6 +126,9 @@ what the shapes read.
 - `/matches/live` stays an object keyed by match id — the live hub diffs it per match.
 - `/match/commentary` reuses letters per row `type` (`s` is a score on a ball, a
   milestone on `pm`, sixes on a wicket card), so it has one table per row type.
+- `/match/scorecard` batting lines keep the field after the first `/`: the batter's average and strike
+  rate from before the match, in its format (a league's own figures for a league match), `-` or zeros for
+  none. Many domestic cards, T20 included, have none.
 - Changing a shape changes what is cached: bump `SHAPE_VERSION` in `src/shape.ts`
   so the edge cache never serves a body in the old shape. The frontend must ship
   in step — deploy the Worker first, then the site.

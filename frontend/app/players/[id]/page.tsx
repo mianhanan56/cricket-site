@@ -8,6 +8,7 @@ import PlayerPortrait from '@/components/player/PlayerPortrait';
 import BackButton from '@/components/ui/BackButton';
 import TeamBadge from '@/components/ui/TeamBadge';
 import FollowButton from '@/components/follow/FollowButton';
+import ShareButton from '@/components/ui/ShareButton';
 import RecentForm from '@/components/player/RecentForm';
 import PlayerCareer from '@/components/player/PlayerCareer';
 import PlayerRanks from '@/components/player/PlayerRanks';
@@ -120,7 +121,10 @@ export default async function PlayerPage(props: {
               </p>
             </div>
           </div>
-          <FollowButton kind="players" entity={{ id: player.id, name: player.name }} className={styles.follow} />
+          <div className={styles.actions}>
+            <FollowButton kind="players" entity={{ id: player.id, name: player.name }} />
+            <ShareButton title={player.name} />
+          </div>
         </header>
 
         <PlayerRanks />

@@ -601,6 +601,9 @@ imported only by the route, so none of it ships to the browser:
   "everything". The phone sheet has the same three groups (`view` maps back to group/category).
   Records: Record · Format · Team · Period (no Period on a team's list), each pick its own page;
   `PageHeader stacked` keeps the menus under its long titles until `wide`.
+- Sharing: `components/ui/ShareButton` on match (`compact`, icon only), player, team, series and records
+  pages. Touch devices get the native share menu, others copy the link; it sends the page's address without
+  its query, read from `window.location` on click (`SITE_URL` is server-only).
 - Fixtures dates: `WeekStrip` in `FixturesFilter` — seven days from today a page, ‹ › by week,
   "All days" with the total, each day its count (multi-pick toggles as before), and the month grid
   (`FixtureCalendar`) behind a "Calendar" button at the head's end; its foot is Today + Clear.

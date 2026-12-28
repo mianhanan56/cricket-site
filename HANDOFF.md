@@ -28,6 +28,8 @@ the data source "the upstream" — never name it (user rule); only `worker/src` 
   built but not pushed: check the years first (TODO.md), then ship. Team lists (2026-12-28) are built,
   not deployed, and so are the years' highest scores and best bowling: deploy the Worker first, their
   pages error without `/records/team` and `/records/year` types 7 and 8.
+- Share button and yet-to-bat averages (2026-12-28) are built, not deployed: Worker first (`SHAPE_VERSION` 5);
+  until then the averages just don't show.
 - Redesign: home and match centre have had their layout pass; next pages are the user's pick
   (series, fixtures, rankings, teams, players).
 

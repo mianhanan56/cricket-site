@@ -3,12 +3,14 @@
 // plus byes and leg byes equal the total, and bowler wickets plus run-outs the
 // wicket count.
 //
-//   batting  key.runs.balls.4s.6s.teamBalls.teamRuns.dismissal.bowler.fielder/wagon-wheel/
+//   batting  key.runs.balls.4s.6s.teamBalls.teamRuns.dismissal.bowler.fielder/average-strikeRate/
 //            (team balls come before team runs; read the other way a 66-run stand reads 102)
 //            A batter in stops after the sixes; a bare key is yet to bat (the XI before play).
+//            The average and strike rate are from before the match; "-" is none.
 //   bowling  key.runs.balls.maidens.wickets
 import type {
   BatsmanLine,
+  BattingRecord,
   BowlerLine,
   ExtrasBreakdown,
   FallOfWicket,
@@ -61,7 +63,7 @@ function decodeExtras(raw: string | undefined): { total: number; breakdown: Extr
   };
 }
 
-/** The dot-separated fields of a line, wagon-wheel data dropped. */
+/** The dot-separated fields of a line, without the batting record after the "/". */
 const lineHead = (line: string): string[] => line.split('/')[0].split('.');
 
 const TEAM_BALLS_INDEX = 5;
@@ -118,6 +120,14 @@ function describeDismissal(head: string[], names: NameCache): string {
     default:
       return 'out';
   }
+}
+
+/** "43.43-52.97"; undefined for a player with no record ("-", or zeros). */
+function decodeRecord(line: string): BattingRecord | undefined {
+  const match = /^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(line.split('/')[1] ?? '');
+  if (!match) return undefined;
+  const [average, strikeRate] = [Number(match[1]), Number(match[2])];
+  return average || strikeRate ? { average, strikeRate } : undefined;
 }
 
 function decodeBatsman(line: string, names: NameCache): BatsmanLine | null {
@@ -392,7 +402,8 @@ export async function scorecardFromRaw(
         .filter((line) => !line.split('/')[0].includes('.'))
         .map((line) => {
           const key = line.split('/')[0];
-          return { playerId: key, name: names.p.get(key)?.name ?? key };
+          const record = decodeRecord(line);
+          return { playerId: key, name: names.p.get(key)?.name ?? key, ...(record && { record }) };
         }),
       bowling: (inn.bowling ?? [])
         .map((line) => decodeBowler(line, names, perOver))

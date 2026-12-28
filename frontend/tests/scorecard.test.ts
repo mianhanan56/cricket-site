@@ -155,6 +155,37 @@ describe('fall of wickets', () => {
   });
 });
 
+describe('the batting record of a player yet to bat', () => {
+  const yetToBat = async (batting: string[]) => {
+    stubFetch([{ teamKey: 'O', total: '10/0(12', batting }]);
+    const [inn] = await getApiScorecard('12WY');
+    return inn;
+  };
+
+  it('reads the average and strike rate after the slash', async (t) => {
+    t.after(() => mock.restoreAll());
+    const inn = await yetToBat(['QVO.10.12.1.0/36.00-127.43', 'OQC/4.00-66.67']);
+
+    assert.deepEqual(inn.yetToBat, [{ playerId: 'OQC', name: 'OQC', record: { average: 4, strikeRate: 66.67 } }]);
+    assert.equal(inn.batting?.[0].runs, 10);
+    assert.equal(inn.batting?.[0].strikeRate, 83.33);
+  });
+
+  it('has none for a debutant, an all-zero record or a card without the field', async (t) => {
+    t.after(() => mock.restoreAll());
+    const inn = await yetToBat(['AAA/-', 'BBB/0.00-0.00', 'CCC', 'DDD/']);
+
+    assert.deepEqual(inn.yetToBat, ['AAA', 'BBB', 'CCC', 'DDD'].map((id) => ({ playerId: id, name: id })));
+  });
+
+  it('keeps an average of 0 beside a strike rate', async (t) => {
+    t.after(() => mock.restoreAll());
+    const inn = await yetToBat(['AAA/0.00-50.00']);
+
+    assert.deepEqual(inn.yetToBat?.[0].record, { average: 0, strikeRate: 50 });
+  });
+});
+
 describe('partnerships', () => {
   it('keeps the upstream figures rather than summing the two batsmen', async (t) => {
     t.after(() => mock.restoreAll());

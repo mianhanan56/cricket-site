@@ -13,6 +13,7 @@ import { SectionHead } from '../../../components/ui/Section';
 import TeamUpcoming from './TeamUpcoming';
 import TeamResults from './TeamResults';
 import FollowButton from '../../../components/follow/FollowButton';
+import ShareButton from '@/components/ui/ShareButton';
 import styles from './team.module.scss';
 import { venueText } from '@/lib/venue';
 import { meetingFormat } from '@/lib/seriesFormat';
@@ -185,6 +186,7 @@ export default async function TeamPage(props: { params: Promise<{ key: string }>
               kind="teams"
               entity={{ id: team.id, name: team.name, shortName: team.shortName, logo: team.logo }}
             />
+            <ShareButton title={team.name} />
           </div>
         </div>
 

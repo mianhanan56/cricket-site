@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import FilterMenu from '@/components/ui/FilterMenu';
 import FilterSheet from '@/components/ui/FilterSheet';
 import { PageHeader } from '@/components/ui/Section';
+import ShareButton from '@/components/ui/ShareButton';
 import type { RecordFormat } from '@/lib/api';
 import {
   hasRecords,
@@ -93,24 +94,27 @@ export default function RecordsHeader({ title, years, ...current }: Choice & { t
             {yearsFor(choice).length > 0 && (
               <FilterMenu label="Period" options={periods(choice)} align="end" highlight={!isYearOnly(choice)} {...menu('period')} />
             )}
+            <ShareButton title={title} />
           </>
         }
       />
 
-      <FilterSheet
-        groups={(d) => [
-          { key: 'kind', label: 'Record', options: kinds(d) },
-          { key: 'format', label: 'Format', options: formats(d) },
-          ...(isYearOnly(d) ? [] : [{ key: 'team', label: 'Team', options: teamsFor(d.format) }]),
-          ...(yearsFor(d).length > 0 ? [{ key: 'period', label: 'Period', options: periods(d) }] : []),
-        ]}
-        value={choice}
-        defaults={{ kind: 'most-runs', format: 'all', team: 'all', period: 'all-time' }}
-        normalize={normalize}
-        onApply={go}
-        chips={false}
-        className={styles.mobileFilter}
-      />
+      <div className={styles.mobileTools}>
+        <FilterSheet
+          groups={(d) => [
+            { key: 'kind', label: 'Record', options: kinds(d) },
+            { key: 'format', label: 'Format', options: formats(d) },
+            ...(isYearOnly(d) ? [] : [{ key: 'team', label: 'Team', options: teamsFor(d.format) }]),
+            ...(yearsFor(d).length > 0 ? [{ key: 'period', label: 'Period', options: periods(d) }] : []),
+          ]}
+          value={choice}
+          defaults={{ kind: 'most-runs', format: 'all', team: 'all', period: 'all-time' }}
+          normalize={normalize}
+          onApply={go}
+          chips={false}
+        />
+        <ShareButton compact title={title} />
+      </div>
     </>
   );
 }

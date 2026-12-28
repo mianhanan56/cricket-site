@@ -400,6 +400,13 @@ export interface ExtrasBreakdown {
 export interface YetToBat {
   playerId: string;
   name: string;
+  /** Batting record before this match, in its format (a league's matches: in that league). */
+  record?: BattingRecord;
+}
+
+export interface BattingRecord {
+  average: number;
+  strikeRate: number;
 }
 
 /** One half of a stand: who batted, and what they made in it. */

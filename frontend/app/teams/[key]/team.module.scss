@@ -89,6 +89,8 @@
 
 .heroAction {
   grid-area: action;
+  display: flex;
+  gap: $space-2;
 
   @include tablet {
     align-self: center;

@@ -11,6 +11,11 @@
   margin-bottom: 0;
 }
 
+.actions {
+  display: flex;
+  gap: $space-2;
+}
+
 .meta {
   display: flex;
   flex-wrap: wrap;

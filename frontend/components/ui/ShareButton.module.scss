@@ -1,0 +1,26 @@
+@use 'component' as *;
+
+.button {
+  @include button-secondary;
+  min-height: 36px;
+  // Holds "Copied" too, so the row doesn't shift on a click.
+  min-width: 100px;
+  padding-inline: $space-3;
+}
+
+.compact {
+  @include icon-button;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-color: $line;
+}
+
+.copied,
+.copied:hover {
+  color: $signal-text;
+}
+
+.status {
+  @include visually-hidden;
+}

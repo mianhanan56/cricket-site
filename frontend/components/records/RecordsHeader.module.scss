@@ -4,6 +4,7 @@
 .toolbar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: $space-2 $space-3;
 
   @include phone-only {
@@ -11,6 +12,13 @@
   }
 }
 
-.mobileFilter {
+.mobileTools {
+  display: flex;
+  align-items: center;
+  gap: $space-2;
   margin-bottom: $space-5;
+
+  @include tablet {
+    display: none;
+  }
 }

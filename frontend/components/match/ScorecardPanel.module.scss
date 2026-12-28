@@ -137,11 +137,14 @@ tr.totalRow td {
 
   li {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: $space-2;
-    height: 32px;
-    padding-inline: $space-2 $space-3;
-    border-radius: $r-pill;
+    gap: 0 $space-2;
+    max-width: 100%;
+    min-height: 32px;
+    padding: $space-1 $space-3 $space-1 $space-2;
+    // A pill on one line, still a rounded box when a badge wraps the record onto a second.
+    border-radius: $r-lg;
     border: 1px solid $line;
     font-size: $fs-sm;
   }
@@ -149,6 +152,13 @@ tr.totalRow td {
 
 .blank {
   color: $text-3;
+}
+
+.ytbRecord {
+  @include data-num;
+  font-size: $fs-xs;
+  color: $text-2;
+  white-space: nowrap;
 }
 
 .ytbNum {

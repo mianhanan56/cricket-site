@@ -30,6 +30,7 @@ import PointsTable from '../series/PointsTable';
 import { SeriesLeadersBoard, rankedLeaders } from '../series/SeriesLeaders';
 import BackButton from '../ui/BackButton';
 import FollowButton from '../follow/FollowButton';
+import ShareButton from '../ui/ShareButton';
 import StateChip from '../live/StateChip';
 import Ticker from '../live/Ticker';
 import ScoreHeader, { type ScoreParts } from './ScoreHeader';
@@ -369,6 +370,7 @@ export default function MatchDetail({
         <div className={styles.follows}>
           <FollowButton kind="teams" label={match.homeTeam.shortName} entity={{ id: match.homeTeam.id, name: match.homeTeam.name, shortName: match.homeTeam.shortName, logo: match.homeTeam.logo }} />
           <FollowButton kind="teams" label={match.awayTeam.shortName} entity={{ id: match.awayTeam.id, name: match.awayTeam.name, shortName: match.awayTeam.shortName, logo: match.awayTeam.logo }} />
+          <ShareButton compact title={`${match.homeTeam.name} v ${match.awayTeam.name}`} />
         </div>
       </div>
 

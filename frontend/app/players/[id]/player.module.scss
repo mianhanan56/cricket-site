@@ -81,7 +81,10 @@
   color: $text;
 }
 
-.follow {
+.actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: $space-2;
   align-self: flex-start;
 
   @include tablet {
