@@ -19,7 +19,7 @@ import { HOME_QUERY_DEFAULTS, readHomeQuery } from '@/lib/urlFilters';
 import { rankLive } from '@/lib/featured';
 import { isAtStumps, isLiveNow } from '@/lib/matchState';
 import { useFollows } from '@/lib/follows';
-import { seriesFromMatches } from '@/lib/api';
+import { seedNames, seriesFromMatches, type NameSeed } from '@/lib/api';
 import { readerZone } from '@/lib/datetime';
 import { dayKeyIn } from '@/lib/fixtureDays';
 import { SeriesList } from '../series/SeriesFilter';
@@ -47,9 +47,12 @@ const ALL_PREVIEW = 12;
 export interface HomeMatchesProps {
   /** Server-rendered seed for the live poll. */
   initialMatches?: Match[];
+  initialNames?: NameSeed;
 }
 
-export default function HomeMatches({ initialMatches }: HomeMatchesProps) {
+export default function HomeMatches({ initialMatches, initialNames }: HomeMatchesProps) {
+  // Before the first poll (an effect), so the list's refresh finds every name held.
+  useState(() => seedNames(initialNames));
   const { matches, isLoading, error, refresh, isRefreshing } = useApiMatches({ initial: initialMatches });
   const follows = useFollows();
   const [{ tab: picked, type: typeKey }, setQuery] = useQueryTabs(HOME_QUERY_DEFAULTS, { type: 'all' }, readHomeQuery);

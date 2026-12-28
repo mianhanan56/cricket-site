@@ -3,7 +3,7 @@ import { unstable_cache } from 'next/cache';
 import { notFound, permanentRedirect } from 'next/navigation';
 import type { HeadToHead, PointsTableGroup, SeriesLeaders, Team } from '@/types';
 import {
-  getApiFixtureRange,
+  getApiFixtureRangeChecked,
   getApiMatch,
   getApiMatchSeriesSquads,
   getApiScheduledMatch,
@@ -11,6 +11,7 @@ import {
   getApiSeriesLeaders,
   getApiSeriesTable,
   parseScheduledMatchId,
+  type Fixture,
 } from '../../../lib/api';
 import { headToHead } from '../../../lib/headToHead';
 import MatchDetail from '../../../components/match/MatchDetail';
@@ -29,14 +30,32 @@ export function generateStaticParams() {
 // The client poll takes over the score on mount, so the HTML only seeds it.
 const REVALIDATE = 30;
 
-// The corpus is 58 schedule pages; parsing and walking it per render was the page's main CPU cost.
-// Thrown when empty so an outage is not held; a short window so a partly failed read heals soon.
+// Inside unstable_cache neither fetches nor a nested unstable_cache are cached, so the corpus is
+// held in memory, or every new pairing re-reads 58 schedule pages. A read with a failed page is not held.
+const CORPUS_HOLD_MS = 10 * 60_000;
+let corpusHeld: { at: number; corpus: Promise<Fixture[]> } | null = null;
+
+function heldCorpus(): Promise<Fixture[]> {
+  if (corpusHeld && Date.now() - corpusHeld.at < CORPUS_HOLD_MS) return corpusHeld.corpus;
+  const corpus = getApiFixtureRangeChecked().then(({ fixtures, failedPages }) => {
+    // Thrown when empty so an outage is not cached.
+    if (!fixtures.length) throw new Error('fixture corpus empty');
+    if (failedPages) drop();
+    return fixtures;
+  });
+  const held = { at: Date.now(), corpus };
+  const drop = () => {
+    if (corpusHeld === held) corpusHeld = null;
+  };
+  corpus.catch(drop);
+  corpusHeld = held;
+  return corpus;
+}
+
+// Parsing and walking the corpus per render was the page's main CPU cost.
 const cachedHeadToHead = unstable_cache(
-  async (home: Team, away: Team, exclude: string): Promise<HeadToHead | null> => {
-    const corpus = await getApiFixtureRange();
-    if (!corpus.length) throw new Error('fixture corpus empty');
-    return headToHead(home, away, corpus, { exclude });
-  },
+  async (home: Team, away: Team, exclude: string): Promise<HeadToHead | null> =>
+    headToHead(home, away, await heldCorpus(), { exclude }),
   ['match-head-to-head'],
   { revalidate: 600 }
 );

@@ -1,5 +1,4 @@
-import type { Match } from '@/types';
-import { getApiMatchList } from '../lib/api';
+import { getApiMatchListSeeded } from '../lib/api';
 import { HOME_DESCRIPTION, HOME_TITLE, pageMeta } from '../lib/seo';
 import HomeMatches from '../components/home/HomeMatches';
 import styles from './page.module.scss';
@@ -12,12 +11,15 @@ export const revalidate = 60;
 
 export default async function HomePage() {
   // The first match list comes with the page so crawlers see the matches and their links.
-  const initialMatches: Match[] = await getApiMatchList({ revalidate }).catch(() => []);
+  const { matches: initialMatches, names } = await getApiMatchListSeeded({ revalidate }).catch(() => ({
+    matches: [],
+    names: {},
+  }));
 
   return (
     <div className={styles.page}>
       <h1 className={styles.title}>Live cricket scores, fixtures and results</h1>
-      <HomeMatches initialMatches={initialMatches} />
+      <HomeMatches initialMatches={initialMatches} initialNames={names} />
     </div>
   );
 }

@@ -392,7 +392,7 @@ rendered per request:
   series stats, their OG images): nothing is built ahead, each path renders on first visit and is then
   cached for its shortest fetch `revalidate`. Match 30s, home 60s, fixtures/series 300s, player 3600s
   (scorecards 300s; the browser keeps live figures current).
-- Match head-to-head is `unstable_cache`d per pairing (10 min; an empty corpus throws, so is not cached): it walks the 58-page fixture corpus.
+- Match head-to-head is `unstable_cache`d per pairing (10 min; an empty corpus throws, so is not cached): it walks the 58-page fixture corpus. Inside `unstable_cache` neither fetches nor a nested `unstable_cache` are cached, so the page holds the corpus in memory (`heldCorpus`, 10 min; not a read with a failed page, via `getApiFixtureRangeChecked`): a new pairing costs no schedule reads (first visit 61 reads / ~1.1s → 3 / ~0.4s).
 - Still dynamic: `/series/[id]` (server-rendered `?tab=` sections and `?team=` squads via Links) and
   `/rankings` (per-filter metadata for SEO), plus `/api/quiz`. Converting `/series/[id]` means rendering
   every section and switching client-side.
@@ -415,6 +415,11 @@ Render dedupe: React and Next skip their per-render fetch dedupe for any fetch w
 `apiGet` always sends the timeout, so `apiGet` shares a server render's identical reads itself
 (React `cache` map keyed by `revalidate|path`; each caller parses its own copy). Reads with a
 caller's signal are never shared.
+
+Home first paint: the page hands the browser the names behind its list
+(`getApiMatchListSeeded` → `HomeMatches initialNames` → `seedNames`), so the first list refresh
+makes no `/mapping` read. The hero shows only the newest over, so its first feed walk stops once
+that over is held from its first ball (`wholeOver`): 1 read in play instead of 3–5.
 
 ## Fixtures
 

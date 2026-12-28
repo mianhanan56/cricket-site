@@ -4,7 +4,7 @@ import { DEFAULT_BALLS_PER_OVER, HUNDRED_BALLS_PER_OVER } from '../overs';
 import { attributeResult } from './attribution';
 import { apiGet, type FetchOpts } from './client';
 import { HUNDRED_BALLS, knockoutStage } from './codes';
-import { cleanKey, resolveKeys, seriesRef, toTeam, venueOf, type NameCache } from './names';
+import { cleanKey, nameSeed, resolveKeys, seriesRef, toTeam, venueOf, type NameCache, type NameSeed } from './names';
 import { decodeMatchNote, inningsBreakNote, pickNote } from './notes';
 import { getApiArchivedMatch } from './schedule';
 
@@ -73,20 +73,19 @@ export function getApiMatches(opts: FetchOpts = {}): Promise<ApiMatchesResponse>
   return apiGet<ApiMatchesResponse>('/matches/live', { revalidate: 15, ...opts });
 }
 
+const listKeys = (matches: ApiRawMatch[]) => ({
+  t: matches.flatMap((m) => [m.team1Key, m.team2Key]),
+  v: matches.map((m) => m.venueKey),
+  s: matches.map((m) => m.seriesKey),
+  p: matches.map((m) => (m.playerOfMatch ?? '').split('.')[0]).filter(Boolean),
+});
+
 /** The teams, venues, series and award winners named by a batch of raw matches. */
 export function resolveNames(
   matches: ApiRawMatch[],
   opts: FetchOpts = {}
 ): Promise<NameCache> {
-  return resolveKeys(
-    {
-      t: matches.flatMap((m) => [m.team1Key, m.team2Key]),
-      v: matches.map((m) => m.venueKey),
-      s: matches.map((m) => m.seriesKey),
-      p: matches.map((m) => (m.playerOfMatch ?? '').split('.')[0]).filter(Boolean),
-    },
-    opts
-  );
+  return resolveKeys(listKeys(matches), opts);
 }
 
 // `packedState` packs three fields (the upstream's `liveHomeParsingMethod`):
@@ -381,6 +380,13 @@ export async function getApiMatch(id: string, opts: FetchOpts = {}): Promise<Mat
 /** The match list with names resolved, newest first. */
 export async function getApiMatchList(opts: FetchOpts = {}): Promise<Match[]> {
   return matchListFromRaw(await getApiMatches(opts), opts);
+}
+
+/** The list plus the names behind it, so the browser's first refresh needs no /mapping read. */
+export async function getApiMatchListSeeded(opts: FetchOpts = {}): Promise<{ matches: Match[]; names: NameSeed }> {
+  const raw = await getApiMatches(opts);
+  const matches = await matchListFromRaw(raw, opts);
+  return { matches, names: nameSeed(listKeys(Object.values(raw).filter(isRenderableMatch))) };
 }
 
 /** The same list from a body already in hand — a poll's, or the live socket's. */

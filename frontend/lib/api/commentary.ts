@@ -288,6 +288,8 @@ export interface FeedWalkOpts extends FetchOpts {
   before?: string;
   /** An earlier walk's `newest`: once a page reaches it, the caller already holds the rest. */
   since?: number | null;
+  /** A first walk may stop once the newest over is held from its first ball, however few balls that is. */
+  wholeOver?: boolean;
 }
 
 /** The upstream writes runs off a wide or no ball first ("1nb"); the ball strip writes them after ("nb+1"). */
@@ -345,7 +347,7 @@ export async function getApiMatchFeed(
   matchKey: string,
   opts: FeedWalkOpts = {}
 ): Promise<ApiMatchFeed> {
-  const { minBalls = MIN_BALLS, maxPages = MAX_COMMENTARY_PAGES, before, since } = opts;
+  const { minBalls = MIN_BALLS, maxPages = MAX_COMMENTARY_PAGES, before, since, wholeOver = false } = opts;
 
   const feed: ApiBallFeed[] = [];
   const seen = new Set<number>();
@@ -354,6 +356,10 @@ export async function getApiMatchFeed(
   let oldest: number | null = null;
   let newest: number | null = null;
   let balls = 0;
+  // Over positions (innings × 1000 + over), not ids: the upstream re-posts an old ball under a new id.
+  let topOver = -Infinity;
+  let oldestBallId = Infinity;
+  let oldestBallOver = Infinity;
 
   for (let page = 0; page < maxPages; page++) {
     const qs = new URLSearchParams({ matchKey });
@@ -381,10 +387,18 @@ export async function getApiMatchFeed(
       feed.push(f);
       if (oldest === null || id < oldest) oldest = id;
       if (newest === null || id > newest) newest = id;
-      if (isDelivery(f)) balls += 1;
+      if (!isDelivery(f)) continue;
+      balls += 1;
+      const at = (f.inning ?? 0) * 1000 + (Number(String(f.over).split('.')[0]) || 0);
+      topOver = Math.max(topOver, at);
+      if (id < oldestBallId) {
+        oldestBallId = id;
+        oldestBallOver = at;
+      }
     }
 
-    if (balls >= minBalls || (since && oldest !== null && oldest <= since)) break;
+    const caughtUp = since ? oldest !== null && oldest <= since : wholeOver && oldestBallOver < topOver;
+    if (balls >= minBalls || caughtUp) break;
 
     cursor = String(batch[batch.length - 1].id ?? '');
     if (!cursor) {

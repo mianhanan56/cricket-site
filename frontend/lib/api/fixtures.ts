@@ -128,9 +128,16 @@ export async function getApiFixtureSchedule(opts: FetchOpts = {}): Promise<Fixtu
  * filtered out of, since the upstream publishes no venue, form or head-to-head endpoint.
  * `back` and `forward` are page counts; keep the defaults so callers share a cache.
  */
-export function getApiFixtureRange(
+export async function getApiFixtureRange(
   opts: FetchOpts & { back?: number; forward?: number } = {}
 ): Promise<Fixture[]> {
+  return (await getApiFixtureRangeChecked(opts)).fixtures;
+}
+
+/** The same corpus, with how many of its pages failed (a failed page reads as empty). */
+export function getApiFixtureRangeChecked(
+  opts: FetchOpts & { back?: number; forward?: number } = {}
+): Promise<{ fixtures: Fixture[]; failedPages: number }> {
   const back = opts.back ?? CORPUS_BACK;
   const forward = opts.forward ?? CORPUS_FORWARD;
   const pages: number[] = [];
@@ -192,11 +199,18 @@ export async function getApiSeriesCatalogue(
   });
 }
 
-async function fixturesFromPages(pages: number[], opts: FetchOpts = {}): Promise<Fixture[]> {
+async function fixturesFromPages(
+  pages: number[],
+  opts: FetchOpts = {}
+): Promise<{ fixtures: Fixture[]; failedPages: number }> {
+  let failedPages = 0;
   const settled = await inWidth(pages, FIXTURE_FETCH_WIDTH, (page) =>
-    getApiFixtures(page, opts).catch(() => [] as ApiFixtureRow[])
+    getApiFixtures(page, opts).catch(() => {
+      failedPages += 1;
+      return [] as ApiFixtureRow[];
+    })
   );
-  return fixturesFromRows(settled.flat(), opts);
+  return { fixtures: await fixturesFromRows(settled.flat(), opts), failedPages };
 }
 
 async function fixturesFromRows(all: ApiFixtureRow[], opts: FetchOpts = {}): Promise<Fixture[]> {

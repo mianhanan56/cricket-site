@@ -444,6 +444,8 @@ export function useApiMatchExtras(
     status?: MatchStatus;
     /** A card read on the server, shown until the first fetch answers. */
     initialInnings?: InningsScore[];
+    /** See `FeedWalkOpts.wholeOver`; for a view that shows only the newest over. */
+    wholeOver?: boolean;
   } = {}
 ): UseApiMatchExtrasResult {
   const {
@@ -453,6 +455,7 @@ export function useApiMatchExtras(
     ballsPerOver,
     status,
     initialInnings,
+    wholeOver = false,
   } = options;
 
   const [innings, setInnings] = useState<InningsScore[]>(initialInnings ?? []);
@@ -530,7 +533,7 @@ export function useApiMatchExtras(
         }).catch(() => null),
         // One walk of the ball feed for both halves, so the events strip and the
         // commentary can never show different moments of the same over.
-        getApiMatchFeed(matchKey, { signal: controller.signal, since: newestRef.current }).catch(() => null),
+        getApiMatchFeed(matchKey, { signal: controller.signal, since: newestRef.current, wholeOver }).catch(() => null),
       ]);
 
       if (cancelled || controller.signal.aborted) return;
@@ -598,7 +601,7 @@ export function useApiMatchExtras(
       document.removeEventListener('visibilitychange', onVisible);
       offLive.forEach((off) => off());
     };
-  }, [active, matchKey, intervalMs, repeat, ballsPerOver, status]);
+  }, [active, matchKey, intervalMs, repeat, ballsPerOver, status, wholeOver]);
 
   return { innings, commentary, events, overs, notes, loaded, fetchedAt };
 }

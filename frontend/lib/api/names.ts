@@ -174,6 +174,29 @@ export async function resolveKeys(
   return nameCache;
 }
 
+export type NameSeed = Partial<Record<ApiMapKind, ApiMapEntry[]>>;
+
+/** The held names for these keys, for a server render to hand the browser so it need not ask again. */
+export function nameSeed(wanted: Partial<Record<ApiMapKind, Iterable<string>>>): NameSeed {
+  const seed: NameSeed = {};
+  for (const [kind, keys] of Object.entries(wanted) as Array<[ApiMapKind, Iterable<string>]>) {
+    const entries = [...new Set([...(keys ?? [])].map(cleanKey))]
+      .map((key) => nameCache[kind].get(key))
+      .filter((e): e is ApiMapEntry => Boolean(e));
+    if (entries.length) seed[kind] = entries;
+  }
+  return seed;
+}
+
+/** Take a server render's names. Already cleaned, so they skip `remember`. */
+export function seedNames(seed: NameSeed | undefined): void {
+  for (const [kind, entries] of Object.entries(seed ?? {}) as Array<[ApiMapKind, ApiMapEntry[]]>) {
+    if (!Object.hasOwn(nameCache, kind) || !Array.isArray(entries)) continue;
+    const bucket = nameCache[kind];
+    for (const entry of entries) if (!bucket.has(entry.key)) bucket.set(entry.key, entry);
+  }
+}
+
 /** The upstream serves team badges off Akamai, keyed by the same f_key as the match. */
 const TEAM_LOGO_BASE = 'https://cricketvectors.akamaized.net/Teams';
 
