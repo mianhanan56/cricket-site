@@ -98,8 +98,8 @@ function BattingCareer({ rows, level }: { rows: PlayerBattingCareer[]; level: st
           </tr>
         </thead>
         <tbody>
-          {nestSlices(rows).map((r) => (
-            <tr key={r.format}>
+          {nestSlices(rows).map((r, i) => (
+            <tr key={`${r.format}-${i}`}>
               <FormatCell row={r} />
               <td>{r.matches}</td>
               <td>{r.innings}</td>
@@ -161,8 +161,8 @@ function BowlingCareer({ rows, level }: { rows: PlayerBowlingCareer[]; level: st
           </tr>
         </thead>
         <tbody>
-          {nestSlices(rows).map((r) => (
-            <tr key={r.format}>
+          {nestSlices(rows).map((r, i) => (
+            <tr key={`${r.format}-${i}`}>
               <FormatCell row={r} />
               <td>{r.matches}</td>
               <td>{r.innings}</td>

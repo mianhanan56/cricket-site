@@ -135,9 +135,13 @@ export default function ScoreHeader({
         )}
         {lastBall?.timestamp && <LastBallAge iso={lastBall.timestamp} className={styles.age} />}
         <span className={styles.meta}>
-          <Link href={`/series/${match.series.id}`} className={styles.series}>
-            {match.series.name}
-          </Link>
+          {match.series.id ? (
+            <Link href={`/series/${match.series.id}`} className={styles.series}>
+              {match.series.name}
+            </Link>
+          ) : (
+            <span className={styles.series}>{match.series.name}</span>
+          )}
           {meta.map((m) => (
             <span key={m as string}>{m}</span>
           ))}

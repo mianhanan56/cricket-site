@@ -55,20 +55,37 @@ export function withCardFigures(lists: SeriesLists, playerId: string, cards: Car
   return { batting: refresh('batting'), bowling: refresh('bowling') };
 }
 
-/** Recent-form entries with their figures re-read off the cards. */
+type Line = ReturnType<typeof linesOf>[number];
+
+const figuresOf = (line: Line): string => ('balls' in line ? `${line.runs} (${line.balls})` : `${line.wickets}-${line.runs}`);
+
+/**
+ * The card line a match's newest entry stands for. With fewer entries than lines, the record is either
+ * behind on the latest innings or cut off before the oldest: the fit agreeing on most figures is taken.
+ */
+function lineOffset(lines: string[], entries: string[]): number {
+  let best = Math.min(entries.length, lines.length) - 1;
+  let most = 0;
+  for (let at = best; at < lines.length; at++) {
+    const same = entries.filter((figures, n) => figures === lines[at - n]).length;
+    if (same > most) [best, most] = [at, same];
+  }
+  return best;
+}
+
+/** Recent-form entries, newest first, with their figures re-read off the cards. */
 export function withCardForm(entries: PlayerFormEntry[], d: Discipline, playerId: string, cards: Cards): PlayerFormEntry[] {
   if (!cards.size) return entries;
-  // Entries are newest first, so a Test's two innings map onto the card's last innings first.
   const used = new Map<string, number>();
+  const held = (id: string) => entries.filter((e) => e.matchId === id).map((e) => e.figures);
   return entries.map((entry) => {
     const card = entry.matchId ? cards.get(entry.matchId) : null;
     if (!card) return entry;
     const lines = linesOf(card, playerId, d);
     const n = used.get(entry.matchId as string) ?? 0;
     used.set(entry.matchId as string, n + 1);
-    const line = lines[lines.length - 1 - n];
+    const line = lines[lineOffset(lines.map(figuresOf), held(entry.matchId as string)) - n];
     if (!line) return entry;
-    if ('balls' in line) return { ...entry, figures: `${line.runs} (${line.balls})`, notOut: !line.out };
-    return { ...entry, figures: `${line.wickets}-${line.runs}` };
+    return { ...entry, figures: figuresOf(line), ...('balls' in line ? { notOut: !line.out } : {}) };
   });
 }

@@ -115,9 +115,13 @@ export default function LiveHero({ match, switcher, seed }: { match: Match; swit
             Live now
           </span>
           <span className={styles.format}>{matchFormat(match)}</span>
-          <Link href={`/series/${match.series.id}`} className={styles.series}>
-            {match.series.name}
-          </Link>
+          {match.series.id ? (
+            <Link href={`/series/${match.series.id}`} className={styles.series}>
+              {match.series.name}
+            </Link>
+          ) : (
+            <span className={styles.series}>{match.series.name}</span>
+          )}
         </header>
 
         {inn ? (

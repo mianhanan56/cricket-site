@@ -39,6 +39,9 @@ const SLUGS: Record<string, SeriesStatKind> = {
   'best-economy': 'ECONOMY',
 };
 
+// Own keys only, or /stats/constructor finds one.
+const kindOf = (slug: string): SeriesStatKind | undefined => (Object.hasOwn(SLUGS, slug) ? SLUGS[slug] : undefined);
+
 // A page module may only export the page and its config, so the reverse map stays local.
 const STAT_SLUGS = Object.fromEntries(Object.entries(SLUGS).map(([slug, kind]) => [kind, slug])) as Record<
   SeriesStatKind,
@@ -50,7 +53,7 @@ const readSchedule = cache((id: string) => getApiSeriesSchedule(id, { revalidate
 
 export async function generateMetadata(props: { params: Promise<{ id: string; kind: string }> }) {
   const params = await props.params;
-  const kind = SLUGS[params.kind];
+  const kind = kindOf(params.kind);
   if (!kind) return { title: 'Series stats' };
 
   const series = await readSchedule(params.id).catch(() => null);
@@ -65,7 +68,7 @@ export async function generateMetadata(props: { params: Promise<{ id: string; ki
 
 export default async function SeriesStatPage(props: { params: Promise<{ id: string; kind: string }> }) {
   const params = await props.params;
-  const kind = SLUGS[params.kind];
+  const kind = kindOf(params.kind);
   if (!kind) notFound();
 
   // An unknown series reads back as null; an outage throws to the error boundary.

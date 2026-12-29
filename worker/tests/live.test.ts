@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_POLLS_PER_ADDRESS } from '../src/hubRules';
-import { HUB_LIST_URL, LiveHub, MAX_REFRESHES_PER_ALARM } from '../src/live';
+import { HUB_KICK_URL, HUB_LIST_URL, LiveHub, MAX_REFRESHES_PER_ALARM } from '../src/live';
 import { READ_DEADLINE_MS } from '../src/upstream';
 
 // The hub against fake sockets, fake alarm storage and a scripted upstream, on mocked clocks.
@@ -479,5 +479,37 @@ test('names that hang hold the other topics up only briefly', async () => {
   mock.timers.tick(4_000);
   await settle();
   assert.ok(done);
+  await run;
+});
+
+test('the hourly check restarts a hub whose alarm was lost, and costs a working or empty one nothing', async () => {
+  const kick = async () => assert.equal((await hub().fetch(new Request(HUB_KICK_URL) as never)).status, 204);
+  await kick();
+  assert.equal(alarmsSet, 0, 'nobody connected');
+
+  sockets = [socket('list')];
+  await kick();
+  assert.equal(alarmAt, Date.now());
+  assert.equal(alarmsSet, 1);
+
+  alarmAt = Date.now() + 30_000;
+  await kick();
+  assert.equal(alarmsSet, 1, 'already set');
+
+  alarmAt = Date.now() - 60_000;
+  await kick();
+  assert.equal(alarmsSet, 2, 'left overdue');
+});
+
+test('the hourly check leaves a run under way to set its own next alarm', async () => {
+  sockets = [socket('card:AAA1')];
+  upstream = () => new Response(new ReadableStream({ start() {} }));
+  const live = hub();
+  const run = live.alarm();
+  for (let i = 0; i < 10; i++) await turn();
+  alarmAt = null;
+  await live.fetch(new Request(HUB_KICK_URL) as never);
+  assert.equal(alarmsSet, 0);
+  mock.timers.tick(READ_DEADLINE_MS);
   await run;
 });

@@ -77,6 +77,8 @@ export function inningsBallLimit(
   if (first.wickets >= 10) return full;
 
   const bowled = ballsFrom(first.overs, perOver);
+  // Nine down and stopped mid-over: all out with a batter unable to bat.
+  if (first.wickets === 9 && bowled % perOver) return full;
   // Never above the scheduled figure: a miscounted feed should not invent balls
   // the chase does not have.
   return bowled > 0 ? Math.min(bowled, full) : full;

@@ -5,14 +5,18 @@ import { getApiPlayerCatalogue } from '@/lib/api';
 export const revalidate = 21600;
 export const maxDuration = 60;
 
-// The catalogue swallows each failed read, so an outage shows up as a short list, not an error.
+// The catalogue swallows failed squad reads, so an outage mostly shows up as a short list, not an error.
 const MIN_PLAYERS = 200;
 
 export async function GET() {
-  const players = await getApiPlayerCatalogue({ revalidate });
+  const building = process.env.NEXT_PHASE === 'phase-production-build';
+  const players = await getApiPlayerCatalogue({ revalidate }).catch((err: unknown) => {
+    if (building) return [];
+    throw err;
+  });
   // Thrown, so ISR keeps serving the last good copy instead of caching an empty one for hours. A build
   // has no copy to keep, and failing it would block the deploy, so it ships what it has.
-  if (players.length < MIN_PLAYERS && process.env.NEXT_PHASE !== 'phase-production-build')
+  if (players.length < MIN_PLAYERS && !building)
     throw new Error(`player catalogue came back with ${players.length} players`);
   return NextResponse.json(players);
 }

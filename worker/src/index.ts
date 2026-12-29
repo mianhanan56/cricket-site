@@ -5,7 +5,7 @@
 // The one thing it accepts is a sign-up for push alerts (src/push).
 
 import { addressBucket } from './address';
-import { HUB_LIST_URL, POLL_ADDRESS_HEADER } from './live';
+import { HUB_KICK_URL, HUB_LIST_URL, POLL_ADDRESS_HEADER } from './live';
 import { decodeList, rowsOf } from './matches/decode';
 import { nameRows } from './matches/names';
 import { BreakWatch, scoreSignature } from './matches/notes';
@@ -147,6 +147,7 @@ export default {
   // Hourly: one that stopped scheduling itself (an alarm lost to an outage) starts again.
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(builder(env).fetch('https://records/kick').then(() => undefined));
+    ctx.waitUntil(env.LIVE_HUB.get(env.LIVE_HUB.idFromName('live')).fetch(HUB_KICK_URL).then(() => undefined));
     if (parseVapid(env.VAPID_KEY)) ctx.waitUntil(pushHub(env).fetch('https://push/kick').then(() => undefined));
   },
 } satisfies ExportedHandler<Env>;

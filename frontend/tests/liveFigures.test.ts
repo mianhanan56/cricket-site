@@ -63,4 +63,24 @@ describe("a player's figures from the live scorecard", () => {
     const [e] = withCardForm([entry('0-10')], 'bowling', '5ZZ', new Map([['150U', card({ bowling: [bowler(3.1, 11, 0)] })]]));
     assert.equal(e.figures, '0-11');
   });
+
+  describe('a Test whose recent form holds one innings and the card two', () => {
+    const entry = (figures: string): PlayerFormEntry => ({ figures, notOut: false, fixture: 'PAK vs ENG', format: 'Test', matchId: 'T1', date: today });
+    const bat = (runs: number, balls: number) => ({ batting: [{ playerId: '5ZZ', runs, balls, out: true }] });
+    const formOf = (entries: string[], ...lines: Array<[number, number]>) =>
+      withCardForm(entries.map(entry), 'batting', '5ZZ', new Map([['T1', card(...lines.map(([r, b]) => bat(r, b)))]])).map((e) => e.figures);
+
+    it('keeps the first innings on the first, whether it was recorded finished or mid-way', () => {
+      assert.deepEqual(formOf(['40 (60)'], [40, 60], [12, 15]), ['40 (60)']);
+      assert.deepEqual(formOf(['52 (57)'], [77, 90], [5, 9]), ['77 (90)']);
+    });
+
+    it('keeps the second innings when the record was cut off before the first', () => {
+      assert.deepEqual(formOf(['12 (15)'], [40, 60], [12, 15]), ['12 (15)']);
+    });
+
+    it('brings both up to date when both are recorded', () => {
+      assert.deepEqual(formOf(['3 (4)', '40 (60)'], [40, 60], [12, 15]), ['12 (15)', '40 (60)']);
+    });
+  });
 });

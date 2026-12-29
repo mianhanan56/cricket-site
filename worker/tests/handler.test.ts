@@ -542,3 +542,13 @@ test('a match list the upstream refuses is asked for once, not on every poll', a
 test('the match list is locked to the site like the other data', async () => {
   assert.equal((await get('/matches/list', { env: { WORKER_PROXY_SECRET: 'held' } })).status, 403);
 });
+
+test('the hourly run looks in on the live hub', async () => {
+  const asked: string[] = [];
+  const waits: Promise<unknown>[] = [];
+  const stub = { idFromName: () => 'records', get: () => ({ fetch: async () => new Response(null, { status: 204 }) }) };
+  const live = hubAnswering(() => new Response(null, { status: 204 }), asked);
+  await worker.scheduled({} as never, env({ ...live, RECORDS_BUILDER: stub }), { waitUntil: (p: Promise<unknown>) => waits.push(p) } as never);
+  await Promise.all(waits);
+  assert.deepEqual(asked, ['https://hub/kick']);
+});

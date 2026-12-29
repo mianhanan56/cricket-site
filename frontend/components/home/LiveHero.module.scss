@@ -109,6 +109,9 @@
   font-size: $fs-md;
   color: $text-2;
   @include truncate;
+}
+
+a.series {
   @include focus-ring;
   @include tap-area;
 

@@ -155,8 +155,9 @@ const BallEvent = memo(function BallEvent({ b }: { b: BallEntry }) {
 function overTone(token: string): string {
   const t = token.toUpperCase();
   if (t === 'W' || t.endsWith('W')) return styles.tW;
-  if (t.startsWith('6')) return styles.t6;
-  if (t.startsWith('4')) return styles.t4;
+  // Off the bat only: "nb+6" is a six, "4lb" is not a four.
+  const bat = /^(?:NB\+)?([46])(?:\+\d+)?$/.exec(t)?.[1];
+  if (bat) return bat === '6' ? styles.t6 : styles.t4;
   if (t === '0') return styles.t0;
   if (/[A-Z]/.test(t)) return styles.tX;
   return '';

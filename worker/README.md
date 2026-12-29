@@ -466,7 +466,8 @@ held per address and 5,000 in all. A held request keeps the object awake, so qui
 
 Cost: while anyone is connected, the hub wakes on an alarm about every 2s, which
 is up to ~43k alarms a day, a row written each, and close to continuous Durable Object duration. A run sets the
-next alarm once, as it ends (one held up past 3s sets it early as well). That
+next alarm once, as it ends (one held up past 3s sets it early as well). The hourly cron sets a lost one again
+while sockets are subscribed. The total
 fits the free plan's daily limits but not with much room; watch the Durable
 Objects usage graph after deploying. `/matches/list` adds a call to the hub whenever a match shows a
 break or stumps: about one every 20s in each Cloudflare location, plus one each time a score moves under it.

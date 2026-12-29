@@ -42,6 +42,8 @@ import { READ_DEADLINE_MS, readUpstreamJson } from './upstream';
 const PROTOCOL = 1;
 /** Where the Worker asks for the decoded list. Not reachable from outside: only `/live` is passed on. */
 export const HUB_LIST_URL = 'https://hub/list';
+/** The hourly check that an alarm is still set (src/index.ts). */
+export const HUB_KICK_URL = 'https://hub/kick';
 /** The reader's address on a long poll, set by the Worker (src/index.ts), never by the caller. */
 export const POLL_ADDRESS_HEADER = 'x-hub-address';
 // How long the hub trusts its copy of which matches exist before asking again.
@@ -177,6 +179,10 @@ export class LiveHub extends DurableObject<unknown> {
 
   async fetch(request: Request): Promise<Response> {
     if (request.url === HUB_LIST_URL) return this.answerList();
+    if (request.url === HUB_KICK_URL) {
+      await this.restart();
+      return new Response(null, { status: 204 });
+    }
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return this.poll(request);
     }
@@ -389,11 +395,23 @@ export class LiveHub extends DurableObject<unknown> {
     }
   }
 
-  async alarm(): Promise<void> {
+  private wantedTopics(): Set<string> {
     const wanted = new Set<string>();
     for (const ws of this.ctx.getWebSockets()) {
       for (const t of (ws.deserializeAttachment() as Attachment | null)?.topics ?? []) wanted.add(t);
     }
+    return wanted;
+  }
+
+  /** Storage refusing `setAlarm` for long enough ends the chain, and sockets already open never start it again. */
+  private async restart(): Promise<void> {
+    if (this.running || !this.wantedTopics().size) return;
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || current < Date.now() - 1_000) await this.ctx.storage.setAlarm(Date.now());
+  }
+
+  async alarm(): Promise<void> {
+    const wanted = this.wantedTopics();
     const now = Date.now();
     for (const [topic, state] of this.topics) {
       if (!wanted.has(topic) && state.leasedUntil <= now) this.topics.delete(topic);

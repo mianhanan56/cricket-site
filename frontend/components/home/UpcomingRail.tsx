@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Match } from '@/types';
 import { formatInZone, readerZone, SERVER_ZONE } from '@/lib/datetime';
 import { matchStateOf } from '@/lib/matchState';
-import { dayKeyIn } from '@/lib/fixtureDays';
+import { addDays, dayKeyIn } from '@/lib/fixtureDays';
 import TeamBadge from '../ui/TeamBadge';
 import Countdown from '../live/Countdown';
 import StateChip from '../live/StateChip';
@@ -40,7 +40,7 @@ export default function UpcomingRail({
   // Read every render and passed to the memo, so the headings move on at midnight even when the list doesn't.
   const now = new Date();
   const today = dayKeyIn(now, zone);
-  const tomorrow = dayKeyIn(new Date(now.getTime() + 86_400_000), zone);
+  const tomorrow = addDays(today, 1);
 
   const days = useMemo(() => {
     const list = [...matches]

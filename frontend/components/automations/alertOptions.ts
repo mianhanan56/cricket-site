@@ -23,20 +23,9 @@ export const SCOPE_LABEL: Record<ScopeKind, string> = {
   PLAYER: 'Player',
 };
 
-const PRESET_LABELS: Array<[TriggerKind, string]> = [
-  ['MATCH_START', 'Match starts'],
-  ['WICKET', 'Wicket falls'],
-  ['FIFTY', 'Player scores 50'],
-  ['HUNDRED', 'Player scores 100'],
-  ['SIX', 'Six'],
-  ['FOUR', 'Four'],
-  ['CLOSE_CHASE', 'Close chase'],
-  ['STOPPAGE', 'Play stops'],
-  ['RESULT', 'Match finishes'],
-];
+const PRESET_ORDER: TriggerKind[] = ['MATCH_START', 'WICKET', 'FIFTY', 'HUNDRED', 'SIX', 'FOUR', 'CLOSE_CHASE', 'STOPPAGE', 'RESULT'];
 
 // Only moments the engine can actually detect today.
-export const PRESETS = PRESET_LABELS.filter(([kind]) => triggerSpec(kind).available).map(([trigger, label]) => ({
-  trigger,
-  label,
-}));
+export const PRESETS = PRESET_ORDER.map(triggerSpec)
+  .filter((t) => t.available)
+  .map(({ kind, label }) => ({ trigger: kind, label }));
