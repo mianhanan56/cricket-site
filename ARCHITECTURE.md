@@ -494,6 +494,8 @@ players and the reader's own alerts need a ball feed and stay tab-open). `PushSy
 change and once a day; muting, unfollowing everything or switching off deletes it on the Worker. `pc.push` holds the
 switch, what the Worker last accepted, and addresses it hasn't confirmed deleting; whatever failed is retried. The Worker side is worker/README › Push alerts. Event keys are the engine's
 own, used as notification tags, and `pushSends` stops an open tab raising what the Worker has accepted to send.
+A sign-up needs the service worker, which on a first visit installs only after the whole app is saved: `workerReady`
+waits up to 2 minutes while that is under way, and 10 s when nothing is.
 `frontend/worker/index.ts` is compiled into the service worker by next-pwa (none under `next dev`); it shows the
 alert, opens its page and passes on an address the browser swaps. System notifications from an open tab go through
 the service worker too, because Android refuses `new Notification`. iPhone and iPad allow push only from the Home

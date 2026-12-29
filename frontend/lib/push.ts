@@ -80,6 +80,9 @@ export function pushSends({ sent }: Pick<PushRecord, 'sent'>, trigger: TriggerKi
 const API = '/api/worker/push';
 const TIMEOUT_MS = 15_000;
 const READY_MS = 10_000;
+// A first visit saves the whole app before its service worker runs: about a minute on slow 3G.
+const INSTALL_MS = 120_000;
+const STEP_MS = 1_000;
 // Sent again this often even if nothing changed, in case the Worker dropped a quiet address.
 const RENEW_MS = 24 * 60 * 60_000;
 
@@ -131,12 +134,21 @@ export function sameKey(held: ArrayBuffer | null | undefined, key: string): bool
   return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
-/** The page's service worker once it is running; there is none under `next dev`. */
-function workerReady(): Promise<ServiceWorkerRegistration> {
-  return Promise.race([
-    navigator.serviceWorker.ready,
-    new Promise<never>((_, reject) => setTimeout(() => reject(new PushError('failed')), READY_MS)),
-  ]);
+/** Registered once the page has loaded, then installing until it is ready. */
+const workerComing = async () =>
+  document.readyState !== 'complete' || Boolean((await navigator.serviceWorker.getRegistration())?.installing);
+
+/** The page's service worker once it is running (none under `next dev`), or null when a newer turn is waiting to run. */
+async function workerReady(wants: PushWants): Promise<ServiceWorkerRegistration | null> {
+  let quiet = 0;
+  for (let waited = 0; waited < INSTALL_MS && quiet < READY_MS; waited += STEP_MS) {
+    const step = new Promise<null>((resolve) => setTimeout(resolve, STEP_MS, null));
+    const ready = await Promise.race([navigator.serviceWorker.ready, step]);
+    if (ready) return ready;
+    if (wants !== latest) return null;
+    quiet = (await workerComing()) ? 0 : quiet + STEP_MS;
+  }
+  throw new PushError('failed');
 }
 
 /** Ends the browser's subscription and has the Worker forget the address, now or on a later visit. */
@@ -177,7 +189,9 @@ async function subscription(manager: PushManager): Promise<PushSubscription> {
 
 /** False when the Worker has the sign-up but still holds an address given up. */
 async function register(wants: PushWants): Promise<boolean> {
-  const { pushManager } = await workerReady();
+  const reg = await workerReady(wants);
+  if (!reg) return true;
+  const { pushManager } = reg;
 
   for (const lastTry of [false, true]) {
     const sub = await subscription(pushManager);
@@ -287,8 +301,10 @@ export async function setPush(
     if (on && (await ask()) !== 'granted') return;
     pushStore.set((prev) => ({ ...prev, on }));
     await syncPush(pushWants(on, follows, prefs));
-    // PushSync may have queued a newer turn, which replaces this one.
-    await queue;
+    // PushSync may have queued newer turns, which replace this one.
+    let last;
+    do await (last = queue);
+    while (last !== queue);
     const { fault } = status;
     if (on && fault && !pushStore.get().sent) {
       // A first try that fails leaves nothing behind: its reply may be all that was lost.

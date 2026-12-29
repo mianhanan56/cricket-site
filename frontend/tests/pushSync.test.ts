@@ -1,4 +1,4 @@
-import { beforeEach, describe, it } from 'node:test';
+import { beforeEach, describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Follows } from '../lib/follows';
 
@@ -23,6 +23,9 @@ const manager = {
   },
 };
 const registration = { pushManager: manager };
+let ready: Promise<unknown>;
+let installing: object | null;
+let loading: boolean;
 Object.assign(globalThis, {
   window: Object.assign(new EventTarget(), { PushManager: class {}, localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) } }),
   Notification: class { static get permission() { return permission; } },
@@ -44,8 +47,10 @@ Object.assign(globalThis, {
 (window as unknown as { Notification: unknown }).Notification = Notification;
 Object.defineProperty(globalThis, 'navigator', {
   configurable: true,
-  value: { userAgent: 'Chrome', platform: 'Linux', maxTouchPoints: 0, serviceWorker: { ready: Promise.resolve(registration), getRegistration: async () => registration } },
+  value: { userAgent: 'Chrome', platform: 'Linux', maxTouchPoints: 0, serviceWorker: { get ready() { return ready; }, getRegistration: async () => ({ ...registration, installing }) } },
 });
+
+Object.assign(globalThis, { document: { visibilityState: 'visible', get readyState() { return loading ? 'interactive' : 'complete'; } } });
 
 const follow = (...ids: string[]) => ({ teams: ids.map((id) => ({ id, name: id, shortName: id, logo: null })), players: [], series: [] }) as unknown as Follows;
 const ON = { on: true, off: [] };
@@ -64,6 +69,9 @@ describe('signing up for push', async () => {
     reply = () => 200;
     posts = [];
     key = KEY;
+    ready = Promise.resolve(registration);
+    installing = null;
+    loading = false;
     pushStore.set({ on: false, sent: null, at: 0, drop: [] });
   });
 
@@ -76,6 +84,82 @@ describe('signing up for push', async () => {
     assert.equal(posts.length, 2, 'nothing new, nothing sent');
     await turn(false);
     assert.deepEqual([held.size, sub, pushStore.get()], [0, null, { on: false, sent: null, at: 0, drop: [] }]);
+  });
+
+  /** A press with the service worker not running yet, and a clock moved by hand. */
+  function early(t: TestContext) {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let start = () => {};
+    ready = new Promise((resolve) => (start = () => resolve(registration)));
+    let over = false;
+    const pressed = turn(true).then(() => (over = true));
+    const pass = async (seconds: number) => {
+      for (let i = 0; i < seconds; i++) {
+        await new Promise(setImmediate);
+        t.mock.timers.tick(1000);
+      }
+      await new Promise(setImmediate);
+      return over;
+    };
+    return { start, pass, pressed };
+  }
+
+  it('waits out a slow first visit: the page still loading, then its service worker installing', async (t) => {
+    loading = true;
+    const { start, pass, pressed } = early(t);
+    assert.equal(await pass(30), false);
+    [loading, installing] = [false, {}];
+    assert.equal(await pass(60), false);
+    start();
+    await pressed;
+    assert.deepEqual([[...held], pushStore.get().on, pushFault()], [[['e1', ['A']]], true, null]);
+  });
+
+  it('says so ten seconds after an install that failed, and in the end of one that never finishes', async (t) => {
+    installing = {};
+    let { pass } = early(t);
+    assert.equal(await pass(30), false);
+    installing = null;
+    assert.equal(await pass(8), false);
+    assert.equal(await pass(3), true);
+    assert.deepEqual([pushStore.get().on, pushFault(), posts], [false, 'failed', []]);
+    t.mock.timers.reset();
+
+    installing = {};
+    ({ pass } = early(t));
+    assert.equal(await pass(115), false);
+    assert.equal(await pass(6), true);
+    assert.deepEqual([pushStore.get().on, pushFault()], [false, 'failed']);
+  });
+
+  it('a newer turn ends the wait of the one before it', async (t) => {
+    const { pass } = early(t);
+    await pass(2);
+    void sync(follow('A'));
+    assert.equal(await pass(9), false);
+    assert.equal(await pass(4), true, 'one wait, not two');
+    assert.deepEqual([pushStore.get().on, pushFault()], [false, 'failed']);
+  });
+
+  it('a press stays busy through every change made during its wait, and goes back to Off', async (t) => {
+    const { pass } = early(t);
+    await pass(2);
+    void sync(follow('A'));
+    await pass(3);
+    void sync(follow('A', 'B'));
+    assert.equal(await pass(8), false);
+    assert.equal(await pass(4), true);
+    assert.deepEqual([pushStore.get().on, pushFault()], [false, 'failed']);
+  });
+
+  it('switching off does not wait for a service worker', async (t) => {
+    installing = {};
+    const { pass } = early(t);
+    await pass(5);
+    let off = false;
+    void syncPush(null).then(() => (off = true));
+    await pass(2);
+    assert.deepEqual([off, posts], [true, []]);
   });
 
   it('a first sign-up whose reply is lost leaves nothing on either side', async () => {
