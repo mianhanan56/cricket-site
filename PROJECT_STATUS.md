@@ -35,7 +35,7 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 
 ## Health
 
-- Tests: frontend 330 pass, worker 162 pass (2026-12-29; the match list's tests moved to the Worker). tsc and lint clean.
+- Tests: frontend 335 pass, worker 162 pass (2026-12-29; the match list's tests moved to the Worker). tsc and lint clean.
 - Build: production `next build` passes from an isolated copy on Next 15.5.31.
 - Deploy: frontend on Vercel (team paused 2026-11-21, lifts 2026-12-21); Worker on Cloudflare,
   deployed 2026-12-22 (records builder included); `WORKER_PROXY_SECRET` set 2026-12-23.

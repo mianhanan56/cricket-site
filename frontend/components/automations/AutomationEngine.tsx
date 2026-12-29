@@ -11,13 +11,14 @@ import {
   matchInScope,
   playerInScope,
   recordFire,
+  stoppedAt,
   triggerSpec,
   useAutomations,
   type Automation,
   type Firing,
   type ScopeContext,
 } from '@/lib/automations';
-import { claimEvent, pushNotification } from '@/lib/notifications';
+import { announcedEvents, claimEvent, pushNotification } from '@/lib/notifications';
 import { useFollows } from '@/lib/follows';
 import { followRules, isFollowRule, useFollowAlerts } from '@/lib/followAlerts';
 import { pushSends, pushStore } from '@/lib/push';
@@ -108,12 +109,12 @@ function Runner({ rules, background }: { rules: Automation[]; background: boolea
   ctxRef.current = ctx;
 
   // One event, one notification: two alerts that both cover a wicket still send it once.
-  const deliver = (firing: Firing & { player?: string }, m: Match) => {
+  const deliver = (firing: Firing, m: Match) => {
     const matched = rulesRef.current.filter(
       (rule) =>
         rule.triggers.includes(firing.trigger) &&
         matchInScope(rule.scope, m, ctxRef.current) &&
-        playerInScope(rule.scope, firing.player)
+        playerInScope(rule.scope, firing)
     );
     if (!matched.length || !claimEvent(`event:${firing.key}`)) return;
     matched.forEach((rule) => !isFollowRule(rule.id) && recordFire(rule.id));
@@ -140,7 +141,7 @@ function Runner({ rules, background }: { rules: Automation[]; background: boolea
     }
     if (prev.current && now - prev.current.at < STALE_GAP_MS) {
       const byId = new Map(matches.map((m) => [m.id, m]));
-      for (const f of listFirings(prev.current.matches, matches)) {
+      for (const f of listFirings(prev.current.matches, matches, stoppedAt(announcedEvents()))) {
         const m = byId.get(f.matchId);
         if (m) deliver(f, m);
       }
@@ -180,7 +181,7 @@ function FeedWatcher({
   background,
 }: {
   match: Match;
-  onFire: (f: Firing & { player?: string }, m: Match) => void;
+  onFire: (f: Firing, m: Match) => void;
   background: boolean;
 }) {
   const matchRef = useRef(match);

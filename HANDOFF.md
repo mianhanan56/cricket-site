@@ -35,8 +35,8 @@ the data source "the upstream" — never name it (user rule); only `worker/src` 
   site (worker/README › Push alerts). The switch stays hidden until the Worker has the key.
 - Security pass (2026-12-29) is built, not deployed: `npm install` in `frontend/` first (Next 15.5.31 and patched
   packages), then Worker before site as always.
-- Match list decoded in the Worker (2026-12-29, step 1 of moving match logic to the server) is pushed; the user deploys the Worker.
-  The site needs that Worker: without `/matches/list` Home is empty and match pages error.
+- Match list decoded in the Worker (2026-12-29, step 1 of moving match logic to the server) is live, Worker and site.
+  Alert and live-list fixes after it (2026-12-29) are site only, pushed.
 - Redesign: home and match centre have had their layout pass; next pages are the user's pick
   (series, fixtures, rankings, teams, players).
 

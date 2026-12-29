@@ -48,7 +48,7 @@ describe('inningsInProgress', () => {
 describe('feed events carry their innings', () => {
   it('tags milestone, review and innings-end rows', () => {
     const { events } = feedFromRows([
-      { type: 'pm', id: 1_700_000_000_000, inning: 0, overIndex: 9, name: 'X', text: 'Fifty' },
+      { type: 'pm', id: 1_700_000_000_000, inning: 0, overIndex: 9, name: 'X', playerKey: '^P1', text: 'Fifty' },
       { type: 'ic2', id: 1_700_000_100_000, inning: 0, overIndex: 19, text: 'Innings over' },
       { type: 'rc', id: 1_700_000_200_000, inning: 1, overIndex: 3, text: 'Not out' },
     ]);
@@ -60,6 +60,7 @@ describe('feed events carry their innings', () => {
         ['REVIEW', 1],
       ]
     );
+    assert.deepEqual(events.map((e) => e.playerId), ['P1', undefined, undefined]);
   });
 });
 

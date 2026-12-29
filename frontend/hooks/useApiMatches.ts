@@ -30,10 +30,13 @@ import { DEFAULT_BALLS_PER_OVER } from '@/lib/overs';
 import {
   applyMatchesFrame,
   mergeFeedItems,
+  keepMoved,
+  noteMoved,
   reuseUnchanged,
   sameItems,
   type FrameVerdict,
   type LiveFrame,
+  type MovedAt,
 } from '@/lib/live/frames';
 import { isTopicLive, onLiveChange, onLiveResync, subscribeLive } from '@/lib/live/socket';
 
@@ -147,6 +150,7 @@ const channel = {
   visibilityBound: false,
   /** The last list body, poll's or socket's — the base socket diffs apply to. */
   list: null as ApiMatchList | null,
+  moved: new Map() as MovedAt,
   lastPollAt: 0,
   entryTimer: null as ReturnType<typeof setTimeout> | null,
   unsubscribeLive: null as (() => void) | null,
@@ -191,7 +195,8 @@ async function poll(): Promise<void> {
   channel.abort?.abort();
   const controller = new AbortController();
   channel.abort = controller;
-  channel.lastPollAt = Date.now();
+  const askedAt = Date.now();
+  channel.lastPollAt = askedAt;
   channel.inFlight = true;
   if (channel.state.error) emit({ isRefreshing: true });
 
@@ -201,7 +206,9 @@ async function poll(): Promise<void> {
 
     channel.failures = 0;
     channel.inFlight = false;
-    land(list, { isRefreshing: false });
+    // Once the hub can't read the list, its last frames are the older copy.
+    const kept = isTopicLive(LIST_TOPIC) ? keepMoved(list, channel.list, channel.moved, askedAt) : list;
+    land(kept, { isRefreshing: false });
     schedule(wantedInterval() ?? interval);
   } catch (err) {
     if (controller.signal.aborted) return;
@@ -236,7 +243,9 @@ function onMatchesFrame(frame: LiveFrame, verdict: FrameVerdict) {
   const list = applyMatchesFrame(channel.list, frame);
   // A diff with nothing to apply it to, or after a missed one: the API has the whole list.
   if (!list || verdict === 'gap') refreshMatches();
-  if (list) land(list);
+  if (!list) return;
+  noteMoved(channel.moved, channel.list, frame, verdict, Date.now());
+  land(list);
 }
 
 /** Poll now if the data is older than the wanted interval, else when it will be. */
@@ -263,6 +272,8 @@ function bindVisibility() {
   // Nothing proves a hidden tab got every frame, so coming back reconciles with the API.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !channel.subscribers.size) return;
+    // The socket may have died unseen, so its last frames no longer outrank the API.
+    channel.moved.clear();
     channel.failures = 0;
     clearTimer();
     void poll();

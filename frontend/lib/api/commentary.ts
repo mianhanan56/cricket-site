@@ -235,6 +235,7 @@ function toMatchEvent(f: ApiBallFeed): MatchEvent | null {
   const over = f.overIndex !== undefined && f.overIndex >= 0 ? f.overIndex + 1 : null;
   let text = plainText(f.text);
   let wicket: WicketRef | undefined;
+  let playerId: string | null | undefined;
 
   if (spec.kind === 'WICKET' && f.name) {
     // One short line per wicket; the team score is added from the scorecard by `keyMoments`.
@@ -249,6 +250,7 @@ function toMatchEvent(f: ApiBallFeed): MatchEvent | null {
     };
   } else if (spec.kind === 'MILESTONE' && f.name) {
     text = `${f.name} — ${text}`;
+    playerId = cleanKey(f.playerKey) || null;
   }
 
   if (!text) return null;
@@ -262,6 +264,7 @@ function toMatchEvent(f: ApiBallFeed): MatchEvent | null {
     inning: f.inning ?? null,
     timestamp: f.id ? new Date(f.id).toISOString() : undefined,
     ...(wicket ? { wicket } : {}),
+    ...(playerId ? { playerId } : {}),
   };
 }
 

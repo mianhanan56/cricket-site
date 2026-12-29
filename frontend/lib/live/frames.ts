@@ -71,6 +71,38 @@ export function applyMatchesFrame<T>(raw: Record<string, T> | null, frame: LiveF
   return next;
 }
 
+/** When a frame last moved each match, by id; a removed one counts. */
+export type MovedAt = Map<string, number>;
+
+/** `held` is the list before the frame. After a missed frame, only what this one carries is known to be new. */
+export function noteMoved(moved: MovedAt, held: object | null, frame: LiveFrame, verdict: FrameVerdict, now: number): void {
+  if (verdict === 'gap') moved.clear();
+  const ids =
+    frame.type === 'matches:snapshot'
+      ? [...Object.keys(frame.data ?? {}), ...Object.keys(held ?? {})]
+      : [...Object.keys(frame.changed ?? {}), ...(frame.removed ?? [])];
+  for (const id of ids) moved.set(id, now);
+}
+
+/** The Worker may answer a poll with a copy this old: 15s for the list, over a break judged 20s before. */
+const POLL_LAG_MS = 40_000;
+
+/** A polled list, with the matches frames moved since its copy could have been made left as `held` has them. */
+export function keepMoved<T>(
+  polled: Record<string, T>,
+  held: Record<string, T> | null,
+  moved: MovedAt,
+  askedAt: number
+): Record<string, T> {
+  const out = { ...polled };
+  for (const [id, at] of moved) {
+    if (at < askedAt - POLL_LAG_MS) moved.delete(id);
+    else if (held && Object.hasOwn(held, id)) out[id] = held[id];
+    else delete out[id];
+  }
+  return out;
+}
+
 /**
  * Feed items from two sources as one list, newest first, capped.
  *

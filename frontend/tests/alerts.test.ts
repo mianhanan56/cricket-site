@@ -146,10 +146,10 @@ describe('alerts with several teams, series, matches or players', () => {
 
   it('fires a player alert for any of its players', () => {
     const scope: AutomationScope = { kind: 'PLAYER', picks: [{ id: '1', name: 'Babar Azam' }, { id: '2', name: 'Virat Kohli' }] };
-    assert.ok(playerInScope(scope, 'V Kohli Virat'));
-    assert.ok(playerInScope(scope, 'Babar Azam'));
-    assert.ok(!playerInScope(scope, 'Joe Root'));
-    assert.ok(playerInScope({ kind: 'TEAM', picks: pick('IND') }, 'Joe Root'));
+    assert.ok(playerInScope(scope, { player: 'V Kohli Virat' }));
+    assert.ok(playerInScope(scope, { player: 'Babar Azam' }));
+    assert.ok(!playerInScope(scope, { player: 'Joe Root' }));
+    assert.ok(playerInScope({ kind: 'TEAM', picks: pick('IND') }, { player: 'Joe Root' }));
   });
 
   it('names up to three picks, then counts the rest', () => {

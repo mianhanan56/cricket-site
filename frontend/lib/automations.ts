@@ -5,7 +5,9 @@ import type { PulseBall } from './pulse';
 import { createPersisted, isRecord, newId } from './persisted';
 import { isChaseTight, liveEquation } from './telemetry';
 import { formatTeamScore, inningsFor } from './innings';
+import { isStartDelay } from './api/notes';
 import { matchStateOf } from './matchState';
+import { DEFAULT_BALLS_PER_OVER, ballsFrom } from './overs';
 import type { NotificationKind } from './notifications';
 
 // ---------------------------------------------------------------- Model
@@ -269,8 +271,10 @@ export function matchInScope(scope: AutomationScope, m: Match, ctx: ScopeContext
 }
 
 /** A player alert fires for any of its players; every other alert for whoever scored. */
-export const playerInScope = (scope: AutomationScope, feedName: string | undefined) =>
-  scope.kind !== 'PLAYER' || picksOf(scope).some((p) => playerMatches(p.name, feedName));
+export const playerInScope = (scope: AutomationScope, who: { player?: string; playerId?: string | null }) =>
+  scope.kind !== 'PLAYER' ||
+  // An alert saved before ids were kept holds the name as its id.
+  picksOf(scope).some((p) => (who.playerId && p.id !== p.name ? p.id === who.playerId : surnameMatches(p.name, who.player)));
 
 export interface Firing {
   key: string;
@@ -279,6 +283,9 @@ export interface Firing {
   title: string;
   body: string;
   href: string;
+  /** Whose moment it is, on a milestone. */
+  player?: string;
+  playerId?: string | null;
 }
 
 const fixture = (m: Match) => `${m.homeTeam.shortName} vs ${m.awayTeam.shortName}`;
@@ -294,8 +301,21 @@ function scoreLine(m: Match): string {
     .join(' · ');
 }
 
+/** Balls bowled in a match when each delay it has had was last announced. */
+export type StoppedAt = Map<string, number>;
+
+/** Read back from the events already announced, so a reload or another tab doesn't repeat one. */
+export function stoppedAt(announced: string[]): StoppedAt {
+  const out: StoppedAt = new Map();
+  for (const key of announced) {
+    const [, stop, balls] = /(stop:.+):b(\d+)$/.exec(key) ?? [];
+    if (stop) out.set(stop, Math.max(Number(balls), out.get(stop) ?? 0));
+  }
+  return out;
+}
+
 /** Events visible from two consecutive match-list snapshots. */
-export function listFirings(prev: Match[], next: Match[]): Firing[] {
+export function listFirings(prev: Match[], next: Match[], stopped: StoppedAt = new Map()): Firing[] {
   const before = new Map(prev.map((m) => [m.id, m]));
   const out: Firing[] = [];
 
@@ -347,9 +367,16 @@ export function listFirings(prev: Match[], next: Match[]): Firing[] {
       const stateNow = matchStateOf(m);
       const stateThen = matchStateOf(was);
       const stoppage = ['interval', 'transition', 'dormant', 'weather', 'hold'];
-      if (stoppage.includes(stateNow.family) && stateNow.key !== stateThen.key) {
+      const perOver = m.ballsPerOver || DEFAULT_BALLS_PER_OVER;
+      const balls = (m.scorecard?.innings ?? []).reduce((n, i) => n + ballsFrom(i.overs, perOver), 0);
+      const stop = `stop:${m.id}:${stateNow.key}:${m.day ?? 1}`;
+      // Rain can stop play twice in a day; breaks are announced once. The label drops out for a while when
+      // the last ball lands late, so a new delay is one with an over bowled since.
+      const repeats = (stateNow.family === 'weather' || stateNow.family === 'hold') && !(m.note && isStartDelay(m.note));
+      const anew = balls - (stopped.get(stop) ?? -perOver) >= perOver;
+      if (stoppage.includes(stateNow.family) && stateNow.key !== stateThen.key && (!repeats || anew)) {
         out.push({
-          key: `stop:${m.id}:${stateNow.key}:${m.day ?? 1}`,
+          key: repeats ? `${stop}:b${balls}` : stop,
           trigger: 'STOPPAGE',
           matchId: m.id,
           href,
@@ -370,8 +397,8 @@ export function feedFirings(
   events: MatchEvent[],
   seenBalls: Set<string>,
   seenEvents: Set<string>
-): Array<Firing & { player?: string }> {
-  const out: Array<Firing & { player?: string }> = [];
+): Firing[] {
+  const out: Firing[] = [];
   const href = `/matches/${m.id}`;
 
   for (const b of balls) {
@@ -406,6 +433,7 @@ export function feedFirings(
       matchId: m.id,
       href,
       player,
+      playerId: e.playerId,
       title: `${player} reaches ${runs}`,
       body: fixture(m),
     });
@@ -414,12 +442,10 @@ export function feedFirings(
   return out;
 }
 
-/** Loose name match for player-scoped rules: every word of the rule's name in the feed's. */
-export function playerMatches(ruleName: string | undefined, feedName: string | undefined): boolean {
+/** For alerts saved before player ids were kept: the surname is all the two spellings share for sure. */
+function surnameMatches(ruleName: string | undefined, feedName: string | undefined): boolean {
   if (!ruleName || !feedName) return false;
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
-  const feed = norm(feedName);
-  const rule = norm(ruleName);
-  const surname = rule[rule.length - 1];
-  return Boolean(surname) && feed.includes(surname);
+  const surname = norm(ruleName).at(-1);
+  return Boolean(surname) && norm(feedName).includes(surname!);
 }

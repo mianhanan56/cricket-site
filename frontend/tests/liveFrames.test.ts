@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { acceptFrame, applyMatchesFrame, isLiveFrame, mergeFeedItems, type LiveFrame, type SeqBook } from '../lib/live/frames';
+import { acceptFrame, applyMatchesFrame, isLiveFrame, keepMoved, mergeFeedItems, noteMoved, type LiveFrame, type MovedAt, type SeqBook } from '../lib/live/frames';
 
 const frame = (type: string, seq: number, extra: Partial<LiveFrame> = {}): LiveFrame => ({
   type,
@@ -9,6 +9,33 @@ const frame = (type: string, seq: number, extra: Partial<LiveFrame> = {}): LiveF
   seq,
   ts: 0,
   ...extra,
+});
+
+describe('a poll landing beside the socket', () => {
+  const T = 1_000_000;
+  const held = { M1: 'lunch', M2: 'old', NEW: 'new' };
+  const polled = { M1: 'before lunch', M2: 'polled', GONE: 'gone' };
+  const change = frame('matches:update', 2, { changed: { M1: 'lunch', NEW: 'new' }, removed: ['GONE'] });
+
+  it('does not take back what a frame just changed, added or removed', () => {
+    const moved: MovedAt = new Map();
+    noteMoved(moved, null, change, 'apply', T);
+    assert.deepEqual(keepMoved(polled, held, moved, T + 5_000), { M1: 'lunch', M2: 'polled', NEW: 'new' });
+    assert.deepEqual(keepMoved(polled, held, moved, T + 41_000), polled);
+    assert.equal(moved.size, 0);
+  });
+
+  it('is believed about everything a missed frame may have changed', () => {
+    const moved: MovedAt = new Map([['M2', T]]);
+    noteMoved(moved, null, change, 'gap', T);
+    assert.equal(keepMoved(polled, held, moved, T).M2, 'polled');
+  });
+
+  it('gives way to a whole list from the socket', () => {
+    const moved: MovedAt = new Map();
+    noteMoved(moved, { ...held, GONE: 'gone' }, frame('matches:snapshot', 3, { data: held }), 'apply', T);
+    assert.deepEqual(keepMoved(polled, held, moved, T - 1_000), held);
+  });
 });
 
 describe('live frame ordering', () => {

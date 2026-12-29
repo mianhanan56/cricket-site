@@ -243,6 +243,8 @@ export interface MatchEvent {
   timestamp?: string;
   /** A wicket card's own fields, for matching it to the scorecard's fall of wickets. */
   wicket?: WicketRef;
+  /** Whose milestone it is. */
+  playerId?: string | null;
 }
 
 /** A span of commentary text, decoded from the upstream's markup so nothing is rendered as HTML. */
