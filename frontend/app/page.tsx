@@ -1,5 +1,5 @@
 import type { Match } from '@/types';
-import { getApiMatchFeed, getApiMatchListSeeded, getApiScorecardSeeded } from '../lib/api';
+import { getApiMatchFeed, getApiMatchList, getApiScorecardSeeded } from '../lib/api';
 import { rankLive } from '../lib/featured';
 import { isLiveNow } from '../lib/matchState';
 import { HOME_DESCRIPTION, HOME_TITLE, pageMeta } from '../lib/seo';
@@ -28,16 +28,13 @@ async function heroSeed(matches: Match[]): Promise<HeroSeed | null> {
 
 export default async function HomePage() {
   // The first match list comes with the page so crawlers see the matches and their links.
-  const { matches: initialMatches, names } = await getApiMatchListSeeded({ revalidate }).catch(() => ({
-    matches: [],
-    names: {},
-  }));
+  const initialMatches = await getApiMatchList({ revalidate }).catch(() => []);
   const hero = await heroSeed(initialMatches);
 
   return (
     <div className={styles.page}>
       <h1 className={styles.title}>Live cricket scores, fixtures and results</h1>
-      <HomeMatches initialMatches={initialMatches} initialNames={names} initialHero={hero} />
+      <HomeMatches initialMatches={initialMatches} initialHero={hero} />
     </div>
   );
 }

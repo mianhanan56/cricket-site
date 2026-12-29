@@ -5,7 +5,7 @@ import type { ParamValue } from './routes';
 // one it has served and the upstream is asked only for keys it has never seen.
 
 const BUCKETS = ['t', 'v', 's', 'p', 'u'] as const;
-type Bucket = (typeof BUCKETS)[number];
+export type Bucket = (typeof BUCKETS)[number];
 
 export interface MapEntry {
   f_key: string;
@@ -13,6 +13,10 @@ export interface MapEntry {
 }
 
 export type Mapping = Record<Bucket, MapEntry[]>;
+
+/** Whether a body is a /mapping answer at all, rather than an error sent as a 200. */
+export const isMapping = (body: unknown): boolean =>
+  typeof body === 'object' && body !== null && BUCKETS.some((b) => Array.isArray((body as Partial<Mapping>)[b]));
 
 // Bounds memory on a long-lived isolate; a player entry is well under 100 bytes.
 const LIMIT: Record<Bucket, number> = { t: 5_000, v: 5_000, s: 5_000, p: 40_000, u: 2_000 };

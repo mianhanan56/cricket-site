@@ -1,33 +1,14 @@
-// What happened to a match between two looks at the live list, and the words for it. The status,
-// slot and follow-on rules are the site's own (frontend/lib/api/matches.ts), and event keys match
-// frontend/lib/automations.ts, so a browser shows one event once however it hears of it.
+// What happened to a match between two looks at the live list, and the words for it. Read by the
+// match list's own rules (src/matches/decode.ts); event keys match frontend/lib/automations.ts,
+// so a browser shows one event once however it hears of it.
 
+import { battingOrder, isUnplayed, parseScore, toMatchFormat, toMatchStatus, type RawMatch } from '../matches/decode';
+import type { MatchStatus, Team } from '../shared';
 import type { Moment } from './rules';
-
-/** A match as /matches/live is shaped (src/shapes/matches.ts), as far as alerts read it. */
-export interface ListMatch {
-  team1Key?: string;
-  team2Key?: string;
-  seriesKey?: string;
-  format?: string;
-  ballsPerOver?: number;
-  packedState?: number;
-  currentInnings?: number;
-  statusCode?: string;
-  statusText?: string;
-  startTime?: number | string;
-  finishTime?: unknown;
-  firstInningsScore?: string;
-  secondInningsScore?: string;
-  thirdInningsScore?: string;
-  fourthInningsScore?: string;
-}
-
-export type Status = 'UPCOMING' | 'LIVE' | 'COMPLETED';
 
 /** What the last look saw, kept per followed match. */
 export interface Seen {
-  status: Status;
+  status: MatchStatus;
   /** Most wickets seen down in each of the four score slots: a corrected score can't bring one back. */
   wickets: Array<number | null>;
   /** When the match was first seen finished with no result line yet. */
@@ -58,7 +39,7 @@ interface Innings {
   number: 1 | 2;
   runs: number;
   wickets: number;
-  overs: string;
+  overs: number;
   declared: boolean;
 }
 
@@ -72,68 +53,26 @@ const RESULT_WAIT_MS = 3 * MINUTE;
 // An innings first seen with more down than this was missing from the list, not just begun.
 const FRESH_INNINGS_WICKETS = 2;
 
-const STATUS: Status[] = ['UPCOMING', 'LIVE', 'COMPLETED'];
-const TEST_SLOT = 2;
-
-function unpack(n: number | undefined): { status: Status; test: boolean; day: number } | null {
-  if (n === undefined || !Number.isFinite(n) || n < 0) return null;
-  const cycle = Math.floor(n) % 12;
-  return { status: STATUS[Math.floor(cycle / 4)], test: cycle % 4 === TEST_SLOT, day: Math.floor(n / 12) + 1 };
-}
-
-export function statusOf(m: ListMatch): Status {
-  const state = unpack(m.packedState);
-  const scored = Boolean(m.firstInningsScore || m.secondInningsScore);
-  if (state) return state.status === 'UPCOMING' && (state.day > 1 || scored) ? 'LIVE' : state.status;
-  if (m.finishTime) return 'COMPLETED';
-  return scored ? 'LIVE' : 'UPCOMING';
-}
-
-function isTest(m: ListMatch): boolean {
-  if (m.ballsPerOver) return false;
-  const label = (m.format ?? '').toUpperCase();
-  if (label.includes('TEST')) return true;
-  if (/T10|HUN|T20|ODI|ONE DAY|LIST/.test(label)) return false;
-  return unpack(m.packedState)?.test ?? false;
-}
-
-export function startOf(m: ListMatch): number | null {
-  const ms = Number(m.startTime);
-  return Number.isFinite(ms) && ms > 0 ? ms : null;
-}
-
-function parse(raw: string | undefined): Omit<Innings, 'slot' | 'side' | 'number'> | null {
-  const text = raw?.trim() ?? '';
-  const m = /^(\d+)\/(\d+)\s*\(?\s*([\d.]+)?/.exec(text.replace(/!/g, ''));
-  if (!m) return null;
-  return { runs: Number(m[1]), wickets: Number(m[2]), overs: m[3] ?? '0', declared: text.includes('!') };
-}
+/** Sides told apart by the short names alerts use, which is how the list words a result. */
+const teamCalled = (id: string, name: string): Team => ({ id, name, shortName: name, country: name });
 
 /** The innings with a ball bowled, in batting order. */
-export function inningsOf(m: ListMatch): Innings[] {
-  const third = parse(m.thirdInningsScore);
-  const fourth = parse(m.fourthInningsScore);
-  const begun = (s: ReturnType<typeof parse>) => Boolean(s && (s.runs || s.wickets || Number(s.overs)));
-  // A follow-on puts team 2 in the third slot. The innings in play says so: 4 then 5, against 3 then 6.
-  const swap =
-    isTest(m) &&
-    Boolean(m.thirdInningsScore) &&
-    (m.currentInnings === 5 || (m.currentInnings === 4 && !begun(fourth)) || (m.currentInnings === 3 && begun(fourth)));
-  const slots: Array<[ReturnType<typeof parse>, 1 | 2, 1 | 2]> = [
-    [parse(m.firstInningsScore), 1, 1],
-    [parse(m.secondInningsScore), 2, 1],
-    [third, swap ? 2 : 1, 2],
-    [fourth, swap ? 1 : 2, 2],
-  ];
-  return slots.flatMap(([score, side, number], slot) => (score && begun(score) ? [{ ...score, slot, side, number }] : []));
+function inningsOf(m: RawMatch, names: MatchNames | null = null): Innings[] {
+  const sides: [Team, Team] | null = names && [teamCalled('1', names.team1), teamCalled('2', names.team2)];
+  return battingOrder(m, toMatchStatus(m), toMatchFormat(m), sides).flatMap(({ score, side, inningsNumber }, slot) => {
+    const read = parseScore(score, '');
+    if (!read || isUnplayed(read)) return [];
+    const { runs, wickets, overs, declared = false } = read;
+    return [{ slot, side, number: inningsNumber, runs, wickets, overs, declared }];
+  });
 }
 
 /**
  * The events since `was`, `gap` ms ago, and what to remember. A match met for the first time
  * (`was` null) is only learned: what it already shows is not news.
  */
-export function detect(id: string, m: ListMatch, was: Seen | null, now: number, gap: number): { seen: Seen; events: MatchEvent[] } {
-  const status = statusOf(m);
+export function detect(id: string, m: RawMatch, was: Seen | null, now: number, gap: number): { seen: Seen; events: MatchEvent[] } {
+  const status = toMatchStatus(m);
   const wickets = [0, 1, 2, 3].map((slot) => was?.wickets[slot] ?? null);
   const events: MatchEvent[] = [];
 
@@ -174,7 +113,7 @@ const ENDINGS: Record<string, string> = {
   x: 'No result',
 };
 
-function resultOf(m: ListMatch): string | null {
+function resultOf(m: RawMatch): string | null {
   const text = m.statusText?.trim() ?? '';
   if (text && !text.startsWith('$') && RESULT_TEXT.test(text)) return text;
   // "$x", or in older payloads a bare "x".
@@ -184,8 +123,8 @@ function resultOf(m: ListMatch): string | null {
 
 const total = (i: Innings) => (i.wickets >= 10 ? `${i.runs}` : `${i.runs}/${i.wickets}${i.declared ? 'd' : ''}`);
 
-function scoreLine(m: ListMatch, names: MatchNames): string {
-  const innings = inningsOf(m);
+function scoreLine(m: RawMatch, names: MatchNames): string {
+  const innings = inningsOf(m, names);
   return ([1, 2] as const)
     .map((side) => {
       const batted = innings.filter((i) => i.side === side).sort((a, b) => a.number - b.number);
@@ -195,7 +134,7 @@ function scoreLine(m: ListMatch, names: MatchNames): string {
     .join(' · ');
 }
 
-export function wording(event: MatchEvent, m: ListMatch, names: MatchNames): Alert {
+export function wording(event: MatchEvent, m: RawMatch, names: MatchNames): Alert {
   const fixture = `${names.team1} vs ${names.team2}`;
   if (event.moment === 'start') return { title: `${fixture} is live`, body: names.series };
   if (event.moment === 'wicket' && event.innings) {

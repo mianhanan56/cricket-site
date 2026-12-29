@@ -5,11 +5,15 @@
 // The one thing it accepts is a sign-up for push alerts (src/push).
 
 import { addressBucket } from './address';
-import { POLL_ADDRESS_HEADER } from './live';
+import { HUB_LIST_URL, POLL_ADDRESS_HEADER } from './live';
+import { decodeList, rowsOf } from './matches/decode';
+import { nameRows } from './matches/names';
+import { BreakWatch, scoreSignature } from './matches/notes';
 import { UPSTREAMS } from './upstreams';
 import { fetchUpstream, UPSTREAM_TIMEOUT_MS } from './upstream';
 import { merge, remember, splitKnown, type Mapping } from './names';
 import { SHAPE_VERSION } from './shape';
+import { isLatchProneStoppage, type Match } from './shared';
 import { SHAPES } from './shapes';
 import { parseVapid } from './push/encrypt';
 import { PUSH_ADDRESS_HEADER } from './push/hub';
@@ -64,6 +68,7 @@ const FRESH_WAIT_MS = 3_000;
 // An upstream 4xx is held this long, so asking again for a key it refuses doesn't reach it each time.
 const REFUSAL_TTL_SECONDS = 60;
 const REFUSAL_HEADER = 'x-worker-upstream-status';
+const AGE_BASIS_HEADER = 'x-worker-age-basis';
 const RETRY_AFTER_SECONDS = 10;
 
 // Upstream calls open in this isolate, by cache key: requests arriving while an entry is
@@ -117,6 +122,8 @@ export default {
     if (env.WORKER_PROXY_SECRET && !fromSite(request, env)) {
       return json({ error: 'Forbidden' }, 403, cors);
     }
+
+    if (url.pathname === '/matches/list') return serveMatchList(env, cors, ctx);
 
     const built = BUILT[url.pathname];
     if (built) return serveBuilt(url, built, env, cors, ctx);
@@ -302,57 +309,160 @@ function sameSecret(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** One upstream call through the edge cache: fresh hit, stale-while-refresh, or a single-flighted miss. */
-async function serve(
+/** Where a route's body is cached: named by the upstream call, not the caller's URL, so every origin shares one entry. */
+function cacheKeyOf(route: RouteDef, params: Record<string, ParamValue>): Request {
+  // The Cache API only stores GET, so a POST upstream is keyed by a synthetic
+  // GET URL carrying the canonical params.
+  const { path, query } = upstreamTarget(route, params);
+  const shaped = `shape=${SHAPE_VERSION}`;
+  return new Request(`${UPSTREAMS[route.base]}${path}?${query ? `${query}&` : ''}${shaped}`, { method: 'GET' });
+}
+
+const ageOf = (cached: Response): number => (Date.now() - Number(cached.headers.get(AGE_BASIS_HEADER) ?? 0)) / 1000;
+
+/** One upstream call through the edge cache. */
+function serve(
   route: RouteDef,
   params: Record<string, ParamValue>,
   cors: Headers,
   ctx: ExecutionContext
 ): Promise<Response> {
-  // Cache key is derived from the upstream call, not the caller's URL, so
-  // every origin shares one entry and client-side noise cannot fragment it.
-  // The Cache API only stores GET, so a POST upstream is keyed by a synthetic
-  // GET URL carrying the canonical params.
-  const { path, query } = upstreamTarget(route, params);
-  const shaped = `shape=${SHAPE_VERSION}`;
-  const cacheKey = new Request(`${UPSTREAMS[route.base]}${path}?${query ? `${query}&` : ''}${shaped}`, {
-    method: 'GET',
-  });
-  const cache = caches.default;
+  const cacheKey = cacheKeyOf(route, params);
+  const read = (holdRefusal: boolean) => fetchAndStore(cacheKey, route, params, ctx, holdRefusal);
+  return throughCache(cacheKey, { ttl: route.ttl, maxStale: route.maxStale?.(params) }, read, cors, ctx);
+}
 
-  const cached = await cache.match(cacheKey);
+/** Fresh hit, stale-while-refresh, or a miss. `read` must join callers that arrive together. */
+async function throughCache(
+  cacheKey: Request,
+  { ttl, maxStale = Infinity }: { ttl: number; maxStale?: number },
+  read: (holdRefusal: boolean) => Promise<FetchOutcome>,
+  cors: Headers,
+  ctx: ExecutionContext
+): Promise<Response> {
+  const cached = await caches.default.match(cacheKey);
   if (cached) {
     const refused = cached.headers.get(REFUSAL_HEADER);
     if (refused) return upstreamError(Number(refused), cors);
 
-    const basis = Number(cached.headers.get('x-worker-age-basis') ?? 0);
-    const ageSeconds = (Date.now() - basis) / 1000;
-
-    if (ageSeconds < route.ttl) {
-      return withHeaders(cached, cors, 'HIT', route.ttl);
-    }
+    const ageSeconds = ageOf(cached);
+    if (ageSeconds < ttl) return withHeaders(cached, cors, 'HIT', ttl);
 
     // Past TTL: serve it now, refresh behind the request, so a cache expiry
     // never makes a user wait on the upstream round-trip. Single-flighted, so
     // the whole readership arriving inside one expired window costs one
     // upstream call rather than one each.
     // A refusal here must not replace the body being served.
-    const refresh = fetchAndStore(cacheKey, route, params, cache, ctx, false);
+    const refresh = read(false);
     ctx.waitUntil(refresh);
-    if (ageSeconds > (route.maxStale?.(params) ?? Infinity)) {
+    if (ageSeconds > maxStale) {
       const fresh = await within(refresh, FRESH_WAIT_MS);
-      if (fresh?.ok) return withHeaders(responseFrom(fresh.body), cors, 'MISS', route.ttl);
+      if (fresh?.ok) return withHeaders(responseFrom(fresh.body), cors, 'MISS', ttl);
     }
-    return withHeaders(cached, cors, 'STALE', route.ttl);
+    return withHeaders(cached, cors, 'STALE', ttl);
   }
 
   // A cold miss is single-flighted too, and for the same reason: without it,
   // every reader arriving before the first body lands goes upstream
   // separately. Joining callers get the same outcome, upstream status included.
-  const outcome = await fetchAndStore(cacheKey, route, params, cache, ctx, true);
+  const outcome = await read(true);
   if (!outcome.ok) return upstreamError(outcome.status, cors);
 
-  return withHeaders(responseFrom(outcome.body), cors, 'MISS', route.ttl);
+  return withHeaders(responseFrom(outcome.body), cors, 'MISS', ttl);
+}
+
+const LIVE_ROUTE = matchRoute('/matches/live')!;
+const MAPPING_ROUTE = matchRoute('/mapping')!;
+
+/** The match list decoded (src/matches): what the site shows, by match id. */
+function serveMatchList(env: Env, cors: Headers, ctx: ExecutionContext): Promise<Response> {
+  const cacheKey = new Request(`https://matches.list/?shape=${SHAPE_VERSION}`, { method: 'GET' });
+  const { ttl } = LIVE_ROUTE;
+  const read = () =>
+    settled(cacheKey, '/matches/list', async () => {
+      const list = await buildMatchList(env, cors, ctx);
+      return list.ok ? { ok: true, body: put(cacheKey, list.body, ttl, ctx) } : list;
+    });
+  return throughCache(cacheKey, { ttl, maxStale: LIVE_ROUTE.maxStale?.({}) }, read, cors, ctx);
+}
+
+async function buildMatchList(env: Env, cors: Headers, ctx: ExecutionContext): Promise<FetchOutcome> {
+  const rawKey = cacheKeyOf(LIVE_ROUTE, {});
+  // A copy past its time would be stamped fresh again here, so it is read anew.
+  const cached = await caches.default.match(rawKey);
+  const refused = cached?.headers.get(REFUSAL_HEADER);
+  if (refused) return { ok: false, status: Number(refused) };
+  const raw: FetchOutcome = cached && ageOf(cached) < LIVE_ROUTE.ttl
+    ? { ok: true, body: await cached.arrayBuffer() }
+    : await fetchAndStore(rawKey, LIVE_ROUTE, {}, ctx, !cached);
+  if (!raw.ok) return raw;
+
+  const { rows, names } = await nameRows(rowsOf(parseJson(raw.body)?.value), async (keys) => {
+    const res = await serve(MAPPING_ROUTE, keys, cors, ctx);
+    if (!res.ok) throw new Error(`names ${res.status}`);
+    return (await res.json()) as Partial<Mapping>;
+  });
+  const now = Date.now();
+  const list = decodeList(rows, names, now);
+  const own = breaks.judge(list, now);
+  const watched = list.some((m) => isLatchProneStoppage(m.note)) ? await hubJudged(list, env, ctx) : null;
+  const byId: Record<string, Match> = Object.fromEntries((watched ?? own).map((m) => [m.id, m]));
+  return { ok: true, body: new TextEncoder().encode(JSON.stringify(byId)).buffer as ArrayBuffer };
+}
+
+/** This isolate's own watch, for when the hub can't be asked. */
+const breaks = new BreakWatch();
+
+// The hub counts calls against a daily allowance its alarms already use much of.
+const JUDGED_TTL_SECONDS = 20;
+// After the hub fails to answer, so a hub in trouble isn't asked on every build.
+const HUB_REST_MS = 10_000;
+let hubRestUntil = 0;
+
+/** The hub's word on one break, and the label and score it was given for. */
+interface Judged {
+  label: string;
+  score: string;
+  note: Match['note'];
+}
+
+/**
+ * The list with the hub's word on each break, since the hub is what has watched the scores under them.
+ * It stands for a while, unless a break is new since or its score has moved. Null when the hub can't say.
+ */
+async function hubJudged(list: Match[], env: Env, ctx: ExecutionContext): Promise<Match[] | null> {
+  const cacheKey = new Request(`https://matches.list/judged?shape=${SHAPE_VERSION}`, { method: 'GET' });
+  const breaking = list.filter((m) => isLatchProneStoppage(m.note));
+
+  const cached = await caches.default.match(cacheKey);
+  if (cached && ageOf(cached) < JUDGED_TTL_SECONDS) {
+    const kept = parseJson(await cached.arrayBuffer())?.value;
+    const held = new Map<string, Judged>(Array.isArray(kept) ? kept : []);
+    const stands = (m: Match) => held.get(m.id)?.label === m.note?.label && held.get(m.id)?.score === scoreSignature(m);
+    if (breaking.every(stands)) return list.map((m) => (breaking.includes(m) ? { ...m, note: held.get(m.id)!.note } : m));
+  }
+
+  if (Date.now() < hubRestUntil) return null;
+  const body = await within(hubList(env), FRESH_WAIT_MS);
+  if (!body) hubRestUntil = Date.now() + HUB_REST_MS;
+  const answer = body && (parseJson(body)?.value as Record<string, Match> | undefined);
+  // A match the hub hasn't got yet leaves its break unjudged, so this isolate's own watch does it all.
+  if (!answer || !breaking.every((m) => Object.hasOwn(answer, m.id))) return null;
+  const judged = breaking.map((m): [string, Judged] => [m.id, { label: m.note!.label, score: scoreSignature(answer[m.id]), note: answer[m.id].note }]);
+  put(cacheKey, new TextEncoder().encode(JSON.stringify(judged)).buffer as ArrayBuffer, JUDGED_TTL_SECONDS, ctx);
+  return list.map((m) => (breaking.includes(m) ? answer[m.id] : m));
+}
+
+/** The hub's own copy of the list, or null when it can't give one. */
+async function hubList(env: Env): Promise<ArrayBuffer | null> {
+  try {
+    const res = await env.LIVE_HUB.get(env.LIVE_HUB.idFromName('live')).fetch(HUB_LIST_URL);
+    if (res.ok) return await res.arrayBuffer();
+    await res.body?.cancel();
+  } catch (err) {
+    console.warn('live hub unreachable', String(err));
+  }
+  return null;
 }
 
 /** The promise's value, or null once `ms` have passed. */
@@ -405,14 +515,10 @@ function fetchAndStore(
   cacheKey: Request,
   route: RouteDef,
   params: Record<string, ParamValue>,
-  cache: Cache,
   ctx: ExecutionContext,
   holdRefusal: boolean
 ): Promise<FetchOutcome> {
-  const open = inFlight.get(cacheKey.url);
-  if (open) return open;
-
-  const work = (async (): Promise<FetchOutcome> => {
+  return settled(cacheKey, route.match, async () => {
     try {
       const fresh = await fetchUpstream(route, params);
 
@@ -420,7 +526,7 @@ function fetchAndStore(
         // The upstream's own words go to the log, never to the caller.
         const detail = await fresh.text().catch(() => '');
         console.warn('upstream error', { route: route.match, status: fresh.status, detail: detail.slice(0, 300) });
-        if (holdRefusal && isRefusal(fresh.status)) ctx.waitUntil(cache.put(cacheKey, refusal(fresh.status)));
+        if (holdRefusal && isRefusal(fresh.status)) ctx.waitUntil(caches.default.put(cacheKey, refusal(fresh.status)));
         return { ok: false, status: fresh.status };
       }
 
@@ -431,7 +537,7 @@ function fetchAndStore(
         console.warn('upstream error in body', { route: route.match, detail: new TextDecoder().decode(raw).slice(0, 300) });
         return { ok: false, status: 502 };
       }
-      return { ok: true, body: store(cacheKey, raw, parsed.value, route, cache, ctx) };
+      return { ok: true, body: store(cacheKey, raw, parsed.value, route, ctx) };
     } catch (err) {
       // status 0 is "never got a reply", which is a 502 rather than a passthrough.
       const timedOut = err instanceof Error && err.name === 'TimeoutError';
@@ -439,7 +545,18 @@ function fetchAndStore(
       console.warn('upstream unreachable', { route: route.match, detail });
       return { ok: false, status: 0 };
     }
-  })();
+  });
+}
+
+/** Runs `work` once at a time per key, and always settles: a failure or an overrun is status 0. */
+function settled(cacheKey: Request, name: string, work: () => Promise<FetchOutcome>): Promise<FetchOutcome> {
+  const open = inFlight.get(cacheKey.url);
+  if (open) return open;
+
+  const working = work().catch((err): FetchOutcome => {
+    console.warn('read failed', { route: name, detail: String(err) });
+    return { ok: false, status: 0 };
+  });
 
   // The fetch's own timeout doesn't bound every await after it (a body that never finishes
   // reading was seen on live matches, 2026-10-21), and a run that never settles keeps its key
@@ -447,11 +564,11 @@ function fetchAndStore(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<FetchOutcome>((resolve) => {
     timer = setTimeout(() => {
-      console.warn('upstream unsettled', { route: route.match });
+      console.warn('upstream unsettled', { route: name });
       resolve({ ok: false, status: 0 });
     }, RUN_DEADLINE_MS);
   });
-  const run = Promise.race([work, deadline]).finally(() => {
+  const run = Promise.race([working, deadline]).finally(() => {
     if (timer !== undefined) clearTimeout(timer);
     inFlight.delete(cacheKey.url);
   });
@@ -470,22 +587,22 @@ function store(
   raw: ArrayBuffer,
   parsed: unknown,
   route: RouteDef,
-  cache: Cache,
   ctx: ExecutionContext
 ): ArrayBuffer {
-  const ttl = route.ttl;
   // /mapping is shaped after its merge with the names held in memory (serveMapping).
   const body = route.match === '/mapping' ? raw : shapeBody(raw, parsed, SHAPES[route.match]);
+  return put(cacheKey, body, route.ttl, ctx);
+}
 
+/** Caches a body for `ttl`, and past it for the stale-on-error path. */
+function put(cacheKey: Request, body: ArrayBuffer, ttl: number, ctx: ExecutionContext): ArrayBuffer {
   const headers = new Headers({
     'Content-Type': 'application/json',
-    'x-worker-age-basis': String(Date.now()),
-    // Keep the entry alive past its TTL so the stale-on-error path has
-    // something to fall back to.
+    [AGE_BASIS_HEADER]: String(Date.now()),
     'Cache-Control': `public, max-age=${ttl + STALE_GRACE_SECONDS}`,
   });
 
-  ctx.waitUntil(cache.put(cacheKey, new Response(body, { status: 200, headers })));
+  ctx.waitUntil(caches.default.put(cacheKey, new Response(body, { status: 200, headers })));
 
   return body;
 }
@@ -515,7 +632,7 @@ function withHeaders(response: Response, cors: Headers, status: string, ttl: num
   // Whatever an older deploy cached.
   headers.set('Content-Type', 'application/json');
   headers.set('X-Worker-Cache', status);
-  headers.delete('x-worker-age-basis');
+  headers.delete(AGE_BASIS_HEADER);
   headers.set('Cache-Control', `public, max-age=${Math.min(ttl, 30)}`);
   return new Response(response.body, { status: 200, headers });
 }

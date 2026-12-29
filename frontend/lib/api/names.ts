@@ -1,9 +1,11 @@
 // Teams, venues, series, players and umpires arrive as opaque keys ("11", "BK",
 // "^1JK"). /mapping turns them into names; this module caches every answer so a
 // poll only ever asks for keys it has not seen.
-import type { Team } from '@/types';
 import { cleanVenueName } from '../venue';
 import { apiGet, type FetchOpts } from './client';
+import { cleanKey } from './refs';
+
+export { cleanKey, seriesRef, teamLogoUrl, toTeam, venueOf } from './refs';
 
 export interface ApiMapEntry {
   key: string;
@@ -93,9 +95,6 @@ function remember(kind: ApiMapKind, entry: ApiMapEntry): void {
 const inFlight = new Map<string, Promise<void>>();
 
 const flightKey = (kind: ApiMapKind, key: string): string => `${kind}:${key}`;
-
-/** The upstream prefixes some keys with "^" on the match object but not in the map. */
-export const cleanKey = (key: string | undefined): string => (key ?? '').replace(/^\^/, '');
 
 /** A key as the upstream issues them. Anything else from a URL is not worth a request (the Worker refuses it too). */
 export const isKey = (key: string): boolean => /^[A-Za-z0-9]{1,12}$/.test(key);
@@ -209,45 +208,10 @@ export function seedNames(seed: NameSeed | undefined): void {
   }
 }
 
-/** The upstream serves team badges off Akamai, keyed by the same f_key as the match. */
-const TEAM_LOGO_BASE = 'https://cricketvectors.akamaized.net/Teams';
-
 /** The upstream's illustrated player portraits, keyed by the player f_key. */
 const PLAYER_IMAGE_BASE = 'https://cricketvectors.akamaized.net/players/org';
 
-/** Crest URL for a team f_key, or null when there is no key to build one from. */
-export function teamLogoUrl(key: string | undefined): string | null {
-  const clean = cleanKey(key);
-  return clean ? `${TEAM_LOGO_BASE}/${clean}.png` : null;
-}
-
 export const playerImageUrl = (key: string) => `${PLAYER_IMAGE_BASE}/${key}.png`;
-
-/** A team from its key. An unresolved key degrades to the key itself rather than throwing. */
-export function toTeam(key: string, names: NameCache): Team {
-  const clean = cleanKey(key);
-  const entry = names.t.get(clean);
-  const name = entry?.name ?? clean;
-
-  return {
-    id: clean,
-    name,
-    shortName: entry?.shortName ?? clean,
-    country: name,
-    logo: teamLogoUrl(clean),
-  };
-}
-
-/** A series as `{ id, name }`; "Cricket" when the mapping has no name for it. */
-export function seriesRef(key: string, names: NameCache): { id: string; name: string } {
-  return { id: key, name: names.s.get(key)?.name ?? 'Cricket' };
-}
-
-/** The ground's name ("TBD" when unknown) and its key (null when there is none). */
-export function venueOf(key: string | undefined, names: NameCache): { venue: string; venueId: string | null } {
-  const id = cleanKey(key);
-  return { venue: names.v.get(id)?.name ?? 'TBD', venueId: id || null };
-}
 
 /** A player's name as the upstream prints it on a card: the third name token, or the last if shorter. */
 export function shortName(key: string | undefined, names: NameCache): string {

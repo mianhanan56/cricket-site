@@ -54,5 +54,7 @@ const KNOCKOUT_MATCHES: Record<string, string> = {
 };
 
 /** "Final", "Eliminator" — null for a plain number or an unknown code. */
-export const knockoutStage = (code: string | undefined | null): string | null =>
-  KNOCKOUT_MATCHES[code?.trim() ?? ''] ?? null;
+export const knockoutStage = (code: string | undefined | null): string | null => {
+  const key = code?.trim() ?? '';
+  return Object.hasOwn(KNOCKOUT_MATCHES, key) ? KNOCKOUT_MATCHES[key] : null;
+};

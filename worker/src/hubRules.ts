@@ -26,7 +26,10 @@ export const MAX_POLLS_PER_ADDRESS = 300;
 
 const MAX_TOPICS_PER_MESSAGE = 100;
 
-export type Kind = 'matches' | 'card' | 'feed';
+export type Kind = 'matches' | 'list' | 'card' | 'feed';
+
+/** The two topics that carry every match rather than one. */
+export const isListKind = (kind: Kind): boolean => kind === 'matches' || kind === 'list';
 
 export interface Attachment {
   topics: string[];
@@ -38,7 +41,7 @@ export interface Attachment {
 }
 
 export function parseTopic(topic: unknown): { kind: Kind; key: string } | null {
-  if (topic === 'matches') return { kind: 'matches', key: '' };
+  if (topic === 'matches' || topic === 'list') return { kind: topic, key: '' };
   if (typeof topic !== 'string') return null;
   const [kind, key, extra] = topic.split(':');
   if ((kind === 'card' || kind === 'feed') && key && extra === undefined && KEY.test(key)) return { kind, key };
@@ -65,7 +68,7 @@ export function admit(
     if (!parsed) continue;
     const name = topic as string;
     if (held.has(name) || added.includes(name)) continue;
-    if (parsed.kind !== 'matches' && !isKnown(parsed.key)) continue;
+    if (parsed.key && !isKnown(parsed.key)) continue;
     if (!hub.has(name)) {
       if (hubSize >= MAX_TOPICS) continue;
       hubSize += 1;

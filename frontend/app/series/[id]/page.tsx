@@ -2,7 +2,7 @@ import { Suspense, cache } from 'react';
 import { notFound } from 'next/navigation';
 import type { Match } from '@/types';
 import {
-  getApiMatchListSeeded,
+  getApiMatchList,
   getApiSeriesLeadersSeeded,
   getApiSeriesSchedule,
   getApiSeriesSquadTeams,
@@ -99,11 +99,9 @@ export default async function SeriesDetailPage(props: {
 }) {
   const params = await props.params;
   const searchParams = await props.searchParams;
-  // Seeded: the names behind the list and the leaders go down with the page, so the browser's
-  // first refreshes of both make no /mapping read.
-  const feedRead = getApiMatchListSeeded({ revalidate: LIVE_REVALIDATE }).catch(() => ({ matches: [] as Match[], names: {} }));
+  const feedRead = getApiMatchList({ revalidate: LIVE_REVALIDATE }).catch(() => [] as Match[]);
   let scheduleError: unknown = null;
-  const [schedule, { matches: feed, names: feedNames }, table, seeded, squadTeams] = await Promise.all([
+  const [schedule, feed, table, seeded, squadTeams] = await Promise.all([
     readSchedule(params.id).catch((err) => {
       scheduleError = err;
       return null;
@@ -111,8 +109,9 @@ export default async function SeriesDetailPage(props: {
     feedRead,
     // Empty for a bilateral tour; the standings section is then absent.
     getApiSeriesTable(params.id, { revalidate: REVALIDATE }).catch(() => []),
-    // Leaders move by the ball while one of the series' matches is in play.
-    feedRead.then(({ matches: list }) =>
+    // Leaders move by the ball while one of the series' matches is in play. Seeded: their names go
+    // down with the page, so the browser's first refresh makes no /mapping read.
+    feedRead.then((list) =>
       getApiSeriesLeadersSeeded(params.id, {
         revalidate: list.some((m) => m.series.id === params.id && m.status === 'LIVE') ? LIVE_REVALIDATE : REVALIDATE,
       }).catch(() => null)
@@ -172,7 +171,7 @@ export default async function SeriesDetailPage(props: {
   return (
     <div className={styles.page}>
       <JsonLd data={breadcrumbs([{ name: 'Series', path: '/series' }, { name: series.name, path: `/series/${series.id}` }])} />
-      <SeedNames names={[feedNames, seeded?.names]} />
+      <SeedNames names={[seeded?.names]} />
       <BackButton fallback="/series" className={styles.back} />
 
       <PageHeader

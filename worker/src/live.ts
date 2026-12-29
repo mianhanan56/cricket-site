@@ -1,6 +1,7 @@
 // One Durable Object holds every browser's live socket and polls the upstream once per
 // topic for all of them, sending each socket only what changed.
-//   matches      snapshot, then per-match diffs of /matches/live
+//   list         snapshot, then per-match diffs of the decoded match list (src/matches)
+//   matches      the same of /matches/live as sent, for pages opened before `list` existed
 //   card:<key>   the whole /match/scorecard body, when it changes
 //   feed:<key>   the newest /match/commentary page, when it changes
 // A plain GET is the long poll for readers whose network blocks sockets: the same frames,
@@ -10,9 +11,13 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { addressBucket } from './address';
+import { decodeList, rowsOf } from './matches/decode';
+import { nameRows, type ReadNames } from './matches/names';
+import { BreakWatch, type KeptWatch } from './matches/notes';
 import {
   admit,
   isIdle,
+  isListKind,
   MAX_MESSAGE_CHARS,
   MAX_POLLS,
   MAX_POLLS_PER_ADDRESS,
@@ -29,10 +34,14 @@ import {
   type Kind,
 } from './hubRules';
 import { matchRoute, readParams, type RouteDef } from './routes';
+import { isMapping, type Mapping } from './names';
+import type { Match } from './shared';
 import { SHAPES } from './shapes';
 import { READ_DEADLINE_MS, readUpstreamJson } from './upstream';
 
 const PROTOCOL = 1;
+/** Where the Worker asks for the decoded list. Not reachable from outside: only `/live` is passed on. */
+export const HUB_LIST_URL = 'https://hub/list';
 /** The reader's address on a long poll, set by the Worker (src/index.ts), never by the caller. */
 export const POLL_ADDRESS_HEADER = 'x-hub-address';
 // How long the hub trusts its copy of which matches exist before asking again.
@@ -46,6 +55,9 @@ const FAST_MS = 2_000;
 const QUIET_MS = 10_000;
 const IDLE_MS = 30_000;
 const MAX_RETRY_MS = 60_000;
+const BREAKS_KEY = 'breaks';
+// Both list topics and a GET of the list share one upstream read this recent. Under FAST_MS, so a refresh is never handed the last one's.
+const SHARED_READ_MS = 1_500;
 // The free plan allows 50 subrequests an invocation; topics past this wait for the next alarm, oldest due first.
 export const MAX_REFRESHES_PER_ALARM = 40;
 // Workers open 6 connections at once per invocation; reads past that queue while their deadline runs.
@@ -59,7 +71,7 @@ interface TopicState {
   seq: number;
   /** Last body as parsed JSON — the snapshot handed to a new subscriber. */
   body: unknown;
-  /** matches: each match's JSON by id. card/feed: the body's JSON. */
+  /** list topics: each match's JSON by id. card/feed: the body's JSON. */
   hash: Map<string, string> | string | null;
   fetchedAt: number;
   due: number;
@@ -72,9 +84,16 @@ interface TopicState {
   leasedUntil: number;
   /** The first body's seq. A long poll holding an older one needs the whole body. */
   floor: number;
-  /** matches: the seq each match last changed at, and was removed at. */
+  /** list topics: the seq each match last changed at, and was removed at. */
   changedAt: Map<string, number>;
   removedAt: Map<string, number>;
+}
+
+/** One read of the match list, as the upstream sent it. */
+interface ListRead {
+  body: unknown;
+  at: number;
+  decoded?: Promise<Record<string, Match>>;
 }
 
 interface Waiter {
@@ -104,12 +123,24 @@ function newTopic(kind: Kind, key: string): TopicState {
 }
 
 function upstreamFor(kind: Kind, key: string): { route: RouteDef; search: URLSearchParams } {
-  const path = kind === 'matches' ? '/matches/live' : kind === 'card' ? '/match/scorecard' : '/match/commentary';
+  const path = isListKind(kind) ? '/matches/live' : kind === 'card' ? '/match/scorecard' : '/match/commentary';
   const route = matchRoute(path);
   if (!route) throw new Error(`No route ${path}`);
   const search = new URLSearchParams(kind === 'card' ? { key } : kind === 'feed' ? { matchKey: key } : {});
   return { route, search };
 }
+
+// Setting an alarm is billed as a row written, so only a run held up this long sets the next one early.
+const SLOW_RUN_MS = 3_000;
+
+// Every topic waits for the alarm's slowest read, so names that hang may not take the full deadline.
+const NAMES_DEADLINE_MS = 4_000;
+
+const readNames: ReadNames = async (keys) => {
+  const body = await readUpstreamJson(matchRoute('/mapping')!, keys, NAMES_DEADLINE_MS);
+  if (!isMapping(body)) throw new Error('not a names answer');
+  return body as Partial<Mapping>;
+};
 
 function cadence(state: TopicState): number {
   if (state.failures) return Math.min(FAST_MS * 2 ** state.failures, MAX_RETRY_MS);
@@ -125,6 +156,14 @@ export class LiveHub extends DurableObject<unknown> {
   private known = new Set<string>();
   private knownAt = 0;
   private knownRead: Promise<void> | null = null;
+  private listRead: ListRead | null = null;
+  private listReading: Promise<ListRead> | null = null;
+  /** Kept in storage too: between quiet looks the runtime may drop this object from memory. */
+  private readonly breaks = new BreakWatch();
+  private breaksRead: Promise<void> | null = null;
+  private judged: { at: number; list: Record<string, Match> } | null = null;
+  /** An alarm run is under way, and will set the next one as it ends. */
+  private running = false;
   private readonly waiters = new Set<Waiter>();
   /** Topics that moved since the waiters were last answered. */
   private readonly moved = new Set<string>();
@@ -137,6 +176,7 @@ export class LiveHub extends DurableObject<unknown> {
   }
 
   async fetch(request: Request): Promise<Response> {
+    if (request.url === HUB_LIST_URL) return this.answerList();
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return this.poll(request);
     }
@@ -153,6 +193,54 @@ export class LiveHub extends DurableObject<unknown> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  private async answerList(): Promise<Response> {
+    try {
+      return Response.json(await this.decoded(await this.readList()));
+    } catch {
+      return Response.json({ error: 'Match list unavailable' }, { status: 502 });
+    }
+  }
+
+  /** The upstream's list, one call at a time however many ask. */
+  private readList(): Promise<ListRead> {
+    if (this.listRead && Date.now() - this.listRead.at < SHARED_READ_MS) return Promise.resolve(this.listRead);
+    this.listReading ??= (async () => {
+      try {
+        const { route, search } = upstreamFor('list', '');
+        const raw = await readUpstreamJson(route, readParams(route, search));
+        const read: ListRead = { body: SHAPES[route.match]?.(raw) ?? raw, at: Date.now() };
+        this.setKnown(read.body);
+        this.listRead = read;
+        return read;
+      } finally {
+        this.listReading = null;
+      }
+    })();
+    return this.listReading;
+  }
+
+  private decoded(read: ListRead): Promise<Record<string, Match>> {
+    read.decoded ??= this.decode(read).catch((err) => {
+      read.decoded = undefined;
+      throw err;
+    });
+    return read.decoded;
+  }
+
+  private async decode({ body, at }: ListRead): Promise<Record<string, Match>> {
+    const { rows, names } = await nameRows(rowsOf(body), readNames);
+    // Storage failing (the day's allowance used up) costs the watch its memory, never the scores.
+    this.breaksRead ??= this.ctx.storage.get<KeptWatch>(BREAKS_KEY).then((kept) => this.breaks.restore(kept)).catch(() => undefined);
+    await this.breaksRead;
+    // Held up by its names while a later read went by: the watch would take the older scores for play.
+    if (this.judged && at < this.judged.at) return this.judged.list;
+    const matches = this.breaks.judge(decodeList(rows, names, at), at);
+    const keep = this.breaks.toKeep();
+    if (keep) void this.ctx.storage.put(BREAKS_KEY, keep).catch(() => undefined);
+    this.judged = { at, list: Object.fromEntries(matches.map((m) => [m.id, m])) };
+    return this.judged.list;
+  }
+
   private async poll(request: Request): Promise<Response> {
     const asked = parsePoll(new URL(request.url).searchParams);
     if (!asked) return Response.json({ error: 'No valid topics' }, { status: 400 });
@@ -164,7 +252,7 @@ export class LiveHub extends DurableObject<unknown> {
     const refuse = () => Response.json({ error: 'Too many connections' }, { status: 503, headers: { 'Retry-After': '60' } });
     if (busy()) return refuse();
 
-    if ([...asked.held.keys()].some((t) => t !== 'matches')) await this.readKnown();
+    if ([...asked.held.keys()].some((t) => parseTopic(t)?.key)) await this.readKnown();
     const topics = admit([...asked.held.keys()], new Set(), this.topics, (key) => this.mayFollow(key));
     const tracked = this.track(topics);
     // Before the await: an alarm run during it drops a topic nobody holds.
@@ -212,7 +300,7 @@ export class LiveHub extends DurableObject<unknown> {
 
   /** One frame from `seq` to now, however many updates that spans. */
   private frameSince(topic: string, state: TopicState, seq: number): Record<string, unknown> {
-    if (state.kind !== 'matches' || seq < state.floor) return this.snapshotOf(topic, state);
+    if (!isListKind(state.kind) || seq < state.floor) return this.snapshotOf(topic, state);
     const body = state.body as Record<string, unknown>;
     const changed: Record<string, unknown> = {};
     for (const [id, at] of state.changedAt) if (at > seq) changed[id] = body[id];
@@ -255,7 +343,7 @@ export class LiveHub extends DurableObject<unknown> {
     if (msg?.type !== 'subscribe' && msg?.type !== 'unsubscribe') return;
     const asked: unknown[] = Array.isArray(msg.topics) ? msg.topics : [];
 
-    if (msg.type === 'subscribe' && asked.some((t) => typeof t === 'string' && t !== 'matches')) await this.readKnown();
+    if (msg.type === 'subscribe' && asked.some((t) => parseTopic(t)?.key)) await this.readKnown();
 
     // Read again: another message on this socket may have been handled during the await.
     const attachment = (ws.deserializeAttachment() as Attachment | null) ?? { topics: [] };
@@ -287,7 +375,10 @@ export class LiveHub extends DurableObject<unknown> {
       this.topics.set(topic, newTopic(kind, key));
       fetchNow = true;
     }
-    await this.armAlarm(Date.now() + (fetchNow ? 0 : FAST_MS));
+    const soon = Date.now() + FAST_MS;
+    const next = this.nextDue();
+    // No sooner than something is due, or each reader coming back in a quiet spell costs a run that reads nothing.
+    await this.armAlarm(fetchNow ? Date.now() : Number.isFinite(next) ? Math.max(soon, next) : soon);
   }
 
   async webSocketClose(ws: WebSocket, code: number): Promise<void> {
@@ -319,6 +410,10 @@ export class LiveHub extends DurableObject<unknown> {
       if (parsed && this.topics.size < MAX_TOPICS) this.topics.set(topic, newTopic(parsed.kind, parsed.key));
     }
 
+    // Due together, so one upstream read serves both.
+    const lists = [...this.topics.values()].filter((s) => isListKind(s.kind));
+    if (lists.some((s) => s.due <= now)) for (const s of lists) if (!s.failures) s.due = Math.min(s.due, now);
+
     const due = [...this.topics.entries()]
       .filter(([, s]) => s.due <= now && !s.refreshing)
       .sort(([, a], [, b]) => a.due - b.due)
@@ -327,8 +422,8 @@ export class LiveHub extends DurableObject<unknown> {
       state.refreshing = true;
       state.due = now + READ_DEADLINE_MS;
     }
-    // Armed first, so a run that dies part way still has a next one.
-    await this.armNext();
+    this.running = true;
+    const slow = setTimeout(() => void this.armNext().catch(() => undefined), SLOW_RUN_MS);
     let next = 0;
     const lane = async () => {
       while (next < due.length) {
@@ -338,12 +433,22 @@ export class LiveHub extends DurableObject<unknown> {
         });
       }
     };
-    await Promise.all(Array.from({ length: Math.min(REFRESH_WIDTH, due.length) }, lane));
-    await this.armNext();
+    try {
+      await Promise.all(Array.from({ length: Math.min(REFRESH_WIDTH, due.length) }, lane));
+    } finally {
+      clearTimeout(slow);
+      this.running = false;
+      await this.armNext();
+    }
+  }
+
+  /** Infinity with no topics. */
+  private nextDue(): number {
+    return Math.min(...[...this.topics.values()].map((s) => s.due));
   }
 
   private async armNext(): Promise<void> {
-    const next = Math.min(...[...this.topics.values()].map((s) => s.due));
+    const next = this.nextDue();
     if (Number.isFinite(next)) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1_000));
   }
 
@@ -366,14 +471,12 @@ export class LiveHub extends DurableObject<unknown> {
     }
   }
 
-  /** Refreshes `known` when it has aged out. The `matches` topic keeps it fresh for free while it runs. */
+  /** Refreshes `known` when it has aged out. A list topic keeps it fresh for free while it runs. */
   private readKnown(): Promise<void> {
     if (Date.now() - this.knownAt < KNOWN_TTL_MS) return Promise.resolve();
     this.knownRead ??= (async () => {
       try {
-        const { route, search } = upstreamFor('matches', '');
-        const raw = await readUpstreamJson(route, readParams(route, search));
-        this.setKnown(SHAPES[route.match]?.(raw) ?? raw);
+        await this.readList();
       } catch {
         // Keep the last list and look again shortly; meanwhile unknown keys are refused.
         this.knownAt = Date.now() - KNOWN_TTL_MS + KNOWN_RETRY_MS;
@@ -407,17 +510,27 @@ export class LiveHub extends DurableObject<unknown> {
   }
 
   private async armAlarm(at: number): Promise<void> {
+    // `getAlarm` answers null during a run, so everyone who joined in it would set one.
+    if (this.running) return;
     const current = await this.ctx.storage.getAlarm();
     // An overdue one can be left over from an instance that died before it ran.
     if (current === null || current > at || current < Date.now() - 1_000) await this.ctx.storage.setAlarm(at);
   }
 
+  private async bodyOf({ kind, key }: TopicState): Promise<unknown> {
+    if (isListKind(kind)) {
+      const read = await this.readList();
+      return kind === 'list' ? this.decoded(read) : read.body;
+    }
+    const { route, search } = upstreamFor(kind, key);
+    const raw = await readUpstreamJson(route, readParams(route, search));
+    return SHAPES[route.match]?.(raw) ?? raw;
+  }
+
   private async refresh(topic: string, state: TopicState): Promise<void> {
-    const { route, search } = upstreamFor(state.kind, state.key);
     let body: unknown;
     try {
-      const raw = await readUpstreamJson(route, readParams(route, search));
-      body = SHAPES[route.match]?.(raw) ?? raw;
+      body = await this.bodyOf(state);
     } catch (err) {
       if (!state.failures) console.warn('live: topic refresh failing', { topic, error: String(err) });
       state.failures += 1;
@@ -438,8 +551,7 @@ export class LiveHub extends DurableObject<unknown> {
     const first = state.body === null || state.stale;
     state.stale = false;
 
-    if (state.kind === 'matches') {
-      this.setKnown(body);
+    if (isListKind(state.kind)) {
       const entries = body && typeof body === 'object' ? Object.entries(body as Record<string, unknown>) : [];
       const next = new Map(entries.map(([id, m]) => [id, JSON.stringify(m)]));
       const prev = state.hash instanceof Map ? state.hash : new Map<string, string>();
@@ -485,7 +597,7 @@ export class LiveHub extends DurableObject<unknown> {
 
   private snapshotOf(topic: string, state: TopicState): Record<string, unknown> {
     const base = { topic, epoch: this.epoch, seq: state.seq, ts: state.fetchedAt };
-    if (state.kind === 'matches') return { type: 'matches:snapshot', ...base, data: state.body };
+    if (isListKind(state.kind)) return { type: 'matches:snapshot', ...base, data: state.body };
     return { type: `${state.kind}:update`, ...base, matchId: state.key, data: state.body };
   }
 

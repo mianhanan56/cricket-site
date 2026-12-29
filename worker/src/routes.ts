@@ -14,6 +14,7 @@
 //
 // Verify a new endpoint with ./scripts/probe.sh before adding it here.
 
+import { isMapping } from './names';
 import type { UpstreamName } from './upstreams';
 
 interface IntSpec {
@@ -177,6 +178,7 @@ export const ROUTES: RouteDef[] = [
     },
     bodyDefaults: { lc: 'en' },
     headers: { type: 'home' },
+    failed: (body) => !isMapping(body),
     note: 'Key lookup: /mapping?t=11,70&v=BK&s=1JK — comma-separated f_keys',
   },
   {

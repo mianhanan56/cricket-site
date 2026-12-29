@@ -6,10 +6,11 @@
 // An alert is marked sent before it goes: a run cut short loses a few, never repeats them.
 
 import { DurableObject } from 'cloudflare:workers';
+import { bounded, startOf, toMatchStatus, type RawMatch } from '../matches/decode';
 import { matchRoute, readParams } from '../routes';
 import { SHAPES } from '../shapes';
 import { readUpstreamJson } from '../upstream';
-import { detect, startOf, statusOf, wording, type ListMatch, type MatchNames, type Seen } from './detect';
+import { detect, wording, type MatchNames, type Seen } from './detect';
 import { encrypt, parseVapid, Vapid, type PushTarget } from './encrypt';
 import { accepted, MOMENTS, readEndpoint, readSignUp, type Moment, type Renewal, type SignUp } from './rules';
 
@@ -328,7 +329,7 @@ export class PushHub extends DurableObject<HubEnv> {
   /** Reads the live list and queues what changed in the followed matches. */
   private async look(now: number): Promise<void> {
     const run = this.readRun();
-    let list: Array<[string, ListMatch]>;
+    let list: Array<[string, RawMatch]>;
     try {
       list = readList(await readShaped('/matches/live', new URLSearchParams()));
       if (!list.length) throw new Error('an empty list');
@@ -387,7 +388,7 @@ export class PushHub extends DurableObject<HubEnv> {
     for (const id of left) this.rows('DELETE FROM matches WHERE id = ?', id);
     if (left.length) this.rows('DELETE FROM fired WHERE at < ?', now - FIRED_KEPT_MS);
 
-    const live = followed.filter(([, m]) => statusOf(m) === 'LIVE').map(([, m]) => m);
+    const live = followed.filter(([, m]) => toMatchStatus(m) === 'LIVE').map(([, m]) => m);
     const scores = fingerprint(JSON.stringify(live));
     const movedAt = scores === run.scores ? run.movedAt : now;
     const wait = pace(followed.map(([, m]) => m), now, now - movedAt);
@@ -396,9 +397,9 @@ export class PushHub extends DurableObject<HubEnv> {
   }
 
   /** Short names for each followed match, asked for once a side and then kept with the match. */
-  private async namesFor(followed: Array<[string, ListMatch]>, held: Map<string, Row>): Promise<Map<string, HeldNames>> {
+  private async namesFor(followed: Array<[string, RawMatch]>, held: Map<string, Row>): Promise<Map<string, HeldNames>> {
     const out = new Map<string, HeldNames>();
-    const missing: Array<[string, ListMatch]> = [];
+    const missing: Array<[string, RawMatch]> = [];
     for (const [id, m] of followed) {
       const names = held.get(id)?.names;
       const kept = typeof names === 'string' ? (JSON.parse(names) as HeldNames) : null;
@@ -407,7 +408,7 @@ export class PushHub extends DurableObject<HubEnv> {
     }
     if (!missing.length) return out;
 
-    const keys = (pick: (m: ListMatch) => Array<string | undefined>) =>
+    const keys = (pick: (m: RawMatch) => Array<string | undefined>) =>
       [...new Set(missing.flatMap(([, m]) => pick(m)).filter((k): k is string => Boolean(k)))].slice(0, 200).join(',');
     try {
       const search = new URLSearchParams({ t: keys((m) => [m.team1Key, m.team2Key]), s: keys((m) => [m.seriesKey]) });
@@ -557,19 +558,19 @@ const changesOn = (row: Row): [number, number] => [today(), row.day === today() 
 /** The list's own keys may carry a "^" that /mapping and the site's follows don't. */
 const bare = (key: unknown): string => (typeof key === 'string' ? key.replace(/^\^/, '') : '');
 
-function readList(body: unknown): Array<[string, ListMatch]> {
+function readList(body: unknown): Array<[string, RawMatch]> {
   if (typeof body !== 'object' || body === null) return [];
-  return Object.entries(body as Record<string, ListMatch | null>).flatMap(([id, m]): Array<[string, ListMatch]> =>
-    m && typeof m === 'object' ? [[id, { ...m, team1Key: bare(m.team1Key), team2Key: bare(m.team2Key), seriesKey: bare(m.seriesKey) }]] : []
+  return Object.entries(body as Record<string, RawMatch | null>).flatMap(([id, m]): Array<[string, RawMatch]> =>
+    m && typeof m === 'object' ? [[id, { ...bounded(m), team1Key: bare(m.team1Key), team2Key: bare(m.team2Key), seriesKey: bare(m.seriesKey) }]] : []
   );
 }
 
-function namesOf(m: ListMatch, held: HeldNames): MatchNames | null {
+function namesOf(m: RawMatch, held: HeldNames): MatchNames | null {
   const [team1, team2] = [held.teams[m.team1Key ?? ''], held.teams[m.team2Key ?? '']];
   return team1 && team2 ? { team1, team2, series: held.series } : null;
 }
 
-const keysFor = (m: ListMatch): string[] => [`t:${m.team1Key}`, `t:${m.team2Key}`, `s:${m.seriesKey}`];
+const keysFor = (m: RawMatch): string[] => [`t:${m.team1Key}`, `t:${m.team2Key}`, `s:${m.seriesKey}`];
 
 async function readShaped(path: string, search: URLSearchParams): Promise<unknown> {
   const route = matchRoute(path);
@@ -579,10 +580,10 @@ async function readShaped(path: string, search: URLSearchParams): Promise<unknow
 }
 
 /** How long until the next look: often while scores move, rarely overnight, and early for a start. */
-export function pace(followed: ListMatch[], now: number, quietFor: number): number {
+export function pace(followed: RawMatch[], now: number, quietFor: number): number {
   let wait = MAX_SLEEP_MS;
   for (const m of followed) {
-    const status = statusOf(m);
+    const status = toMatchStatus(m);
     if (status === 'LIVE') {
       wait = Math.min(wait, quietFor < 15 * MINUTE ? LIVE_MS : quietFor < 60 * MINUTE ? 2 * MINUTE : 5 * MINUTE);
     } else if (status === 'UPCOMING') {

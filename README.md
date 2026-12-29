@@ -49,10 +49,10 @@ client bundle, and a production build refuses it.
 
 | Page | Source | Freshness |
 | ---- | ------ | --------- |
-| `/` | Worker `/matches/live`, polled client-side | 15s |
-| `/fixtures` | Worker `/matches/live`, upcoming slice | ISR 300s |
-| `/matches/[id]` | Worker `/matches/live` + `/match/scorecard` + `/match/commentary` + the schedule corpus (head-to-head) | 5s, polled while live |
-| `/series/[id]` | Worker `/series/matches` + `/series/table` + `/matches/live` | ISR 300s |
+| `/` | Worker `/matches/list`, polled client-side | 15s |
+| `/fixtures` | Worker `/matches/list`, upcoming slice | ISR 300s |
+| `/matches/[id]` | Worker `/matches/list` + `/match/scorecard` + `/match/commentary` + the schedule corpus (head-to-head) | 5s, polled while live |
+| `/series/[id]` | Worker `/series/matches` + `/series/table` + `/matches/list` | ISR 300s |
 | `/teams/[key]` | Worker `/team/matches` + `/series/squads` + `/rankings` + the schedule corpus | ISR 1800s |
 | `/venues/[key]` | the schedule corpus only | ISR 1800s |
 | `/players/[id]` | Worker `/player/overview`; series performance from `/player/matches` | ISR 1h |
@@ -61,7 +61,7 @@ client bundle, and a production build refuses it.
 | `/records/…` | Worker `/records/top` + `/mapping`; "Load more" in the browser | ISR 1h |
 | `/search` | client-side over the match list + `/api/search-index` | 60s corpus cache |
 | `/teams`, `/players` | the live ICC ranking lists (`lib/directory.ts`) | ISR 1h |
-| `/insights` | Worker `/matches/live`, plus each visible live match's card and feed | 2s list · 15s per card |
+| `/insights` | Worker `/matches/list`, plus each visible live match's card and feed | 2s list · 15s per card |
 | `/automations`, `/my` | the reader's own rules and follows, in `localStorage` | — |
 | `/api/search-index` | the live ICC ranking lists — players and teams for search | ISR 1h |
 

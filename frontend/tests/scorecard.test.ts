@@ -11,7 +11,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it, mock } from 'node:test';
-import { getApiScorecard, getApiMatchFeed, resultText, toMatch } from '../lib/api';
+import { getApiScorecard, getApiMatchFeed } from '../lib/api';
 import { settleCard } from '../lib/innings';
 import { matchSituation, creaseContext } from '../lib/situation';
 import { equationSentence, liveEquation } from '../lib/telemetry';
@@ -426,152 +426,6 @@ describe('over summaries', () => {
   });
 });
 
-// --- follow-ons in the match list ---------------------------------------------
-//
-// The list's four innings scores are in batting order. Rows as /matches/live served
-// them on 2026-10-21, trimmed to the fields the innings are read from.
-
-const feedNames = (teams: Record<string, string>) =>
-  ({
-    t: new Map(Object.entries(teams).map(([k, sn]) => [k, { key: k, name: sn, shortName: sn }])),
-    v: new Map(),
-    s: new Map(),
-    p: new Map(),
-    u: new Map(),
-  }) as Parameters<typeof toMatch>[2];
-
-const sides = (m: Match) =>
-  [m.homeTeam, m.awayTeam].map((t) =>
-    (m.scorecard?.innings ?? [])
-      .filter((i) => i.teamId === t.id)
-      .map((i) => `${i.runs}/${i.wickets}${i.phase === 'CURRENT' ? '*' : ''}`)
-      .join(' & ')
-  );
-
-describe('follow-ons in the match list', () => {
-  const row = { statusCode: '', startTime: 1792310400000, venueKey: 'V', seriesKey: 'S', format: 'Test' };
-
-  it('puts a live follow-on innings on the side that followed on', () => {
-    const m = toMatch(
-      '10MR',
-      {
-        ...row,
-        packedState: 42,
-        statusCode: '$d',
-        team1Key: 'P',
-        team2Key: 'Q',
-        currentInnings: 4,
-        firstInningsScore: '!425/9(127.1',
-        secondInningsScore: '99/10(42.3',
-        thirdInningsScore: '50/1(17.0',
-        statusText: 'Tea Break',
-      },
-      feedNames({ P: 'SA', Q: 'AUS' })
-    );
-    assert.deepEqual(sides(m), ['425/9', '99/10 & 50/1*']);
-  });
-
-  it('leaves a normal fourth innings where it is', () => {
-    const m = toMatch(
-      '133Z',
-      {
-        ...row,
-        packedState: 30,
-        statusCode: '$l',
-        team1Key: '3L',
-        team2Key: '3K',
-        currentInnings: 6,
-        firstInningsScore: '!440/6(110.0',
-        secondInningsScore: '339/10(105.1',
-        thirdInningsScore: '!262/5(51.3',
-        fourthInningsScore: '30/3(15.0',
-        statusText: 'Stumps',
-      },
-      feedNames({ '3L': 'A', '3K': 'B' })
-    );
-    assert.deepEqual(sides(m), ['440/6 & 262/5', '339/10 & 30/3*']);
-  });
-
-  it('reads an innings win and drops the 0/0 nobody batted', () => {
-    const m = toMatch(
-      '146W',
-      {
-        ...row,
-        packedState: 46,
-        team1Key: 'GJ',
-        team2Key: 'H3',
-        currentInnings: 4,
-        firstInningsScore: '404/10(129.3',
-        secondInningsScore: '225/10(84.1',
-        thirdInningsScore: '143/10(58.3',
-        fourthInningsScore: '0/0(0.0',
-        statusText: 'KER won by an innings and 36 runs',
-      },
-      feedNames({ GJ: 'KER', H3: 'ODSA' })
-    );
-    assert.deepEqual(sides(m), ['404/10', '225/10 & 143/10']);
-  });
-
-  it('reads a chase after a follow-on from the result', () => {
-    const m = toMatch(
-      '1471',
-      {
-        ...row,
-        packedState: 46,
-        team1Key: 'HC',
-        team2Key: 'H0',
-        currentInnings: 5,
-        firstInningsScore: '456/10(152.5',
-        secondInningsScore: '206/10(64.5',
-        thirdInningsScore: '335/10(116.2',
-        fourthInningsScore: '86/3(16.5',
-        statusText: 'PUN won by 7 wickets',
-      },
-      feedNames({ HC: 'PUN', H0: 'CHG' })
-    );
-    assert.deepEqual(sides(m), ['456/10 & 86/3', '206/10 & 335/10']);
-  });
-
-  it('reads that chase while it is on', () => {
-    const m = toMatch(
-      '1471',
-      {
-        ...row,
-        packedState: 42,
-        team1Key: 'HC',
-        team2Key: 'H0',
-        currentInnings: 5,
-        firstInningsScore: '456/10(152.5',
-        secondInningsScore: '206/10(64.5',
-        thirdInningsScore: '335/10(116.2',
-        fourthInningsScore: '50/2(9.0',
-      },
-      feedNames({ HC: 'PUN', H0: 'CHG' })
-    );
-    assert.deepEqual(sides(m), ['456/10 & 50/2*', '206/10 & 335/10']);
-  });
-
-  it('keeps the sides alternating on a win by runs', () => {
-    const m = toMatch(
-      '14R1',
-      {
-        ...row,
-        packedState: 46,
-        team1Key: '1CJ',
-        team2Key: '1CN',
-        currentInnings: 6,
-        firstInningsScore: '201/10(71.0',
-        secondInningsScore: '250/10(63.0',
-        thirdInningsScore: '323/10(79.2',
-        fourthInningsScore: '264/10(72.5',
-        statusText: 'KHU won by 10 runs',
-      },
-      feedNames({ '1CJ': 'KHU', '1CN': 'CHT' })
-    );
-    assert.deepEqual(sides(m), ['201/10 & 323/10', '250/10 & 264/10']);
-  });
-});
-
 // --- an innings closed by mistake -----------------------------------------------
 //
 // 15P9 on 2026-12-28: closed at 149/5, then played on. The second innings stayed listed at 0/0
@@ -601,30 +455,26 @@ const MIT = {
 };
 const KA = { teamKey: '1L3', total: '0/0(0', batting: ['MXN/-', '5XS/-'] };
 
-const oneDay = (over: Partial<Parameters<typeof toMatch>[1]> = {}) =>
-  toMatch(
-    '15P9',
-    {
-      team1Key: '1L2',
-      team2Key: '1L3',
-      seriesKey: 'S',
-      venueKey: 'V',
-      format: 'List A',
-      packedState: 5,
-      currentInnings: 1,
-      firstInningsScore: '226/5(44.3',
-      secondInningsScore: '0/0(0.0',
-      startTime: 1798432200000,
-      ...over,
-    },
-    feedNames({ '1L2': 'MIT', '1L3': 'KA' })
-  );
+/** The match as the list has it: the first innings played on, no second one listed. */
+const oneDay = (innings: InningsScore[] = [listed('1L2', 'MIT', 226, 5, 44.3, 'CURRENT')]): Match => ({
+  id: '15P9',
+  homeTeam: { id: '1L2', name: 'MIT', shortName: 'MIT', country: 'MIT' },
+  awayTeam: { id: '1L3', name: 'KA', shortName: 'KA', country: 'KA' },
+  series: { id: 'S', name: 'Cricket' },
+  format: 'ODI',
+  status: 'LIVE',
+  venue: 'TBD',
+  startTime: new Date(1798432200000).toISOString(),
+  ballsPerOver: 6,
+  ballsLimit: null,
+  scorecard: { innings },
+});
+const listed = (teamId: string, teamShortName: string, runs: number, wickets: number, overs: number, phase: InningsScore['phase'], inningsNumber = 1) =>
+  ({ teamId, teamShortName, runs, wickets, overs, phase, inningsNumber }) as InningsScore;
 
 describe('an innings the upstream closed by mistake', () => {
   it('leaves no chase in the match list', () => {
-    const m = oneDay();
-    assert.deepEqual(sides(m), ['226/5*', '']);
-    assert.equal(liveEquation(m)?.target, null);
+    assert.equal(liveEquation(oneDay())?.target, null);
   });
 
   it('leaves the first innings in play on the card', async (t) => {
@@ -642,23 +492,18 @@ describe('an innings the upstream closed by mistake', () => {
   it('still opens a real chase before its first ball', async (t) => {
     t.after(() => mock.restoreAll());
     stubFetch([{ ...MIT, total: '260/5(300' }, KA]);
-    const m = oneDay({ currentInnings: 2, firstInningsScore: '260/5(50.0' });
+    const m = oneDay([listed('1L2', 'MIT', 260, 5, 50, 'COMPLETED'), listed('1L3', 'KA', 0, 0, 0, 'CURRENT')]);
     const card = settleCard(await getApiScorecard('15P9', { status: 'LIVE' }), m.scorecard?.innings);
     assert.equal(equationSentence(liveEquation(m, card)!), 'KA need 261 runs from 300 balls');
   });
 
   it('keeps forfeited innings, which are blank but played', () => {
-    const m = oneDay({
-      format: 'Test',
-      packedState: 42,
-      currentInnings: 6,
-      firstInningsScore: '!300/5(80.0',
-      secondInningsScore: '!0/0(0.0',
-      thirdInningsScore: '!0/0(0.0',
-      fourthInningsScore: '50/2(12.0',
-    });
-    const innings = m.scorecard?.innings ?? [];
-    assert.equal(innings.length, 4);
+    const innings = [
+      listed('1L2', 'MIT', 300, 5, 80, 'COMPLETED'),
+      listed('1L3', 'KA', 0, 0, 0, 'COMPLETED'),
+      listed('1L2', 'MIT', 0, 0, 0, 'COMPLETED', 2),
+      listed('1L3', 'KA', 50, 2, 12, 'CURRENT', 2),
+    ];
     assert.equal(settleCard(innings, innings), innings);
   });
 
@@ -748,19 +593,5 @@ describe('the first innings of a Test', () => {
   it('is not a lead over a side yet to bat', () => {
     const innings = [{ teamId: 'O', teamShortName: 'IND', runs: 319, wickets: 8, overs: 88, inningsNumber: 1 }];
     assert.equal(matchSituation(testMatch(), innings).margin, null);
-  });
-});
-
-describe('a finished match result line', () => {
-  it('waits out a stoppage the upstream left in place of the result', () => {
-    assert.equal(resultText('Tea Break'), null);
-    assert.equal(resultText('Stumps'), null);
-    assert.equal(resultText(''), null);
-  });
-
-  it('keeps real results, rain-affected ones too', () => {
-    assert.equal(resultText('SA won by an innings and 31 runs'), 'SA won by an innings and 31 runs');
-    assert.equal(resultText('Match abandoned due to rain'), 'Match abandoned due to rain');
-    assert.equal(resultText('Match drawn'), 'Match drawn');
   });
 });

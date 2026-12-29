@@ -50,7 +50,8 @@ cacheable and the frontend stays simple.
 
 | Worker route | Upstream | TTL | Params |
 |---|---|---|---|
-| `/matches/live` | `GET php /getLiveMatches` | 15s | — |
+| `/matches/list` | the same read, decoded and named (`src/matches`) — what the site uses | 2s | — |
+| `/matches/live` | `GET php /getLiveMatches` | 2s | — |
 | `/rankings` | `POST oc /ranking/rankingFront` | 1h | `category` 0=test 1=odi 2=t20, `gender` 0=men 1=women, `play` |
 | `/mapping` | `POST oc /mapping/getHomeMapData` | 6h | `t` teams, `v` venues, `s` series, `p` players, `u` umpires — comma-separated keys |
 | `/fixtures` | `POST stats /fixture/getFixture` | 5m | `wise` 1=date 2=series 3=team, `page` (negative = past), `gender`, `format`, `level` — see below |
@@ -108,7 +109,8 @@ The upstream answers in single-letter keys (`c1`, `t1f`, `j`). Every route renam
 to plain camelCase before the body is cached or pushed over `/live`, and drops the
 fields the frontend never reads. Values are passed on exactly as sent — packed
 strings like `"282/6(50.0"`, `^`-prefixed keys and numeric codes are still decoded
-in [`frontend/lib/api`](../frontend/lib/api).
+in [`frontend/lib/api`](../frontend/lib/api). The match list is the exception:
+[`src/matches/`](src/matches) decodes it here, and `/matches/list` answers with the site's own `Match` objects.
 
 ```
 upstream  {"b":"4","o":"6.5","c1":"Simelane to Hamza","pf":"HJ","fv":16,"tsl":"…"}
@@ -421,16 +423,17 @@ every connected socket and sends only what changed.
 
 | Topic | Source | Sent |
 | --- | --- | --- |
-| `matches` | `/matches/live` | a snapshot on subscribe, then per-match diffs (`changed`, `removed`) |
+| `list` | `/matches/live`, decoded | a snapshot on subscribe, then per-match diffs (`changed`, `removed`), in `matches:*` frames |
+| `matches` | `/matches/live` as sent, on the same read; for pages opened before `list` | the same |
 | `card:<matchKey>` | `/match/scorecard` | the whole body, when it changes |
 | `feed:<matchKey>` | `/match/commentary` (newest page) | the whole page, when it changes |
 
 ```text
-client → {"type":"subscribe","topics":["matches","card:14NE"]}
+client → {"type":"subscribe","topics":["list","card:14NE"]}
 client → {"type":"unsubscribe","topics":["card:14NE"]}
 client → {"type":"ping"}                       ← answered {"type":"pong"} without waking the object
 hub    → {"type":"hello","v":1,"epoch":"…","ts":…}
-hub    → {"type":"matches:update","topic":"matches","epoch":"…","seq":42,"prev":38,"ts":…,"changed":{…},"removed":[]}
+hub    → {"type":"matches:update","topic":"list","epoch":"…","seq":42,"prev":38,"ts":…,"changed":{…},"removed":[]}
 ```
 
 `seq` only rises, across all topics; a diff's `prev` is the seq it follows, so a
@@ -454,7 +457,7 @@ A plain GET on `/live` is the long poll, for networks that block the socket (the
 through `/api/worker/live`, so it needs the site secret like the data routes):
 
 ```text
-GET /live?epoch=<epoch>&topics=matches@42,card:14NE   ← the seq held for each topic; none = send everything
+GET /live?epoch=<epoch>&topics=list@42,card:14NE   ← the seq held for each topic; none = send everything
 {"frames":[…]}                                        ← the frames above; empty after 25s with no change
 ```
 
@@ -462,9 +465,11 @@ It answers at once when a topic is newer than the seq held, otherwise when one c
 held per address and 5,000 in all. A held request keeps the object awake, so quiet hours cost duration.
 
 Cost: while anyone is connected, the hub wakes on an alarm about every 2s, which
-is up to ~43k alarms a day and close to continuous Durable Object duration. That
+is up to ~43k alarms a day, a row written each, and close to continuous Durable Object duration. A run sets the
+next alarm once, as it ends (one held up past 3s sets it early as well). That
 fits the free plan's daily limits but not with much room; watch the Durable
-Objects usage graph after deploying.
+Objects usage graph after deploying. `/matches/list` adds a call to the hub whenever a match shows a
+break or stumps: about one every 20s in each Cloudflare location, plus one each time a score moves under it.
 
 ## Push alerts
 

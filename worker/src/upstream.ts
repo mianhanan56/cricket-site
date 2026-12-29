@@ -50,17 +50,21 @@ export function fetchUpstream(route: RouteDef, params: Record<string, ParamValue
 export const READ_DEADLINE_MS = UPSTREAM_TIMEOUT_MS + 2_000;
 
 /**
- * One upstream body as JSON, rejecting on a non-2xx or when it isn't all read by `READ_DEADLINE_MS`.
+ * One upstream body as JSON, rejecting on a non-2xx or when it isn't all read within `deadlineMs`.
  * A read past the deadline is aborted, so it doesn't keep holding one of the invocation's connections.
  */
-export function readUpstreamJson(route: RouteDef, params: Record<string, ParamValue>): Promise<unknown> {
+export function readUpstreamJson(
+  route: RouteDef,
+  params: Record<string, ParamValue>,
+  deadlineMs = READ_DEADLINE_MS
+): Promise<unknown> {
   const stop = new AbortController();
   let timer: ReturnType<typeof setTimeout> | null = null;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       stop.abort();
       reject(new Error('upstream unsettled'));
-    }, READ_DEADLINE_MS);
+    }, deadlineMs);
   });
   const read = (async () => {
     const res = await fetchUpstream(route, params, stop.signal);

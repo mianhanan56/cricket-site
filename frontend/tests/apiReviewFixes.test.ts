@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, it, mock } from 'node:test';
 import {
   attributeResult,
-  decodeMatchNote,
   getApiFixtureSchedule,
   getApiMatch,
   getApiSeriesSchedule,
@@ -10,9 +9,7 @@ import {
   getApiSeriesStatTables,
   rankTotals,
   sourceTotals,
-  toMatch,
 } from '../lib/api';
-import { pickNote } from '../lib/api/notes';
 import { headToHead } from '../lib/headToHead';
 import { oversOf } from '../lib/playerBalls';
 import type { CommentaryBall, Match, Team } from '../types';
@@ -31,15 +28,6 @@ function stubFetch(route: Route): void {
 }
 
 const team = (id: string, shortName: string, name = shortName): Team => ({ id, name, shortName, country: shortName });
-
-const feedNames = (teams: Record<string, string>) =>
-  ({
-    t: new Map(Object.entries(teams).map(([k, sn]) => [k, { key: k, name: sn, shortName: sn }])),
-    v: new Map(),
-    s: new Map(),
-    p: new Map(),
-    u: new Map(),
-  }) as Parameters<typeof toMatch>[2];
 
 describe('series stat tables in The Hundred', () => {
   it('reads a 20-ball spell as four five-ball sets', async (t) => {
@@ -124,53 +112,12 @@ describe('series stat tables on a tour', () => {
   });
 });
 
-describe('text statuses that are not stoppages', () => {
-  const raw = {
-    team1Key: 'P',
-    team2Key: 'Q',
-    seriesKey: 'S',
-    venueKey: 'V',
-    startTime: 1785542400000,
-  };
-
-  it('does not mark a toss or a session label as paused', () => {
-    for (const statusText of ['Pakistan won the toss and chose to bat', 'Day 2 - Session 1']) {
-      const note = decodeMatchNote({ ...raw, statusText });
-      assert.equal(note?.paused, false, statusText);
-    }
-    assert.equal(decodeMatchNote({ ...raw, statusText: 'Rain delay' })?.paused, true);
-  });
-
-  it('lets a derived innings break beat a toss text', () => {
-    const toss = decodeMatchNote({ ...raw, statusText: 'Pakistan won the toss and chose to bat' });
-    const derived = { label: 'Innings Break', kind: 'BREAK' as const, detail: null, paused: true, betweenInnings: true };
-    assert.equal(pickNote(toss, derived, { innings: [], format: 'T20' })?.label, 'Innings Break');
-  });
-});
-
-describe('a finished match without result text', () => {
-  const raw = {
-    team1Key: 'P',
-    team2Key: 'Q',
-    seriesKey: 'S',
-    venueKey: 'V',
-    format: 'T20',
-    startTime: 1785542400000,
-    finishTime: 1785556800000,
-  };
-
-  it('shows the coded ending, never the code', () => {
-    assert.equal(toMatch('M1', { ...raw, statusCode: '$x' }, feedNames({ P: 'PAK', Q: 'IND' })).result, 'No Result');
-    assert.equal(toMatch('M1', { ...raw, statusCode: '&aZ9' }, feedNames({ P: 'PAK', Q: 'IND' })).result, null);
-  });
-});
-
 describe('archived match lookups', () => {
   it('is null for a match the upstream refuses, and throws on an outage', async (t) => {
     t.after(() => mock.restoreAll());
     let infoStatus = 404;
     stubFetch((url) => {
-      if (url.includes('/matches/live')) return { status: 200, body: {} };
+      if (url.includes('/matches/list')) return { status: 200, body: {} };
       if (url.includes('/match/info')) return { status: infoStatus, body: {} };
       return null;
     });

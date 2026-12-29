@@ -60,7 +60,7 @@ export function acceptFrame(book: SeqBook, frame: LiveFrame): FrameVerdict {
   return verdict;
 }
 
-/** The raw /matches/live body after a snapshot or diff frame. */
+/** The match list after a snapshot or diff frame. */
 export function applyMatchesFrame<T>(raw: Record<string, T> | null, frame: LiveFrame): Record<string, T> | null {
   if (frame.type === 'matches:snapshot') {
     return frame.data && typeof frame.data === 'object' ? (frame.data as Record<string, T>) : raw;

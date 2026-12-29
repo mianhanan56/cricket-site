@@ -13,17 +13,16 @@ import type {
   SquadPlayer,
 } from '@/types';
 import {
-  clearResumedStoppages,
   feedFromRows,
   getApiMatches,
   getApiMatchFeed,
   getApiInningsFeed,
   getApiMatchInfo,
   getApiScorecard,
-  matchListFromRaw,
+  matchesOf,
   scorecardFromRaw,
 } from '@/lib/api';
-import type { ApiFeedRow, ApiMatchFeed, ApiMatchesResponse, ApiScorecardBody, StoppageWatch } from '@/lib/api';
+import type { ApiFeedRow, ApiMatchFeed, ApiMatchList, ApiScorecardBody } from '@/lib/api';
 import { settleCard } from '@/lib/innings';
 import { keepNewest, leftBehind } from '@/lib/liveScore';
 import { dedupeDeliveries, feedLag } from '@/lib/balls';
@@ -42,6 +41,9 @@ import { isTopicLive, onLiveChange, onLiveResync, subscribeLive } from '@/lib/li
 // poll stays underneath: the last resort when neither gets through, and only a rare
 // safety net when one does.
 const DEFAULT_INTERVAL_MS = 10_000;
+
+/** The hub's topic for the decoded match list. */
+const LIST_TOPIC = 'list';
 
 /**
  * Poll cadence while the socket is delivering. Missed list frames already trigger a
@@ -142,12 +144,9 @@ const channel = {
   // A poll is running. Kept off the published state so a routine poll doesn't re-render every
   // subscriber; `isRefreshing` is only published while an error shows (the retry spinner).
   inFlight: false,
-  // What each match's reported break looked like last poll — see `clearResumedStoppages`.
-  stoppages: new Map<string, StoppageWatch>(),
   visibilityBound: false,
-  /** The last /matches/live body, poll's or socket's — the base socket diffs apply to. */
-  raw: null as ApiMatchesResponse | null,
-  deriving: 0,
+  /** The last list body, poll's or socket's — the base socket diffs apply to. */
+  list: null as ApiMatchList | null,
   lastPollAt: 0,
   entryTimer: null as ReturnType<typeof setTimeout> | null,
   unsubscribeLive: null as (() => void) | null,
@@ -165,7 +164,7 @@ function wantedInterval(): number | null {
   if (!isHidden()) {
     if (!subs.length) return null;
     const fastest = Math.min(...subs.map((s) => s.interval));
-    return cadence(fastest, isTopicLive('matches'));
+    return cadence(fastest, isTopicLive(LIST_TOPIC));
   }
   const background = subs.filter((s) => s.background);
   return background.length ? Math.max(HIDDEN_INTERVAL_MS, Math.min(...background.map((s) => s.interval))) : null;
@@ -197,15 +196,12 @@ async function poll(): Promise<void> {
   if (channel.state.error) emit({ isRefreshing: true });
 
   try {
-    const raw = await getApiMatches({ signal: controller.signal });
-    const next = await matchListFromRaw(raw, { signal: controller.signal });
+    const list = await getApiMatches({ signal: controller.signal });
     if (controller.signal.aborted) return;
 
-    channel.raw = raw;
-    channel.deriving += 1;
     channel.failures = 0;
     channel.inFlight = false;
-    land(next, { isRefreshing: false });
+    land(list, { isRefreshing: false });
     schedule(wantedInterval() ?? interval);
   } catch (err) {
     if (controller.signal.aborted) return;
@@ -224,12 +220,12 @@ async function poll(): Promise<void> {
  * A fresh list from either source; one that went backwards keeps the newer copy, and an
  * unchanged match keeps its object, so most polls leave every memo keyed on it alone.
  */
-function land(next: Match[], patch: Partial<ChannelState> = {}) {
-  const landed = new Date();
+function land(list: ApiMatchList, patch: Partial<ChannelState> = {}) {
+  channel.list = list;
   const prev = channel.state.matches;
   emit({
-    matches: reuseUnchanged(prev, clearResumedStoppages(keepNewest(prev, next), channel.stoppages, landed.getTime())),
-    lastUpdated: landed,
+    matches: reuseUnchanged(prev, keepNewest(prev, matchesOf(list))),
+    lastUpdated: new Date(),
     error: null,
     settled: true,
     ...patch,
@@ -237,18 +233,10 @@ function land(next: Match[], patch: Partial<ChannelState> = {}) {
 }
 
 function onMatchesFrame(frame: LiveFrame, verdict: FrameVerdict) {
-  const raw = applyMatchesFrame(channel.raw, frame);
+  const list = applyMatchesFrame(channel.list, frame);
   // A diff with nothing to apply it to, or after a missed one: the API has the whole list.
-  if (!raw || verdict === 'gap') refreshMatches();
-  if (!raw) return;
-  channel.raw = raw;
-  const run = ++channel.deriving;
-  matchListFromRaw(raw)
-    .then((next) => {
-      // A later frame or poll already started; it lands instead.
-      if (run === channel.deriving) land(next);
-    })
-    .catch(() => undefined);
+  if (!list || verdict === 'gap') refreshMatches();
+  if (list) land(list);
 }
 
 /** Poll now if the data is older than the wanted interval, else when it will be. */
@@ -296,7 +284,7 @@ function revalidateOnEntry() {
   if (channel.entryTimer) return;
   channel.entryTimer = setTimeout(() => {
     channel.entryTimer = null;
-    if (!channel.subscribers.size || channel.inFlight || isTopicLive('matches')) return;
+    if (!channel.subscribers.size || channel.inFlight || isTopicLive(LIST_TOPIC)) return;
     if (Date.now() - channel.lastPollAt < ENTRY_DEDUPE_MS) return;
     refreshMatches();
   }, 0);
@@ -306,7 +294,7 @@ function register(intervalMs: number, background: boolean): () => void {
   const id = channel.nextId++;
   channel.subscribers.set(id, { interval: intervalMs, background });
   bindVisibility();
-  if (!channel.unsubscribeLive) channel.unsubscribeLive = subscribeLive('matches', onMatchesFrame);
+  if (!channel.unsubscribeLive) channel.unsubscribeLive = subscribeLive(LIST_TOPIC, onMatchesFrame);
   reschedule();
   revalidateOnEntry();
   return () => {
@@ -377,7 +365,7 @@ export interface UseApiMatchResult extends Omit<UseApiMatchesResult, 'matches'> 
  * Track one match by the upstream key.
  *
  * Deliberately built on the same list poll rather than a per-match endpoint:
- * `/matches/live` carries every match the upstream knows about, so the detail page
+ * `/matches/list` carries every match the upstream knows about, so the detail page
  * shares the Worker's cache entry with the home page instead of adding a second
  * upstream call per viewer.
  */

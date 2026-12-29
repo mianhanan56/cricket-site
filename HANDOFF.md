@@ -35,6 +35,8 @@ the data source "the upstream" — never name it (user rule); only `worker/src` 
   site (worker/README › Push alerts). The switch stays hidden until the Worker has the key.
 - Security pass (2026-12-29) is built, not deployed: `npm install` in `frontend/` first (Next 15.5.31 and patched
   packages), then Worker before site as always.
+- Match list decoded in the Worker (2026-12-29, step 1 of moving match logic to the server) is pushed; the user deploys the Worker.
+  The site needs that Worker: without `/matches/list` Home is empty and match pages error.
 - Redesign: home and match centre have had their layout pass; next pages are the user's pick
   (series, fixtures, rankings, teams, players).
 
@@ -76,6 +78,8 @@ cd frontend && npm run check:live               # audits today's live feed (netw
 - New pages must stay static/ISR: no server `searchParams`, `generateStaticParams() { return [] }` on
   dynamic segments, filters read after mount (`lib/urlFilters.ts`, `useQueryTabs`). Only `/series/[id]`
   and `/api/quiz` are dynamic; `/rankings` lists are static pages reached by query rewrites (ARCHITECTURE › SEO).
+- The match list is decoded in `worker/src/matches`, which imports pure rules from `frontend/lib` (`worker/src/shared.ts`):
+  after changing one of those files run the Worker's tests too, and deploy both.
 - `lib/api` is split by domain: decoders in the domain module, shared lookups in `names.ts`, export from
   `index.ts` only what callers outside need. Wrap a loader that `generateMetadata` shares in React `cache()`.
 - Polls that change nothing keep the previous objects; for a per-poll tick read `lastUpdated` from

@@ -51,6 +51,8 @@ cricket/
     ├── src/index.ts         Request handling, CORS, cache, SWR
     ├── src/routes.ts        Route allowlist: upstream, method translation, typed params, TTLs
     ├── src/hubRules.ts      Live hub limits: topic admission, socket and message ceilings
+    ├── src/matches/         The match list decoded: status, scores, notes, results, names
+    ├── src/shared.ts        The pure rules imported from `frontend/lib` rather than copied
     ├── src/push/            Push alerts: sign-up rules, change detection, encryption, the hub that sends
     ├── tests/               node:test suites for params, hub rules and the handler (`npm test`)
     ├── src/upstreams.ts     The five upstream hosts
@@ -93,7 +95,7 @@ commands inside `frontend/` or `worker/`.
   cache keys the whole key set — one new key missed it for all (~1s upstream each).
 - Upstream hosts: `oc` (oc.crickapi.com), `stats`, `content` (commentary),
   `php` (api.goscorer.com — live match list). Wrong host ⇒ "Invalid Host header".
-- Routes (TTL): `/matches/live` 2s · `/rankings` 1h · `/rankings/players` 1h · `/mapping` 6h ·
+- Routes (TTL): `/matches/list` 2s (decoded, below) · `/matches/live` 2s (as sent; for pages opened before `/matches/list`) · `/rankings` 1h · `/rankings/players` 1h · `/mapping` 6h ·
   `/fixtures` 5m · `/match/info` 5m · `/match/scorecard` 5s · `/match/commentary` 5s ·
   `/player/overview` 1m · `/player/matches` 1m · `/series/matches` 5m · `/series/table` 5m · `/series/squads` 1h ·
   `/series/overview` 30s · `/team/matches` 5m · `/records/top` 1h (GraphQL on `crickapi.com`; a 200
@@ -103,14 +105,26 @@ commands inside `frontend/` or `worker/`.
   and `worker/src/routes.ts`.
 - **Response shapes** (`src/shape.ts`, `src/shapes/*.ts`, 2026-10-28): the upstream's single-letter
   keys are renamed to camelCase (`c1` → `headline`, `t1f` → `team1Key`) and unread fields dropped,
-  before a body is cached (`store`) or pushed by the hub (`refresh`). Values are untouched — packed
-  strings and codes are still decoded in `frontend/lib/api`, whose `Api*` interfaces mirror the shapes.
+  before a body is cached (`store`) or pushed by the hub (`refresh`). Values are untouched — apart from the
+  match list, packed strings and codes are still decoded in `frontend/lib/api`, whose `Api*` interfaces mirror the shapes.
   `/mapping` is shaped after its merge with the isolate's names. The edge cache key carries
   `shape=<SHAPE_VERSION>`; bump it whenever a shape changes. Worker and frontend must ship together
   (Worker first). Team/series/venue/player keys still resolve through `/mapping`
   (`{ teams, venues, series, players, umpires }`, entries `{ key, name, shortName, … }`).
+- **Match list** (`src/matches/`, 2026-12-29): `GET /matches/list` and the hub's `list` topic carry finished `Match`
+  objects by id; the site decodes nothing of the list. Push alerts read matches by the same functions. Rules the pages
+  also need (`notes`, `attribution`, `codes`, `refs`, `overs`, `venue`) stay in `frontend/lib` and are imported through
+  `src/shared.ts`, so the Worker is built from the whole repo and those files must stay free of React and `apiGet`.
+  `BreakWatch` drops a break the scores move under. The hub's is the one that counts: kept in its storage (the runtime
+  drops an idle hub's memory), forgotten after 3 minutes without a look. The route asks the hub only when a break shows,
+  and again after 20s or once that match's label or score changes; if it can't answer in 3s the isolate's own watch does,
+  and the hub is left alone for 10s. A label played through is believed again after an hour with no score.
+  A list with no matches, or mostly unreadable, is a failure, so readers keep the last one. While names can't be
+  read, a match with an unnamed side waits, but a list short of more than a tenth is a failure too. A start time the upstream gives as a
+  countdown reads as now, in 10-minute steps, or that match would change on every read.
 - **Live hub** (`src/live.ts`, Durable Object `LiveHub`, one instance): `/live` upgrades to a
-  WebSocket. Topics `matches` (snapshot, then per-match diffs), `card:<key>`, `feed:<key>` (whole
+  WebSocket. Topics `list` (snapshot, then per-match diffs), `matches` (the same as sent, for older pages; one
+  upstream read serves both), `card:<key>`, `feed:<key>` (whole
   scorecard / newest commentary page when changed). One upstream poll per topic for all sockets:
   2s while changing, 10s/30s when quiet (a match that moves on one topic puts its card and feed back to 2s,
   `hurry`), stops with no subscribers. Frames carry `epoch` + a
@@ -118,8 +132,8 @@ commands inside `frontend/` or `worker/`.
   fetch shared with the HTTP path via `src/upstream.ts`. Limits (`src/hubRules.ts`): a `card:`/`feed:`
   topic is admitted only for a match in the current list (otherwise ignored; the page's HTTP poll
   carries on), 30 topics a socket, 400 in the hub, 100 sockets an address, 10,000 in all, and a
-  message over 4 KB or more than 40 in 10s closes the socket. The alarm re-arms before it refreshes,
-  runs at most 40 topics per alarm (most overdue first, 6 at a time), and each read has a 12s
+  message over 4 KB or more than 40 in 10s closes the socket. The alarm sets the next one once, as it ends
+  (each is billed as a row written), or after 3s if a read holds it up; it runs at most 40 topics per alarm (most overdue first, 6 at a time), and each read has a 12s
   whole-body ceiling that aborts it (`readUpstreamJson`), so one stalled body can't freeze the hub. After 2 failures in a row a topic sends
   `topic:stale`; `lib/live/socket.ts` treats it as not ready, so hooks fall back to their fast polls.
 - **Long poll** (same `/live`, plain GET, needs the site secret): `?epoch=…&topics=matches@812,card:<key>`
@@ -137,7 +151,7 @@ commands inside `frontend/` or `worker/`.
 
 | Module | Responsibility |
 | --- | --- |
-| `api/` | The data client (split by domain 2026-10-23; import everything from `@/lib/api`, whose `index.ts` re-exports the public API). Layers, no runtime import cycles: `client` (`apiGet`, `WORKER_URL`, `FetchOpts`, `isRejectedRequest`, `inWidth` — at most N calls in flight) → `names` (the only door into the name cache: `resolveKeys`; `toTeam`, `seriesRef`, `venueOf`, crest/portrait URLs) → `codes` (schedule-row status/format/Hundred codes) → domains: `matches` (list + `toMatch`), `notes` (breaks/stumps/latched stoppages), `scorecard`, `matchInfo`, `commentary` + `feedNotes`, `schedule` (series rows, archived and `fx-` matches), `series`, `fixtures`, `player`, `playerMatches`, `standings`, `leaders`, `statTables`, `squads`, `attribution`, `teams`, `rankings`. |
+| `api/` | The data client (split by domain 2026-10-23; import everything from `@/lib/api`, whose `index.ts` re-exports the public API). Layers, no runtime import cycles: `client` (`apiGet`, `WORKER_URL`, `FetchOpts`, `isRejectedRequest`, `inWidth` — at most N calls in flight) → `names` (the only door into the name cache: `resolveKeys`; `toTeam`, `seriesRef`, `venueOf`, crest/portrait URLs) → `codes` (schedule-row status/format/Hundred codes) → domains: `matches` (the list, decoded by the Worker), `notes` (is a reported break still current), `refs` (team/series/venue from a key), `scorecard`, `matchInfo`, `commentary` + `feedNotes`, `schedule` (series rows, archived and `fx-` matches), `series`, `fixtures`, `player`, `playerMatches`, `standings`, `leaders`, `statTables`, `squads`, `attribution`, `teams`, `rankings`. |
 | `headToHead.ts`, `venues.ts`, `venue.ts` | Records **derived** from the schedule corpus (`getApiFixtureRange`) — the upstream has no H2H/venue/team-results endpoint. |
 | `matchState.ts`, `liveScore.ts`, `innings.ts`, `situation.ts`, `crease.ts`, `overs.ts`, `balls.ts` | Match state machine, innings reading, one-line situation text, crease context, ball parsing. |
 | `momentum.ts`, `pulse.ts`, `telemetry.ts` | Worm graph points, live pulse readings, chase telemetry. |
@@ -157,8 +171,8 @@ Stored alerts are rebuilt field by field in `parseAutomations`; an unreadable sc
 Match-list innings (`feedInnings`): the upstream's `j/k/l/m` are the innings in batting order. The slots
 assume the sides alternate; `followedOn` swaps the last two for a follow-on — from `d`, which runs
 3 then 6 in a normal match and 4 then 5 after a follow-on; finished also from the result (won by wickets →
-batted last; lost by runs → batted last; won by an innings → batted once). The Worker's push alerts read it the
-same way (`worker/src/push/detect.ts`): change both. A 0/0 in 0 overs that `d` doesn't
+batted last; lost by runs → batted last; won by an innings → batted once). All in `worker/src/matches/decode.ts`,
+which push alerts use too. A 0/0 in 0 overs that `d` doesn't
 name as in play is an innings nobody has batted and is dropped: the upstream sends one mid-innings after
 closing an innings by mistake. The card has the same phantom; `settleCard` (`innings.ts`, applied in
 `useApiMatchExtras`) marks it not started, and `feedFromRows` drops the withdrawn `tc` row (`sh` 0);
@@ -269,7 +283,7 @@ the last topic goes). It dials straight away (the `/health` probe was removed 20
 without the hub is written off after 5 failed handshakes and retried every 2 min. Pure frame
 rules (ordering, gap detection, list diffs, feed merging) are in `lib/live/frames.ts` and tested.
 The list store and `useApiMatchExtras` apply frames through the same parsers as HTTP
-(`matchListFromRaw`, `scorecardFromRaw`, `feedFromRows`), guarded by `keepNewest` / card progress.
+(`matchesOf`, `scorecardFromRaw`, `feedFromRows`), guarded by `keepNewest` / card progress.
 Balls are merged by id, then `dedupeDeliveries` (`lib/balls.ts`) keeps one entry per delivery
 (innings/over/ball; wides and no balls also by score after) — the upstream re-publishes a ball under a new
 id. A scorecard stand is `unbroken` only while neither of its batters is out: the upstream adds the new
@@ -373,13 +387,13 @@ first, then the long poll, plain polling underneath. With a healthy topic the li
 5-minute safety net (2026-10-28, was 30s/60s: missed list frames already trigger a re-read via `gap`,
 and a reconnect resyncs); with neither they poll every 10s, and losing the
 push reschedules at once. Entry: a page that shows the list revalidates it on mount unless the
-`matches` topic is live (components mounting together share one request); `useApiMatchExtras`
+`list` topic is live (components mounting together share one request); `useApiMatchExtras`
 fetches on mount. Visibility return and socket reconnect both
 revalidate over HTTP. `next.config.js` sets `experimental.staleTimes { dynamic: 0, static: 30 }`:
 dynamic routes (`/series/[id]`, `/rankings`) fetch on every link navigation; static and ISR routes
 (nearly all the rest, see below) may reuse a prefetch made within 30s. Back/forward replays the router copy, so `NavigationTracker` calls
 `router.refresh()` after a traversal.
-PWA service worker: the ball-by-ball Worker routes (`/matches/live`, `/match/scorecard`,
+PWA service worker: the ball-by-ball Worker routes (`/matches/list`, `/matches/live`, `/match/scorecard`,
 `/match/commentary`, `/live`) are left out of the service worker entirely — a saved copy rolled
 scores back, and a NetworkOnly route was just an extra hop on every poll. The rest of
 `/api/worker/*` (same-origin since 2026-11-04) is NetworkFirst with no network timeout (the cache answers only on a network
@@ -391,7 +405,7 @@ the server hands `StatBoard` the finished matches already summed (`getApiSeriesS
 `hooks/useSeriesStatTable` re-reads on opening (and the schedule on return to the tab) only the schedule and the cards that can still change, then the
 live cards every 30s. The Worker answers with its old copy (up to 5 minutes; 15s for the match list, scorecards and the
 live end of the ball feed, then it waits up to 3s for the upstream: `maxStale` in `worker/src/routes.ts`) while it fetches a new one, hence the
-second read at 8s, and a reply behind what's on screen is dropped (`cardBehind`, `totalsBehind`, `leadersBehind`). The header figures and the Stats board share one leaders read (`readShared`). Series detail hands the browser the names behind its list and leaders (`getApiMatchListSeeded`, `getApiSeriesLeadersSeeded` → `SeedNames`), and a ranking page those behind its schedule and open cards (`SeriesStatSource.names`), so their first refreshes make no `/mapping` read. Rankings leave out a tour's warm-ups (`matchNo` "Tour"), as the upstream's leaders do.
+second read at 8s, and a reply behind what's on screen is dropped (`cardBehind`, `totalsBehind`, `leadersBehind`). The header figures and the Stats board share one leaders read (`readShared`). Series detail hands the browser the names behind its leaders (`getApiSeriesLeadersSeeded` → `SeedNames`), and a ranking page those behind its schedule and open cards (`SeriesStatSource.names`), so their first refreshes make no `/mapping` read. Rankings leave out a tour's warm-ups (`matchNo` "Tour"), as the upstream's leaders do.
 The player page is ISR (1h), so its HTML can be hours old: `components/player/LiveProfile` (ranks, recent form, career)
 and `SeriesPerformance` (By series) read their data again on opening through `hooks/useRefresh` — 8s later once more, on
 return to the tab, and every minute while one of the player's recent matches is live. A tour's practice matches

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_POLLS_PER_ADDRESS } from '../src/hubRules';
-import { LiveHub, MAX_REFRESHES_PER_ALARM } from '../src/live';
+import { HUB_LIST_URL, LiveHub, MAX_REFRESHES_PER_ALARM } from '../src/live';
 import { READ_DEADLINE_MS } from '../src/upstream';
 
 // The hub against fake sockets, fake alarm storage and a scripted upstream, on mocked clocks.
@@ -10,7 +10,7 @@ console.warn = console.info = () => {};
 
 interface FakeSocket {
   attachment: { topics: string[] };
-  sent: { type: string; topic: string }[];
+  sent: Frame[];
   deserializeAttachment(): unknown;
   serializeAttachment(a: { topics: string[] }): void;
   send(text: string): void;
@@ -34,6 +34,9 @@ const socket = (...topics: string[]): FakeSocket => ({
 
 let sockets: FakeSocket[] = [];
 let alarmAt: number | null = null;
+let stored = new Map<string, unknown>();
+let writes = 0;
+let alarmsSet = 0;
 let calls: string[] = [];
 let signals: AbortSignal[] = [];
 let upstream: (url: string) => Response = () => Response.json({ 0: {} });
@@ -45,8 +48,10 @@ const hub = () =>
       setWebSocketAutoResponse() {},
       storage: {
         getAlarm: async () => alarmAt,
-        setAlarm: async (at: number) => void (alarmAt = at),
+        setAlarm: async (at: number) => void (alarmsSet++, (alarmAt = at)),
         deleteAlarm: async () => void (alarmAt = null),
+        get: async (k: string) => structuredClone(stored.get(k)),
+        put: async (k: string, v: unknown) => void (writes++, stored.set(k, structuredClone(v))),
       },
     } as never,
     {}
@@ -59,6 +64,9 @@ beforeEach(() => {
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
   sockets = [];
   alarmAt = null;
+  stored = new Map();
+  writes = 0;
+  alarmsSet = 0;
   calls = [];
   signals = [];
   upstream = () => Response.json({ 0: {} });
@@ -84,6 +92,7 @@ test('a body that never finishes reading does not hold up the other topics or th
   const run = live.alarm();
   for (let i = 0; i < 10; i++) await turn();
   // Re-armed before the stuck read can settle.
+  mock.timers.tick(3_000);
   assert.ok(alarmAt !== null);
   assert.deepEqual(fine.sent.map((f) => f.type), ['card:update']);
 
@@ -94,6 +103,64 @@ test('a body that never finishes reading does not hold up the other topics or th
   // The stuck read is let go, not left holding a connection.
   assert.equal(signals.filter((s) => s.aborted).length, 1);
   assert.ok(alarmAt !== null && alarmAt > Date.now());
+});
+
+test('a run sets the next alarm once, whoever joins during it, and a topic new in it is read next', async () => {
+  sockets = [socket('list'), socket('matches')];
+  const live = hub();
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const answer = globalThis.fetch;
+  Object.assign(globalThis, { fetch: async (...args: Parameters<typeof fetch>) => (await held, answer(...args)) });
+  serveList(() => ({ M1: row('1/0(0.1') }));
+
+  // The runtime clears an alarm as it fires.
+  alarmAt = null;
+  const run = live.alarm();
+  await settle();
+  const polls = [1, 2, 3].map((n) => poll(live, 'topics=list', `2.2.2.${n}`));
+  const late = poll(live, 'topics=card:M1', '3.3.3.3');
+  await settle();
+  assert.equal(alarmsSet, 0);
+  release();
+  await run;
+  await settle();
+  assert.ok(alarmAt !== null && alarmAt <= Date.now() + 1_000);
+  assert.ok(alarmsSet <= 2, `${alarmsSet} alarms set`);
+
+  mock.timers.tick(1_000);
+  alarmAt = null;
+  alarmsSet = 0;
+  await live.alarm();
+  assert.equal(alarmsSet, 1);
+  assert.ok(alarmAt !== null);
+  mock.timers.tick(30_000);
+  await Promise.all([...polls, late]);
+});
+
+test('readers coming back in a quiet spell do not wake the hub early, and one with nothing to follow still leaves an alarm', async () => {
+  serveList(() => ({ M1: row('1/0(0.1') }));
+  sockets = [socket('list')];
+  const live = hub();
+  for (let i = 0; i < 70; i++) {
+    mock.timers.tick(30_000);
+    alarmAt = null;
+    await live.alarm();
+  }
+  const due = alarmAt!;
+  assert.ok(due >= Date.now() + 10_000);
+  alarmsSet = 0;
+  const seq = sockets[0].sent[0];
+  const polls = [1, 2, 3].map((n) => poll(live, `epoch=${seq.epoch}&topics=list@${seq.seq}`, `2.2.2.${n}`));
+  await settle();
+  assert.deepEqual([alarmsSet, alarmAt], [0, due]);
+  mock.timers.tick(30_000);
+  await Promise.all(polls);
+
+  alarmAt = null;
+  sockets = [];
+  await hub().webSocketMessage(socket() as never, JSON.stringify({ type: 'subscribe', topics: ['nonsense'] }));
+  assert.ok(Number.isFinite(alarmAt));
 });
 
 test('one alarm refreshes at most the cap; the rest go first on the next', async () => {
@@ -165,7 +232,7 @@ test('a match that moves on one topic has its slowed ones read again at once', a
 
 const poll = (live: LiveHub, query: string, address = '1.1.1.1') =>
   live.fetch(new Request(`https://hub/live?${query}`, { headers: { 'x-hub-address': address } }) as never);
-type Frame = { type: string; epoch: string; seq: number; prev?: number; changed?: object; removed?: string[]; data?: object };
+type Frame = { type: string; topic: string; epoch: string; seq: number; prev?: number; changed?: object; removed?: string[]; data?: object };
 const framesOf = async (res: Response) => ((await res.json()) as { frames: Frame[] }).frames;
 const settle = async () => {
   for (let i = 0; i < 10; i++) await turn();
@@ -236,4 +303,181 @@ test('a long poll names a real topic, and one address cannot hold every slot', a
   await settle();
   mock.timers.tick(25_000);
   for (const res of await Promise.all([...open, other])) assert.equal(res.status, 200);
+});
+
+// ---------------------------------------------------------------- The decoded list
+
+const NAMED = { t: [{ f_key: 'T1', n: 'India', sn: 'IND' }, { f_key: 'T2', n: 'Australia', sn: 'AUS' }], v: [], s: [], p: [], u: [] };
+const row = (score: string, over: object = {}) => ({ b: 'T1', c: 'T2', q: '^S1', v: 'V1', fo: 'Test', n: 6, d: 1, ti: 900_000, j: score, ...over });
+const lunch = { a: '$c', res: 'Lunch Break' };
+type Decoded = Record<string, { homeTeam: { shortName: string }; status: string; note: { label: string } | null; scorecard: { innings: { runs: number }[] } }>;
+const lists = () => calls.filter((url) => url.includes('getLiveMatches')).length;
+const serveList = (body: () => object, names: () => Response = () => Response.json(NAMED)) =>
+  (upstream = (url) => (url.includes('mapping') ? names() : Response.json(body())));
+
+test('the decoded list goes out as a snapshot then diffs, on one upstream read with the raw one', async () => {
+  let score = '90/4(18.2';
+  serveList(() => ({ M1: row(score), M2: row('10/0(3.0'), STUB: {} }));
+  const now = socket('list');
+  const before = socket('matches');
+  sockets = [now, before];
+  const live = hub();
+  await live.alarm();
+  assert.equal(lists(), 1);
+  const [snapshot] = now.sent;
+  assert.deepEqual([snapshot.type, snapshot.topic], ['matches:snapshot', 'list']);
+  const { M1, ...rest } = snapshot.data as Decoded;
+  assert.deepEqual([M1.homeTeam.shortName, M1.status, M1.scorecard.innings[0].runs, Object.keys(rest)], ['IND', 'LIVE', 90, ['M2']]);
+  assert.equal((before.sent[0].data as Record<string, { firstInningsScore: string }>).M1.firstInningsScore, '90/4(18.2');
+
+  score = '91/4(18.3';
+  mock.timers.tick(2_000);
+  await live.alarm();
+  assert.equal(lists(), 2);
+  assert.deepEqual([now.sent[1].type, now.sent[1].prev, Object.keys(now.sent[1].changed!)], ['matches:update', snapshot.seq, ['M1']]);
+  assert.deepEqual(Object.keys(before.sent[1].changed!), ['M1']);
+
+  mock.timers.tick(2_000);
+  await live.alarm();
+  assert.equal(now.sent.length, 2, 'nothing changed, nothing sent');
+});
+
+test('a break the score has played through is gone for everyone, a page just opened included', async () => {
+  let score = '90/4(18.2';
+  serveList(() => ({ M1: row(score, lunch) }));
+  const reader = socket('list');
+  sockets = [reader];
+  const live = hub();
+  await live.alarm();
+  assert.equal((reader.sent[0].data as Decoded).M1.note?.label, 'Lunch Break');
+
+  score = '94/4(19.0';
+  mock.timers.tick(2_000);
+  await live.alarm();
+  assert.equal((reader.sent[1].changed as Decoded).M1.note, null);
+
+  const reads = lists();
+  const asked = await Promise.all([1, 2].map(async () => (await (await live.fetch(new Request(HUB_LIST_URL) as never)).json()) as Decoded));
+  for (const list of asked) assert.equal(list.M1.note, null);
+  assert.equal(lists(), reads, 'answered from the read just made');
+
+  mock.timers.tick(1_900);
+  await live.fetch(new Request(HUB_LIST_URL) as never);
+  assert.equal(lists(), reads + 1);
+});
+
+test('names that cannot be read hold up the decoded list only', async () => {
+  serveList(() => ({ M1: { ...row('1/0(0.1'), b: 'NEW1' } }), () => new Response('busy', { status: 500 }));
+  const now = socket('list');
+  const before = socket('matches');
+  sockets = [now, before];
+  const live = hub();
+  for (let i = 0; i < 2; i++) {
+    await live.alarm();
+    mock.timers.tick(10_000);
+  }
+  assert.deepEqual(now.sent.map((f) => f.type), ['topic:stale']);
+  assert.deepEqual(before.sent.map((f) => f.type), ['matches:snapshot']);
+  assert.equal((await live.fetch(new Request(HUB_LIST_URL) as never)).status, 502);
+});
+
+test('a read held up by its names never lands over a later one', async () => {
+  // Past the rest a failed read in another test left behind.
+  mock.timers.tick(60_000);
+  let score = '94/4(19.0';
+  let release: (r: Response) => void = () => {};
+  const slow = new Promise<Response>((resolve) => (release = resolve));
+  let named = 0;
+  Object.assign(globalThis, {
+    fetch: async (input: RequestInfo | URL) =>
+      String(input instanceof Request ? input.url : input).includes('mapping')
+        ? named++ === 0 ? slow : Response.json({ ...NAMED, t: [{ f_key: 'SLOW', n: 'Slow', sn: 'SLO' }] })
+        : Response.json({ M1: { ...row(score, lunch), b: 'SLOW' } }),
+  });
+  const live = hub();
+  const ask = async () => (await (await live.fetch(new Request(HUB_LIST_URL) as never)).json()) as Decoded;
+  const first = ask();
+  await settle();
+  score = '95/4(19.1';
+  mock.timers.tick(2_000);
+  assert.equal((await ask()).M1.scorecard.innings[0].runs, 95);
+  release(Response.json(NAMED));
+  assert.equal((await first).M1.scorecard.innings[0].runs, 95);
+  assert.equal((await ask()).M1.note?.label, 'Lunch Break', 'the older score was not taken for play');
+});
+
+test('what was seen of a break outlives the hub, whose memory goes whenever it is idle', async () => {
+  // Words only, no code: shown once the score has stood still for a while.
+  serveList(() => ({ M1: row('90/4(18.2', { res: 'Stumps' }) }));
+  const ask = async (live: LiveHub) => ((await (await live.fetch(new Request(HUB_LIST_URL) as never)).json()) as Decoded).M1.note?.label ?? null;
+  const seen: Array<string | null> = [];
+  for (let i = 0; i < 40; i++) {
+    seen.push(await ask(hub()));
+    await settle();
+    mock.timers.tick(30_000);
+  }
+  const from = seen.indexOf('Stumps');
+  assert.equal(from, 5);
+  assert.ok(seen.slice(from).every((label) => label === 'Stumps'));
+  assert.ok(writes <= 21, `${writes} writes in 20 minutes`);
+
+  // Hours later the same words are a new day's, judged from the start.
+  mock.timers.tick(8 * 60 * 60_000);
+  assert.equal(await ask(hub()), null);
+});
+
+test('a break played through stays gone after a restart, and is not written down ball by ball', async () => {
+  let ball = 0;
+  serveList(() => ({ M1: row(`9${ball % 10}/4(${18 + ball}.0`, lunch) }));
+  let live = hub();
+  const ask = async () => ((await (await live.fetch(new Request(HUB_LIST_URL) as never)).json()) as Decoded).M1.note;
+  assert.ok(await ask());
+  for (ball = 1; ball <= 20; ball++) {
+    mock.timers.tick(2_000);
+    assert.equal(await ask(), null);
+    await settle();
+  }
+  assert.ok(writes <= 5, `${writes} writes`);
+  live = hub();
+  mock.timers.tick(2_000);
+  assert.equal(await ask(), null);
+});
+
+test('a label played through is believed again after an hour of no play, though the hub restarts all along', async () => {
+  let ball = 0;
+  serveList(() => ({ M1: row(`9${ball}/4(${18 + ball}.0`, lunch) }));
+  const ask = async (live: LiveHub) => ((await (await live.fetch(new Request(HUB_LIST_URL) as never)).json()) as Decoded).M1.note;
+  const live = hub();
+  for (ball = 0; ball < 9; ball++) {
+    await ask(live);
+    await settle();
+    mock.timers.tick(20_000);
+  }
+  const shown: boolean[] = [];
+  for (let i = 0; i < 160; i++) {
+    shown.push(Boolean(await ask(hub())));
+    await settle();
+    mock.timers.tick(30_000);
+  }
+  const minutes = shown.indexOf(true) / 2;
+  assert.ok(minutes >= 55 && minutes <= 72, `${minutes} minutes`);
+  assert.ok(shown.slice(minutes * 2).every(Boolean));
+});
+
+test('names that hang hold the other topics up only briefly', async () => {
+  mock.timers.tick(10 * 60_000);
+  Object.assign(globalThis, {
+    fetch: async (input: RequestInfo | URL) =>
+      String(input instanceof Request ? input.url : input).includes('mapping')
+        ? new Promise<Response>(() => {})
+        : Response.json({ M1: { ...row('1/0(0.1'), b: 'HUNG' } }),
+  });
+  sockets = [socket('list'), socket('matches')];
+  let done = false;
+  const run = hub().alarm().then(() => (done = true));
+  await settle();
+  mock.timers.tick(4_000);
+  await settle();
+  assert.ok(done);
+  await run;
 });

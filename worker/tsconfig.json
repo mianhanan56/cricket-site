@@ -11,7 +11,8 @@
     "noFallthroughCasesInSwitch": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "isolatedModules": true
+    "isolatedModules": true,
+    "paths": { "@/*": ["../frontend/*"] }
   },
   "include": ["src/**/*.ts"]
 }

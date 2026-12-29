@@ -396,3 +396,149 @@ test("a scorecard keeps each batter's record and drops what follows it", async (
     },
   ]);
 });
+
+// ---------------------------------------------------------------- The decoded match list
+
+type Listed = Record<string, { homeTeam: { shortName: string }; note: { label: string } | null }>;
+const listRow = (over: object = {}) => ({ b: 'HT1', c: 'HT2', q: '^HS', v: 'HV', fo: 'ODI', n: 5, d: 1, ti: 1_785_542_400_000, j: '90/4(18.2', ...over });
+const listUpstream = (rowOver: object = {}, team = 'HT1') => (url: string) =>
+  url.includes('mapping')
+    ? Response.json({ t: [{ f_key: team, n: 'India', sn: 'IND' }], v: [], s: [], p: [], u: [] })
+    : Response.json({ M1: listRow({ b: team, ...rowOver }), STUB: {} });
+const hubAnswering = (answer: () => Response | Promise<Response>, asked: string[] = []) => ({
+  LIVE_HUB: { idFromName: () => 'live', get: () => ({ fetch: async (input: string | Request) => (asked.push(String(input)), answer()) }) },
+});
+
+test('the match list comes decoded and named, from the cache while fresh, without troubling the hub', async () => {
+  upstream = listUpstream();
+  const asked: string[] = [];
+  const res = await get('/matches/list', { env: hubAnswering(() => new Response('no'), asked) });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Content-Type'), 'application/json');
+  const list = (await res.json()) as Listed;
+  assert.deepEqual(Object.keys(list), ['M1']);
+  assert.equal(list.M1.homeTeam.shortName, 'IND');
+  await settle();
+
+  const reads = calls.length;
+  assert.equal((await get('/matches/list')).headers.get('X-Worker-Cache'), 'HIT');
+  assert.equal(calls.length, reads);
+  assert.deepEqual(asked, []);
+});
+
+test('a list showing a break takes the hub’s word, asked again only when something about it moves', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const asked: string[] = [];
+  let score = '90/4(18.2';
+  const shown = async () => {
+    upstream = listUpstream({ a: '$b', res: 'Drinks Break', j: score });
+    const [runs, overs] = [Number(score.split('/')[0]), Number(score.split('(')[1])];
+    const innings = [{ teamShortName: 'HT1', runs, wickets: 4, overs, teamId: 'HT1', inningsNumber: 1, phase: 'CURRENT' }];
+    const env = hubAnswering(() => Response.json({ M1: { id: 'M1', note: null, scorecard: { innings } } }), asked);
+    const list = (await (await get('/matches/list', { env })).json()) as Listed;
+    await settle();
+    return list.M1.note;
+  };
+  for (let i = 0; i < 5; i++) {
+    assert.equal(await shown(), null);
+    t.mock.timers.tick(20_000);
+    cache.delete('https://matches.list/?shape=5');
+  }
+  assert.equal(asked.length, 5);
+
+  asked.length = 0;
+  for (let i = 0; i < 9; i++) {
+    assert.equal(await shown(), null);
+    t.mock.timers.tick(2_000);
+    cache.delete('https://matches.list/?shape=5');
+  }
+  assert.deepEqual(asked, ['https://hub/list']);
+  score = '92/4(18.3';
+  await shown();
+  assert.equal(asked.length, 2);
+});
+
+test('a hub that fails is left alone for a while, and a stored verdict that cannot be read is skipped', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 30 * 60_000 });
+  upstream = listUpstream({ a: '$b', res: 'Drinks Break' });
+  const asked: string[] = [];
+  const env = hubAnswering(() => Response.json({}, { status: 502 }), asked);
+  for (let i = 0; i < 6; i++) {
+    for (const body of ['{', '{}']) {
+      cache.set('https://matches.list/judged?shape=5', new Response(body, { headers: { 'x-worker-age-basis': String(Date.now()) } }));
+      assert.equal((await get('/matches/list', { env })).status, 200);
+      await settle();
+      cache.delete('https://matches.list/?shape=5');
+    }
+    t.mock.timers.tick(2_000);
+  }
+  assert.equal(asked.length, 2);
+});
+
+test('without the hub, the list still answers and still drops a break play goes on under', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60 * 60_000 });
+  const answers = [() => new Response('no', { status: 502 }), () => Promise.reject(new Error('over quota')), () => Response.json({})];
+  for (const [i, answer] of answers.entries()) {
+    upstream = listUpstream({ a: '$b', res: 'Drinks Break', j: `9${i}/4(18.${i}` });
+    const res = await get('/matches/list', { env: hubAnswering(answer) });
+    assert.equal(((await res.json()) as Listed).M1.note?.label ?? null, i ? null : 'Drinks Break');
+    await settle();
+    cache.clear();
+    t.mock.timers.tick(10_000);
+  }
+});
+
+test('a match list that cannot be read or named is an error, or the last one while that is recent', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  upstream = () => new Response('<html>busy</html>');
+  assert.equal((await get('/matches/list')).status, 502);
+  upstream = (url) => (url.includes('mapping') ? new Response('no', { status: 500 }) : Response.json({ M1: listRow({ b: 'HT9' }) }));
+  assert.equal((await get('/matches/list')).status, 502);
+
+  t.mock.timers.tick(10_000);
+  upstream = listUpstream({}, 'HT8');
+  assert.equal((await get('/matches/list')).status, 200);
+  await settle();
+  upstream = () => new Response('no', { status: 500 });
+  t.mock.timers.tick(20_000);
+  const res = await get('/matches/list');
+  assert.deepEqual([res.status, res.headers.get('X-Worker-Cache')], [200, 'STALE']);
+  assert.ok(((await res.json()) as Listed).M1);
+});
+
+test('a names outage never swaps the full list for the few matches this isolate can name', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * 60 * 60_000 });
+  const rows = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`M${i}`, listRow(i ? { b: `OUT${i}` } : {})]));
+  upstream = () => Response.json({ t: [{ f_key: 'HT1', n: 'India' }, { f_key: 'HT2', n: 'Oman' }] });
+  await get('/mapping?t=HT1,HT2');
+  upstream = (url) => (url.includes('mapping') ? new Response('no', { status: 500 }) : Response.json(rows));
+  const full = JSON.stringify(Object.fromEntries(Object.keys(rows).map((id) => [id, { id }])));
+  cache.set('https://matches.list/?shape=5', new Response(full, { headers: { 'x-worker-age-basis': String(Date.now()) } }));
+  for (let i = 0; i < 3; i++) {
+    t.mock.timers.tick(5_000);
+    const res = await get('/matches/list');
+    assert.equal(Object.keys((await res.json()) as Listed).length, 10);
+    await settle();
+  }
+});
+
+test('an error sent as a names answer is not kept as one', async () => {
+  upstream = () => Response.json({ error: 'busy' });
+  assert.equal((await get('/mapping?t=ERR1')).status, 502);
+  await settle();
+  upstream = () => Response.json({ t: [{ f_key: 'ERR1', n: 'Back' }], v: [], s: [], p: [], u: [] });
+  assert.equal((await get('/mapping?t=ERR1')).status, 200);
+});
+
+test('a match list the upstream refuses is asked for once, not on every poll', async () => {
+  upstream = () => new Response('no', { status: 404 });
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await get('/matches/list')).status, 502);
+    await settle();
+  }
+  assert.equal(calls.length, 1);
+});
+
+test('the match list is locked to the site like the other data', async () => {
+  assert.equal((await get('/matches/list', { env: { WORKER_PROXY_SECRET: 'held' } })).status, 403);
+});

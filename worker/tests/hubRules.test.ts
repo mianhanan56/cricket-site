@@ -18,6 +18,8 @@ const known = (...ids: string[]) => (key: string) => ids.includes(key);
 
 test('a topic is the match list or one match by key', () => {
   assert.deepEqual(parseTopic('matches'), { kind: 'matches', key: '' });
+  assert.deepEqual(parseTopic('list'), { kind: 'list', key: '' });
+  assert.equal(parseTopic('list:13Q6'), null);
   assert.deepEqual(parseTopic('card:13Q6'), { kind: 'card', key: '13Q6' });
   assert.deepEqual(parseTopic('feed:13Q6'), { kind: 'feed', key: '13Q6' });
   for (const bad of ['card:', 'card:a b', `card:${'A'.repeat(13)}`, 'card:13Q6:x', 'news:13Q6', 'card:a_b', 42, null, {}]) {

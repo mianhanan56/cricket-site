@@ -3,10 +3,9 @@ export { teamLogoUrl, getApiMapping, isKey, playerImageUrl, seedNames } from './
 export type { ApiMapping, NameSeed } from './names';
 export { getApiRankingList, getApiTeamRankings, getApiTeamRankingList } from './rankings';
 export type { ApiRankingRow, ApiTeamRankingRow } from './rankings';
-export { getApiMatches, toMatchStatus, toMatchFormat, toMatch, resultText, getApiMatch, getApiMatchList, getApiMatchListSeeded, matchListFromRaw } from './matches';
-export type { ApiRawMatch, ApiMatchesResponse } from './matches';
-export { decodeMatchNote, isStaleStoppage, feedCheckedNote, clearResumedStoppages, inningsBreakNote } from './notes';
-export type { StoppageWatch } from './notes';
+export { getApiMatches, getApiMatch, getApiMatchList, matchesOf } from './matches';
+export type { ApiMatchList } from './matches';
+export { isStaleStoppage, feedCheckedNote, inningsBreakNote } from './notes';
 export { getApiScorecard, getApiScorecardSeeded, scorecardFromRaw } from './scorecard';
 export type { ApiScorecardBody } from './scorecard';
 export { getApiMatchInfo } from './matchInfo';
