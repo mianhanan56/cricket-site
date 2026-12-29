@@ -19,3 +19,11 @@ export function addressBucket(raw: string | null | undefined): string {
   if (!groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return 'unknown';
   return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
 }
+
+/** A stand-in for an address that can be stored: made with a secret held elsewhere, and different every day. */
+export async function addressCode(address: string, day: number, secret: string): Promise<string> {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const key = await crypto.subtle.importKey('raw', bytes(`push-limits:${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, bytes(`${day}:${address}`)));
+  return Array.from(mac.subarray(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
+}

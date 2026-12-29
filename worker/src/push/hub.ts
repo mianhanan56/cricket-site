@@ -6,6 +6,7 @@
 // An alert is marked sent before it goes: a run cut short loses a few, never repeats them.
 
 import { DurableObject } from 'cloudflare:workers';
+import { addressCode } from '../address';
 import { bounded, startOf, toMatchStatus, type RawMatch } from '../matches/decode';
 import { matchRoute, readParams } from '../routes';
 import { SHAPES } from '../shapes';
@@ -25,7 +26,7 @@ const MAX_FAILURES = 10;
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 const DAY = 24 * 60 * MINUTE;
-// Rows written are an account-wide allowance the live hub needs too, and a change costs about five.
+// Rows written are an account-wide allowance the live hub needs too, and a change costs about six.
 export const CHANGES_PER_DAY = 4_000;
 export const CHANGES_PER_BROWSER = 40;
 /** New sign-ups from one network a day. Loose: a mobile network can put thousands behind one address. */
@@ -73,6 +74,12 @@ interface Subscriber extends PushTarget {
   failures: number;
 }
 
+/** What one network has had today. */
+interface Tally {
+  joins: number;
+  changes: number;
+}
+
 type Sent = 'ok' | 'gone' | 'again' | 'refused';
 
 /** Turned away by a busy push service: the sign-up, and which try comes next. */
@@ -97,8 +104,8 @@ export class PushHub extends DurableObject<HubEnv> {
   private readonly vapid: Vapid | null;
   /** Someone's follows changed while a look was under way, so the next comes soon. */
   private changed = false;
-  /** Today's sign-ups and changes by calling address. In memory only, so no address is ever stored. */
-  private byAddress = { day: 0, joins: new Map<string, number>(), changes: new Map<string, number>() };
+  /** Today's tallies by address code. Sign-ups refused by their push service are counted here only. */
+  private tallies = { day: 0, by: new Map<string, Tally>() };
 
   constructor(ctx: DurableObjectState, env: HubEnv) {
     super(ctx, env);
@@ -116,6 +123,8 @@ export class PushHub extends DurableObject<HubEnv> {
         id INTEGER PRIMARY KEY AUTOINCREMENT, moment TEXT, keys TEXT, topic TEXT, payload TEXT,
         at INTEGER, cursor INTEGER DEFAULT 0, waiting TEXT DEFAULT '[]', pass INTEGER DEFAULT 0,
         due INTEGER DEFAULT 0, rest INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS tallies (
+        day INTEGER, code TEXT, joins INTEGER, changes INTEGER, PRIMARY KEY (day, code)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
     `);
   }
@@ -162,8 +171,9 @@ export class PushHub extends DurableObject<HubEnv> {
 
   async fetch(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url);
-    if (pathname === '/kick') {
-      await this.wake(false);
+    if (pathname === '/kick' || pathname === '/tidy') {
+      this.forgetTallies();
+      if (pathname === '/kick') await this.wake(false);
       return new Response(null, { status: 204 });
     }
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
@@ -191,12 +201,17 @@ export class PushHub extends DurableObject<HubEnv> {
       return Response.json(accepted(asked));
     }
 
+    const day = today();
+    const code = await addressCode(address, day, this.env.VAPID_KEY ?? '');
+    const tally = this.tallyOf(day, code);
+
     if (!known()) {
       if (this.count() >= MAX_SUBSCRIBERS) return Response.json({ error: 'Alerts are full' }, { status: 409 });
       if (this.changesToday() >= CHANGES_PER_DAY) return Response.json({ error: 'Try again' }, { status: 503 });
       // Asked before the first alert goes out, which must not be followed by a refusal.
-      if (this.countOf('changes', address) >= CHANGES_PER_ADDRESS) return Response.json({ error: 'Too many changes' }, { status: 429 });
-      if (!this.within('joins', address, JOINS_PER_ADDRESS)) return Response.json({ error: 'Too many sign-ups' }, { status: 429 });
+      if (tally.changes >= CHANGES_PER_ADDRESS) return Response.json({ error: 'Too many changes' }, { status: 429 });
+      if (tally.joins >= JOINS_PER_ADDRESS) return Response.json({ error: 'Too many sign-ups' }, { status: 429 });
+      tally.joins++;
       // The first alert doubles as the check that a real browser is behind the address.
       const { sent } = await this.send({ endpoint, p256dh, auth }, JSON.stringify(WELCOME), 10 * 60, 'on');
       if (sent === 'again') return Response.json({ error: 'Try again' }, { status: 503 });
@@ -211,9 +226,11 @@ export class PushHub extends DurableObject<HubEnv> {
     }
     const refused = this.overused(row);
     if (refused) return refused;
-    if (!this.within('changes', address, CHANGES_PER_ADDRESS)) return Response.json({ error: 'Too many changes' }, { status: 429 });
+    if (tally.changes >= CHANGES_PER_ADDRESS) return Response.json({ error: 'Too many changes' }, { status: 429 });
     const spent = this.spend();
     if (spent) return spent;
+    tally.changes++;
+    this.rows('INSERT INTO tallies (day, code, joins, changes) VALUES (?, ?, ?, ?) ON CONFLICT(day, code) DO UPDATE SET joins = excluded.joins, changes = excluded.changes', day, code, tally.joins, tally.changes);
     if (row) {
       this.rows('UPDATE subs SET p256dh = ?, auth = ?, moments = ?, follows = ?, failures = 0, day = ?, changes = ? WHERE id = ?', p256dh, auth, moments, follows, ...changesOn(row), Number(row.id));
     } else {
@@ -230,17 +247,24 @@ export class PushHub extends DurableObject<HubEnv> {
     return held?.day === today() ? held.n : 0;
   }
 
-  private countOf(kind: 'joins' | 'changes', address: string): number {
-    if (this.byAddress.day !== today()) this.byAddress = { day: today(), joins: new Map(), changes: new Map() };
-    return this.byAddress[kind].get(address) ?? 0;
+  /** The privacy page promises these go the next day. */
+  private forgetTallies(): void {
+    this.rows('DELETE FROM tallies WHERE day < ?', today());
   }
 
-  /** Counts one against an address's day; false once it has had `max`. */
-  private within(kind: 'joins' | 'changes', address: string, max: number): boolean {
-    const n = this.countOf(kind, address) + 1;
-    if (n > max) return false;
-    this.byAddress[kind].set(address, n);
-    return true;
+  /** One object per address, so sign-ups under way together count against each other. */
+  private tallyOf(day: number, code: string): Tally {
+    if (this.tallies.day !== day) {
+      this.forgetTallies();
+      this.tallies = { day, by: new Map() };
+    }
+    let tally = this.tallies.by.get(code);
+    if (!tally) {
+      const row = this.rows('SELECT joins, changes FROM tallies WHERE day = ? AND code = ?', day, code)[0];
+      tally = { joins: Number(row?.joins ?? 0), changes: Number(row?.changes ?? 0) };
+      this.tallies.by.set(code, tally);
+    }
+    return tally;
   }
 
   private overused(row: Row | undefined): Response | null {

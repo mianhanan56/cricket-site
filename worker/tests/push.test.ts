@@ -543,7 +543,7 @@ test('changes are few rows each, limited for a browser and for the day, and neve
     assert.ok(h.alarm()! >= NOW + 30 * SECOND, 'no look before the usual one');
   }
   assert.equal(answers.indexOf(429), CHANGES_PER_BROWSER);
-  assert.ok((h.written() - before) / CHANGES_PER_BROWSER <= 5, String(h.written() - before));
+  assert.ok((h.written() - before) / CHANGES_PER_BROWSER <= 6, String(h.written() - before));
   assert.equal(await h.post('/unsubscribe', { endpoint: endpoint() }), 204, 'leaving is never refused');
 
   const joins: number[] = [];
@@ -573,6 +573,59 @@ test('one address cannot use up the day’s changes for everyone', async (t) => 
   assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint('new') }), '203.0.113.9'), 429);
   assert.equal(sent.length, 0, 'no "Alerts are on" before a refusal');
   assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint('other') }), '198.51.100.7'), 200);
+});
+
+test('an address’s counts outlive the hub, name no address, and go the next day', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  const from = '203.0.113.9';
+  const join = async (address: string) => {
+    const status = await h.post('/subscribe', signUp(), address);
+    await h.post('/unsubscribe', { endpoint: endpoint() });
+    h.sleep();
+    return status;
+  };
+  for (let i = 0; i < JOINS_PER_ADDRESS; i++) assert.equal(await join(from), 200);
+  assert.equal(await join(from), 429);
+  assert.equal(await join('198.51.100.7'), 200);
+
+  const stored = h.sql.exec('SELECT * FROM tallies').toArray();
+  assert.equal(stored.length, 2);
+  assert.ok(!JSON.stringify(stored).includes('203.0'));
+  await h.post('/kick', {});
+  assert.equal(h.sql.exec('SELECT * FROM tallies').toArray().length, 2, 'today’s stay');
+
+  pass(24 * 60 * MINUTE);
+  assert.equal(await join(from), 200);
+  await h.post('/kick', {});
+  const [left, ...more] = h.sql.exec('SELECT * FROM tallies').toArray();
+  assert.equal(more.length, 0);
+  assert.ok(!stored.some((r) => r.code === left.code), 'the same address reads differently each day');
+});
+
+test('yesterday’s address codes go without the hourly check too, and with alerts switched off', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  const days = () => h.sql.exec('SELECT day FROM tallies').toArray().length;
+  await h.post('/subscribe', signUp(), '203.0.113.9');
+  pass(24 * 60 * MINUTE);
+  await h.post('/subscribe', signUp({ endpoint: endpoint(2) }), '198.51.100.7');
+  assert.equal(days(), 1, 'the next sign-up clears them');
+  pass(24 * 60 * MINUTE);
+  await h.post('/tidy', {});
+  assert.equal(days(), 0);
+});
+
+test('sign-ups a push service refuses cost no rows, and count while the hub is awake', async (t) => {
+  clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp({ endpoint: endpoint('kept') }), '198.51.100.7');
+  answer = () => 404;
+  const before = h.written();
+  const answers: number[] = [];
+  for (let i = 0; i <= JOINS_PER_ADDRESS; i++) answers.push(await h.post('/subscribe', signUp({ endpoint: endpoint(i) }), '203.0.113.9'));
+  assert.equal(answers.indexOf(429), JOINS_PER_ADDRESS);
+  assert.equal(h.written(), before);
 });
 
 test('a sign-up left with nothing that can be followed ends the one before it', async (t) => {

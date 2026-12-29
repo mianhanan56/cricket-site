@@ -38,7 +38,8 @@ the data source "the upstream" — never name it (user rule); only `worker/src` 
 - Match list decoded in the Worker (2026-12-29, step 1 of moving match logic to the server) is live, Worker and site.
   Alert and live-list fixes after it (2026-12-29) are site only, pushed.
 - Small fixes (2026-12-29) are pushed: the hourly live hub check needs a Worker deploy, the rest is the site.
-  Either can go out first.
+- Alert sign-up limits kept through restarts (2026-12-29) are in the same Worker deploy. Push the site first: its privacy
+  page says what is stored.
 - Redesign: home and match centre have had their layout pass; next pages are the user's pick
   (series, fixtures, rankings, teams, players).
 

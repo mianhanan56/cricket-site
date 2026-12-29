@@ -487,8 +487,8 @@ break or stumps: about one every 20s in each Cloudflare location, plus one each 
   (404/410), or refuses ten times running, is deleted.
 - **Addresses:** only Google's, Mozilla's, Apple's and Microsoft's push hosts (`src/push/rules.ts`), since the hub
   posts to whatever it holds. A new one is sent "Alerts are on" first and stored only if that is accepted.
-- **Limits:** 30 requests a minute and 100 sign-ups and 400 changes a day an address (counted in memory, no address is stored; so the count starts again when the hub does), 40
-  changes a day a browser, 4,000 changes a day in all (~5 rows each), since
+- **Limits:** 30 requests a minute and 100 sign-ups and 400 changes a day an address (kept under an HMAC of the address and the day, keyed with `VAPID_KEY`; deleted the next day, by the hourly cron or the next sign-up), 40
+  changes a day a browser, 4,000 changes a day in all (~6 rows each), since
   the free plan's 100k rows written a day are shared with the live hub and the records builder.
 - **Looking:** one alarm reads `/matches/live` every 30s while a followed match is live and moving, 2 then 5 minutes
   once quiet, from 5 minutes before a start, and at most every 30 minutes otherwise. With no sign-ups it stops.

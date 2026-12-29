@@ -148,7 +148,8 @@ export default {
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(builder(env).fetch('https://records/kick').then(() => undefined));
     ctx.waitUntil(env.LIVE_HUB.get(env.LIVE_HUB.idFromName('live')).fetch(HUB_KICK_URL).then(() => undefined));
-    if (parseVapid(env.VAPID_KEY)) ctx.waitUntil(pushHub(env).fetch('https://push/kick').then(() => undefined));
+    // With alerts switched off, yesterday's address codes still have to go.
+    ctx.waitUntil(pushHub(env).fetch(`https://push/${parseVapid(env.VAPID_KEY) ? 'kick' : 'tidy'}`).then(() => undefined));
   },
 } satisfies ExportedHandler<Env>;
 

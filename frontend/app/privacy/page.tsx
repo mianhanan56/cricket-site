@@ -10,7 +10,7 @@ export const metadata = pageMeta({
   path: '/privacy',
 });
 
-const UPDATED = '28 December 2026';
+const UPDATED = '29 December 2026';
 
 const GLANCE: Array<[string, string]> = [
   ['Account', 'None — there is nothing to sign up for'],
@@ -61,9 +61,15 @@ export default function PrivacyPage() {
           name, email or IP address with them, and uses them only to send your alerts. Players you follow and alerts you set up yourself stay on your device.
         </p>
         <p>
+          So that one network can’t use up the places, turning it on, or changing what you follow while it is on,
+          also saves a scrambled code made from your IP address, with how many sign-ups and changes came from it that
+          day. The code is kept separately from your sign-up, is different every day, and is deleted the next day.
+        </p>
+        <p>
           The alerts travel, encrypted, through your browser maker’s own notification service, such as Google’s,
-          Apple’s, Mozilla’s or Microsoft’s. Turning the switch off deletes what we hold (if you are offline, the
-          next time you open the site), and so does an address that stops working. You can also withdraw the permission in your browser’s site settings.
+          Apple’s, Mozilla’s or Microsoft’s. Turning the switch off deletes your sign-up (if you are offline, the
+          next time you open the site), and so does an address that stops working. Cloudflare can restore deleted data
+          for up to 30 days. You can also withdraw the permission in your browser’s site settings.
         </p>
       </InfoSection>
 
