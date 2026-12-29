@@ -17,7 +17,7 @@ import { useLiveStatus } from '@/lib/live/socket';
 import { DEFAULT_BALLS_PER_OVER, formatProgressShort } from '@/lib/overs';
 import { battedInnings, formatTeamScore, inningsFor, withCard } from '@/lib/innings';
 import { creaseContext, matchSituation, type MatchSituation } from '@/lib/situation';
-import { isStaleStoppage, attributeResult, seedNames, type NameSeed } from '@/lib/api';
+import { isStaleStoppage, inningsBreakNote, attributeResult, seedNames, type NameSeed } from '@/lib/api';
 import { inningsUnderway, matchStateOf } from '@/lib/matchState';
 import { quizKind } from '@/lib/quiz';
 import { breakFromFeed } from '@/lib/feedBreak';
@@ -181,6 +181,7 @@ export default function MatchDetail({
   // The upstream latches break codes after play resumes; this page holds the freshest
   // score and the last ball's time, so it is best placed to drop a stale one.
   // The clock is the poll's own, not Date.now(), to keep hydration stable.
+  // A stale stoppage can have hidden an innings break, which the scores still show.
   const note =
     match.note &&
     isStaleStoppage(match.note, {
@@ -190,7 +191,7 @@ export default function MatchDetail({
       lastBallAt: commentary[0]?.timestamp ?? null,
       now: lastUpdated?.getTime() ?? null,
     })
-      ? null
+      ? inningsBreakNote(innings, match.status, match.format, perOver)
       : match.note;
   // An interval the commentary has just called, which the list feed cannot report fresh.
   // A stoppage the list does report as stopping play (rain, stumps) still wins over it.

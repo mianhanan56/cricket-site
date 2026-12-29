@@ -242,6 +242,44 @@ describe('a toss the upstream still calls delayed', () => {
   });
 });
 
+describe('a delayed start of day', () => {
+  // SA v ENG, Centurion, day 4: "Start Delayed" (wet outfield) stayed up after
+  // play began and SA were bowled out at 428 in 108.2 overs.
+  const startDelayed: MatchNote = { label: 'Start Delayed', kind: 'DELAY', detail: '(wet outfield)', paused: true, fromText: true };
+  const now = Date.parse('2026-12-29T09:00:00.000Z');
+  const card = [innings('SA', 247, 10, 75.4), innings('ENG', 267, 10, 60.2), innings('SA', 428, 9, 108.1, { phase: 'CURRENT' })];
+
+  it('is kept while the last ball is from the day before', () => {
+    const check = { ...TEST_CHECK, innings: card, lastBallAt: new Date(now - 16 * 3_600_000).toISOString(), now };
+
+    assert.equal(isStaleStoppage(startDelayed, check), false);
+  });
+
+  it('is dropped once a ball has been bowled today', () => {
+    const check = { ...TEST_CHECK, innings: card, lastBallAt: new Date(now - 30 * 60_000).toISOString(), now };
+
+    assert.equal(isStaleStoppage(startDelayed, check), true);
+  });
+
+  it('is kept with no ball feed to judge by', () => {
+    assert.equal(isStaleStoppage(startDelayed, { ...TEST_CHECK, innings: card }), false);
+  });
+
+  it('does not cover other delays that mention a start', () => {
+    const check = { ...TEST_CHECK, innings: card, lastBallAt: new Date(now - 30 * 60_000).toISOString(), now };
+    const later: MatchNote = { ...startDelayed, label: 'Start of second session delayed due to rain' };
+
+    assert.equal(isStaleStoppage(later, check), false);
+    assert.equal(isStaleStoppage({ ...startDelayed, label: 'Day 4 start delayed' }, check), true);
+  });
+
+  it('does not cover a rain delay later in the day', () => {
+    const check = { ...TEST_CHECK, innings: card, lastBallAt: new Date(now - 30 * 60_000).toISOString(), now };
+
+    assert.equal(isStaleStoppage(rain, check), false);
+  });
+});
+
 // --- the list's own clock ---------------------------------------------------
 
 describe('a stoppage the score plays through', () => {
@@ -316,6 +354,45 @@ describe('a stoppage the score plays through', () => {
     // The end of an over holds the score still for minutes; the label is still a latch.
     now += 400_000;
     assert.equal(clearResumedStoppages([match(12.3, lunch)], watch, now)[0].note, null);
+  });
+
+  it('drops "Start Delayed" for good once the score moves under it', () => {
+    const startDelayed: MatchNote = { label: 'Start Delayed', kind: 'DELAY', paused: true, fromText: true };
+    const watch = new Map<string, StoppageWatch>();
+    let now = 1_000_000;
+
+    // Shown at once: until a ball is bowled, nothing says the day has started.
+    assert.equal(clearResumedStoppages([match(12, startDelayed)], watch, now)[0].note?.kind, 'DELAY');
+    now += 200_000;
+    assert.equal(clearResumedStoppages([match(12, startDelayed)], watch, now)[0].note?.kind, 'DELAY');
+    now += 2_000;
+    assert.equal(clearResumedStoppages([match(12.1, startDelayed)], watch, now)[0].note, null);
+
+    // An innings ends and the score sits still for the break; the day has still started.
+    now += 900_000;
+    assert.equal(clearResumedStoppages([match(12.1, startDelayed)], watch, now)[0].note, null);
+  });
+
+  it('gives way to the innings break the scores show', () => {
+    const textLunch: MatchNote = { ...lunch, fromText: true };
+    const allOut: Match = {
+      ...match(20, textLunch),
+      scorecard: { innings: [innings('AAA', 140, 10, 19.2), innings('BBB', 0, 0, 0, { phase: 'CURRENT' })] },
+    };
+
+    assert.equal(clearResumedStoppages([allOut], new Map(), 1_000_000)[0].note?.label, 'Innings Break');
+  });
+
+  it('keeps "Start Delayed" over an overnight declaration', () => {
+    const startDelayed: MatchNote = { label: 'Start Delayed', kind: 'DELAY', paused: true, fromText: true };
+    const watch = new Map<string, StoppageWatch>();
+    const declared: Match = {
+      ...match(12, startDelayed),
+      scorecard: { innings: [innings('AAA', 90, 3, 12, { declared: true }), innings('BBB', 0, 0, 0, { phase: 'CURRENT' })] },
+    };
+
+    clearResumedStoppages([match(12, startDelayed)], watch, 1_000_000);
+    assert.equal(clearResumedStoppages([declared], watch, 1_002_000)[0].note?.label, 'Start Delayed');
   });
 
   it('holds back a text-only break until the score has stood still', () => {

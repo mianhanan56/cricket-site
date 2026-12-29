@@ -182,6 +182,15 @@ const LATCH_PRONE_KINDS: ReadonlySet<MatchNoteKind> = new Set(['BREAK', 'STUMPS'
 // so a delivery this recent rules out a break while sitting out a review.
 const PLAY_RESUMED_MS = 150_000;
 
+// Stumps to the next day's first ball is 15 hours at the shortest, so a ball inside this
+// window was bowled today and the day has started.
+const SAME_DAY_MS = 12 * 3_600_000;
+
+/** The day's start held back ("Start Delayed"), which the upstream leaves up after the first ball. */
+function isStartDelay(note: MatchNote): boolean {
+  return note.kind === 'DELAY' && /^(day \d+\W*)?start (of play )?delayed\b/i.test(note.label);
+}
+
 /** What is known about the match, for judging a stoppage the upstream reported. */
 export interface StoppageCheck {
   innings: InningsScore[];
@@ -207,12 +216,13 @@ export function isStaleStoppage(note: MatchNote, check: StoppageCheck): boolean 
   // The toss is a one-time gate, so a single ball settles it.
   if (note.preToss) return check.innings.some(hasPlay);
 
+  const sinceBall = check.lastBallAt && check.now ? check.now - Date.parse(check.lastBallAt) : NaN;
+
+  if (isStartDelay(note)) return sinceBall < SAME_DAY_MS;
+
   if (!LATCH_PRONE_KINDS.has(note.kind)) return false;
 
-  if (check.lastBallAt && check.now) {
-    const bowled = Date.parse(check.lastBallAt);
-    if (Number.isFinite(bowled) && check.now - bowled < PLAY_RESUMED_MS) return true;
-  }
+  if (sinceBall < PLAY_RESUMED_MS) return true;
 
   if (!note.betweenInnings) return false;
 
@@ -237,14 +247,10 @@ export function feedCheckedNote(
 ): MatchNote | null {
   const note = match.note ?? null;
   if (!note) return null;
-  const stale = isStaleStoppage(note, {
-    innings: feed.innings.length ? feed.innings : match.scorecard?.innings ?? [],
-    format: match.format,
-    perOver: match.ballsPerOver,
-    lastBallAt: feed.lastBallAt,
-    now: feed.now,
-  });
-  return stale ? null : note;
+  const innings = feed.innings.length ? feed.innings : match.scorecard?.innings ?? [];
+  const perOver = match.ballsPerOver || DEFAULT_BALLS_PER_OVER;
+  const stale = isStaleStoppage(note, { innings, format: match.format, perOver, lastBallAt: feed.lastBallAt, now: feed.now });
+  return stale ? inningsBreakNote(innings, match.status, match.format, perOver) : note;
 }
 
 function hasPlay(inn: InningsScore): boolean {
@@ -252,7 +258,7 @@ function hasPlay(inn: InningsScore): boolean {
 }
 
 function isLatchProneStoppage(note: MatchNote | null | undefined): boolean {
-  return Boolean(note?.paused && LATCH_PRONE_KINDS.has(note.kind));
+  return Boolean(note?.paused && (LATCH_PRONE_KINDS.has(note.kind) || isStartDelay(note)));
 }
 
 /** One watched match: the stoppage it is reporting, and whether play went on under it. */
@@ -265,6 +271,8 @@ export interface StoppageWatch {
   moves: number;
   /** When the score was last seen to change, or the watch began. */
   stillSince: number;
+  /** Balls bowled when the watch began. */
+  balls?: number;
 }
 
 // One move can be the ball the note was called on, arriving a poll late; this
@@ -276,6 +284,11 @@ function scoreSignature(match: Match): string {
   return (match.scorecard?.innings ?? [])
     .map((inn) => `${inn.runs}/${inn.wickets}@${inn.overs}`)
     .join('|');
+}
+
+function ballsBowled(match: Match): number {
+  const perOver = match.ballsPerOver || DEFAULT_BALLS_PER_OVER;
+  return (match.scorecard?.innings ?? []).reduce((sum, inn) => sum + ballsFrom(inn.overs, perOver), 0);
 }
 
 /**
@@ -303,15 +316,29 @@ export function clearResumedStoppages(
 
     const label = match.note!.label;
     const signature = scoreSignature(match);
+    // The reported stoppage was picked over a derived innings break, which the scores may still show.
+    const dropped = (): Match => ({
+      ...match,
+      note: inningsBreakNote(match.scorecard?.innings ?? [], match.status, match.format, match.ballsPerOver || DEFAULT_BALLS_PER_OVER),
+    });
     const seen = watch.get(match.id);
+    const fresh = !seen || seen.label !== label;
+
+    // Nothing is bowled before a day starts, so a ball bowled under "Start Delayed" ends it for good.
+    // Balls, not the score: a declaration or a scorer's fix moves the score with none bowled.
+    if (isStartDelay(match.note!)) {
+      const balls = ballsBowled(match);
+      if (fresh) watch.set(match.id, { label, signature, movedAt: null, moves: 0, stillSince: now, balls });
+      return !fresh && balls > (seen.balls ?? balls) ? dropped() : match;
+    }
 
     // A text-only status must first be borne out by the score holding still:
     // on first sight nothing says whether it is current or hours old.
     const unconfirmed = (stillSince: number) => Boolean(match.note!.fromText) && now - stillSince < PLAY_RESUMED_MS;
 
-    if (!seen || seen.label !== label) {
+    if (fresh) {
       watch.set(match.id, { label, signature, movedAt: null, moves: 0, stillSince: now });
-      return unconfirmed(now) ? { ...match, note: null } : match;
+      return unconfirmed(now) ? dropped() : match;
     }
 
     const moved = seen.signature !== signature;
@@ -322,7 +349,7 @@ export function clearResumedStoppages(
 
     const latched = moves >= LATCHED_AFTER_MOVES;
     return latched || (movedAt !== null && now - movedAt < PLAY_RESUMED_MS) || unconfirmed(stillSince)
-      ? { ...match, note: null }
+      ? dropped()
       : match;
   });
 }

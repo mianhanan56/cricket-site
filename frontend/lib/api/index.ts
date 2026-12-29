@@ -5,7 +5,7 @@ export { getApiRankingList, getApiTeamRankings, getApiTeamRankingList } from './
 export type { ApiRankingRow, ApiTeamRankingRow } from './rankings';
 export { getApiMatches, toMatchStatus, toMatchFormat, toMatch, resultText, getApiMatch, getApiMatchList, getApiMatchListSeeded, matchListFromRaw } from './matches';
 export type { ApiRawMatch, ApiMatchesResponse } from './matches';
-export { decodeMatchNote, isStaleStoppage, feedCheckedNote, clearResumedStoppages } from './notes';
+export { decodeMatchNote, isStaleStoppage, feedCheckedNote, clearResumedStoppages, inningsBreakNote } from './notes';
 export type { StoppageWatch } from './notes';
 export { getApiScorecard, getApiScorecardSeeded, scorecardFromRaw } from './scorecard';
 export type { ApiScorecardBody } from './scorecard';
