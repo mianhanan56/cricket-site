@@ -17,7 +17,7 @@
     "@ducanh2912/next-pwa": "^10.2.9",
     "@vercel/analytics": "^2.0.1",
     "env-cmd": "^11.0.0",
-    "next": "^15.5.29",
+    "next": "^15.5.31",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -26,7 +26,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "eslint": "^8.57.1",
-    "eslint-config-next": "^15.5.29",
+    "eslint-config-next": "^15.5.31",
     "postcss-scss": "^4.0.9",
     "sass": "^1.77.0",
     "stylelint": "^18.2.0",

@@ -12,6 +12,9 @@ let made: number;
 let held: Map<string, string[]>;
 let reply: (path: string) => number | 'lost' | 'lost-after' | 'offline';
 let posts: string[];
+/** How many teams the Worker keeps, and whether it is one from before it said so. */
+let room: number;
+let old: boolean;
 let key: string;
 
 const manager = {
@@ -32,16 +35,17 @@ Object.assign(globalThis, {
   fetch: async (url: string, init?: { body: string }) => {
     const path = url.split('/push/')[1];
     if (path === 'key') return Response.json({ key });
-    const body = JSON.parse(init!.body) as { endpoint: string; teams: string[] };
+    const body = JSON.parse(init!.body) as { endpoint: string; teams: string[]; series: string[]; moments: string[] };
     posts.push(`${path} ${body.endpoint}`);
     const r = reply(path);
     if (r === 'offline') throw new TypeError('network');
+    const kept = (body.teams ?? []).slice(0, room);
     if (r === 200 || r === 'lost-after') {
-      if (path === 'subscribe') held.set(body.endpoint, body.teams);
+      if (path === 'subscribe') held.set(body.endpoint, kept);
       else held.delete(body.endpoint);
     }
     if (r === 'lost' || r === 'lost-after') throw new TypeError('network');
-    return Response.json({}, { status: r });
+    return Response.json(r === 200 && path === 'subscribe' && !old ? { teams: kept, series: body.series, moments: body.moments } : {}, { status: r });
   },
 });
 (window as unknown as { Notification: unknown }).Notification = Notification;
@@ -68,6 +72,8 @@ describe('signing up for push', async () => {
     held = new Map();
     reply = () => 200;
     posts = [];
+    room = 60;
+    old = false;
     key = KEY;
     ready = Promise.resolve(registration);
     installing = null;
@@ -80,8 +86,8 @@ describe('signing up for push', async () => {
     assert.deepEqual([...held], [['e1', ['A']]]);
     await sync(follow('B', 'A'));
     await sync(follow('A', 'B'));
-    assert.deepEqual([...held], [['e1', ['A', 'B']]]);
-    assert.equal(posts.length, 2, 'nothing new, nothing sent');
+    assert.deepEqual([...held], [['e1', ['B', 'A']]]);
+    assert.equal(posts.length, 2, 'only the order is new: nothing sent');
     await turn(false);
     assert.deepEqual([held.size, sub, pushStore.get()], [0, null, { on: false, sent: null, at: 0, drop: [] }]);
   });
@@ -191,6 +197,30 @@ describe('signing up for push', async () => {
     reply = () => 200;
     assert.equal(await sync(follow('A', 'B')), true);
     assert.deepEqual([...held], [['e1', ['A', 'B']]]);
+  });
+
+  it('remembers what the Worker kept, and does not ask again for the rest', async () => {
+    room = 1;
+    await turn(true, follow('A', 'B'));
+    assert.deepEqual([pushStore.get().sent?.asked.teams, pushStore.get().sent?.wants.teams], [['A', 'B'], ['A']]);
+    await sync(follow('A', 'B'));
+    assert.equal(posts.length, 1);
+  });
+
+  it('a Worker that does not say what it kept has kept it all', async () => {
+    old = true;
+    await turn(true, follow('A', 'B'));
+    assert.deepEqual(pushStore.get().sent?.wants, { teams: ['A', 'B'], series: [], moments: ['start', 'wicket', 'result'] });
+  });
+
+  it('a sign-up stored before the two were told apart is still good', async () => {
+    await turn(true);
+    const { on, at, drop, sent } = pushStore.get();
+    store.set('pc.push', JSON.stringify({ on, at, drop, sent: { endpoint: sent!.endpoint, wants: sent!.wants } }));
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    assert.deepEqual(pushStore.get().sent, sent);
+    await sync(follow('A'));
+    assert.equal(posts.length, 1);
   });
 
   it('a dead address is swapped once, and never remembered as accepted', async () => {

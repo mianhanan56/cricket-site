@@ -11,7 +11,7 @@ import { SHAPES } from '../shapes';
 import { readUpstreamJson } from '../upstream';
 import { detect, startOf, statusOf, wording, type ListMatch, type MatchNames, type Seen } from './detect';
 import { encrypt, parseVapid, Vapid, type PushTarget } from './encrypt';
-import { MOMENTS, readEndpoint, readSignUp, type Moment, type Renewal, type SignUp } from './rules';
+import { accepted, MOMENTS, readEndpoint, readSignUp, type Moment, type Renewal, type SignUp } from './rules';
 
 export const MAX_SUBSCRIBERS = 1_000;
 // The free plan allows 50 subrequests an invocation; a look spends up to two of them.
@@ -29,6 +29,8 @@ export const CHANGES_PER_DAY = 4_000;
 export const CHANGES_PER_BROWSER = 40;
 /** New sign-ups from one network a day. Loose: a mobile network can put thousands behind one address. */
 export const JOINS_PER_ADDRESS = 100;
+/** So one network can't use up the day's changes for everyone. */
+export const CHANGES_PER_ADDRESS = 400;
 export const PUSH_ADDRESS_HEADER = 'x-push-address';
 const LIVE_MS = 30 * SECOND;
 const MAX_SLEEP_MS = 30 * MINUTE;
@@ -94,8 +96,8 @@ export class PushHub extends DurableObject<HubEnv> {
   private readonly vapid: Vapid | null;
   /** Someone's follows changed while a look was under way, so the next comes soon. */
   private changed = false;
-  /** Today's sign-ups by calling address. In memory only, so no address is ever stored. */
-  private joins = { day: 0, by: new Map<string, number>() };
+  /** Today's sign-ups and changes by calling address. In memory only, so no address is ever stored. */
+  private byAddress = { day: 0, joins: new Map<string, number>(), changes: new Map<string, number>() };
 
   constructor(ctx: DurableObjectState, env: HubEnv) {
     super(ctx, env);
@@ -181,10 +183,19 @@ export class PushHub extends DurableObject<HubEnv> {
     const follows = JSON.stringify(asked.follows);
     const known = () => this.rows('SELECT * FROM subs WHERE endpoint = ?', endpoint)[0];
 
+    // Nothing left to send. What was held before must not go on being sent.
+    if (!asked.follows.length || !moments) {
+      const held = known();
+      if (held) this.drop(Number(held.id), endpoint);
+      return Response.json(accepted(asked));
+    }
+
     if (!known()) {
       if (this.count() >= MAX_SUBSCRIBERS) return Response.json({ error: 'Alerts are full' }, { status: 409 });
       if (this.changesToday() >= CHANGES_PER_DAY) return Response.json({ error: 'Try again' }, { status: 503 });
-      if (!this.mayJoin(address)) return Response.json({ error: 'Too many sign-ups' }, { status: 429 });
+      // Asked before the first alert goes out, which must not be followed by a refusal.
+      if (this.countOf('changes', address) >= CHANGES_PER_ADDRESS) return Response.json({ error: 'Too many changes' }, { status: 429 });
+      if (!this.within('joins', address, JOINS_PER_ADDRESS)) return Response.json({ error: 'Too many sign-ups' }, { status: 429 });
       // The first alert doubles as the check that a real browser is behind the address.
       const { sent } = await this.send({ endpoint, p256dh, auth }, JSON.stringify(WELCOME), 10 * 60, 'on');
       if (sent === 'again') return Response.json({ error: 'Try again' }, { status: 503 });
@@ -195,10 +206,13 @@ export class PushHub extends DurableObject<HubEnv> {
     // Read again: the same browser may have signed up twice during the send.
     const row = known();
     if (row && row.p256dh === p256dh && row.auth === auth && row.moments === moments && row.follows === follows) {
-      return new Response(null, { status: 204 });
+      return Response.json(accepted(asked));
     }
-    const refused = this.overused(row) ?? this.spend();
+    const refused = this.overused(row);
     if (refused) return refused;
+    if (!this.within('changes', address, CHANGES_PER_ADDRESS)) return Response.json({ error: 'Too many changes' }, { status: 429 });
+    const spent = this.spend();
+    if (spent) return spent;
     if (row) {
       this.rows('UPDATE subs SET p256dh = ?, auth = ?, moments = ?, follows = ?, failures = 0, day = ?, changes = ? WHERE id = ?', p256dh, auth, moments, follows, ...changesOn(row), Number(row.id));
     } else {
@@ -207,7 +221,7 @@ export class PushHub extends DurableObject<HubEnv> {
     }
     if (row?.follows !== follows) this.followsChanged();
     await this.wake(row?.follows !== follows);
-    return new Response(null, { status: 204 });
+    return Response.json(accepted(asked));
   }
 
   private changesToday(): number {
@@ -215,12 +229,16 @@ export class PushHub extends DurableObject<HubEnv> {
     return held?.day === today() ? held.n : 0;
   }
 
-  /** One browser leaving and joining over and over would use up everyone's changes. */
-  private mayJoin(address: string): boolean {
-    if (this.joins.day !== today()) this.joins = { day: today(), by: new Map() };
-    const n = (this.joins.by.get(address) ?? 0) + 1;
-    if (n > JOINS_PER_ADDRESS) return false;
-    this.joins.by.set(address, n);
+  private countOf(kind: 'joins' | 'changes', address: string): number {
+    if (this.byAddress.day !== today()) this.byAddress = { day: today(), joins: new Map(), changes: new Map() };
+    return this.byAddress[kind].get(address) ?? 0;
+  }
+
+  /** Counts one against an address's day; false once it has had `max`. */
+  private within(kind: 'joins' | 'changes', address: string, max: number): boolean {
+    const n = this.countOf(kind, address) + 1;
+    if (n > max) return false;
+    this.byAddress[kind].set(address, n);
     return true;
   }
 

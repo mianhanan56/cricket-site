@@ -8,8 +8,8 @@ export interface PushMessage {
   tag?: string;
 }
 
-/** A path on this site, or the home page: `//host` and `/\host` are other sites. */
-export const safePath = (raw: unknown): string => (typeof raw === 'string' && /^\/(?![/\\])/.test(raw) ? raw : '/');
+/** A path on this site, or the home page: `//host` and `/\host` are other sites, and browsers drop tabs and line breaks. */
+export const safePath = (raw: unknown): string => (typeof raw === 'string' && /^\/(?![/\\\s])/.test(raw) ? raw : '/');
 
 /** Always something to show: a browser takes the subscription away from a site that stays silent. */
 export function readPushMessage(text: string | undefined): PushMessage {

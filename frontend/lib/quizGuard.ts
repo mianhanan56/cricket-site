@@ -25,3 +25,30 @@ export function createBudget(max: number, windowMs: number): Budget {
     },
   };
 }
+
+export interface ReaderBudget {
+  /** Takes one from this reader's allowance; false when it is spent. */
+  spend(reader: string, now: number): boolean;
+  left(reader: string, now: number): boolean;
+}
+
+/** The same, for each reader on their own, so one can't use up everyone's. */
+export function createReaderBudget(max: number, windowMs: number): ReaderBudget {
+  let start = 0;
+  const used = new Map<string, number>();
+  const left = (reader: string, now: number) => {
+    if (now - start >= windowMs) {
+      start = now;
+      used.clear();
+    }
+    return (used.get(reader) ?? 0) < max;
+  };
+  return {
+    left,
+    spend(reader, now) {
+      if (!left(reader, now)) return false;
+      used.set(reader, (used.get(reader) ?? 0) + 1);
+      return true;
+    },
+  };
+}

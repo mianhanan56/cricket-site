@@ -379,7 +379,8 @@ every reader shares one bucket. With a shared secret the site says who is callin
 (`x-pulse-client-ip`) to every `/api/worker/*` request, and server-side reads
 (`frontend/lib/api/client.ts`) add the secret alone. The Worker then counts a proxied
 request against the reader's address and leaves a server read unlimited (one shared
-bucket for renders would let anyone drain it with uncached pages).
+bucket for renders would let anyone drain it with uncached pages). Every per-address limit
+counts an IPv6 reader by /64 (`src/address.ts`): one connection can pick any address in its own.
 
 Once the Worker has the secret it is also **locked to the site**: every data route answers
 403 `{error:'Forbidden'}` without a matching `x-pulse-proxy-secret`, so a script calling
@@ -472,7 +473,7 @@ Objects usage graph after deploying.
 | Route | Does |
 | --- | --- |
 | `GET /push/key` | `{key}`, the public half of `VAPID_KEY`; 503 when it isn't set |
-| `POST /push/subscribe` | `{endpoint, keys, teams, series, moments}`: stores or replaces a browser's sign-up. `{endpoint, keys, replaces}` swaps its address. 400 bad request, 410 address refused by its push service, 409 full (1,000), 429 or 503 try again later |
+| `POST /push/subscribe` | `{endpoint, keys, teams, series, moments}`: stores or replaces a browser's sign-up, and answers `{teams, series, moments}` with what it kept: malformed ids and follows past 60 are left out, and with nothing left the sign-up is deleted. `{endpoint, keys, replaces}` swaps its address. 400 bad request, 410 address refused by its push service, 409 full (1,000), 429 or 503 try again later |
 | `POST /push/unsubscribe` | `{endpoint}`: deletes it |
 
 - **Stored per browser:** push address, its two keys, team and series keys, moments, sign-up time, and counts of
@@ -480,7 +481,7 @@ Objects usage graph after deploying.
   (404/410), or refuses ten times running, is deleted.
 - **Addresses:** only Google's, Mozilla's, Apple's and Microsoft's push hosts (`src/push/rules.ts`), since the hub
   posts to whatever it holds. A new one is sent "Alerts are on" first and stored only if that is accepted.
-- **Limits:** 30 requests a minute and 100 sign-ups a day an address (counted in memory, no address is stored), 40
+- **Limits:** 30 requests a minute and 100 sign-ups and 400 changes a day an address (counted in memory, no address is stored; so the count starts again when the hub does), 40
   changes a day a browser, 4,000 changes a day in all (~5 rows each), since
   the free plan's 100k rows written a day are shared with the live hub and the records builder.
 - **Looking:** one alarm reads `/matches/live` every 30s while a followed match is live and moving, 2 then 5 minutes

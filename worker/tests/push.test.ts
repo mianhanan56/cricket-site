@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import worker from '../src/index';
 import { detect, wording, type ListMatch, type Seen } from '../src/push/detect';
 import { encrypt, fromBase64Url, parseVapid, toBase64Url, Vapid } from '../src/push/encrypt';
-import { CHANGES_PER_BROWSER, CHANGES_PER_DAY, JOINS_PER_ADDRESS, MAX_SUBSCRIBERS, pace, PushHub, SENDS_PER_RUN } from '../src/push/hub';
-import { readEndpoint, readSignUp } from '../src/push/rules';
+import { CHANGES_PER_ADDRESS, CHANGES_PER_BROWSER, CHANGES_PER_DAY, JOINS_PER_ADDRESS, MAX_SUBSCRIBERS, pace, PushHub, SENDS_PER_RUN } from '../src/push/hub';
+import { accepted, MAX_FOLLOWS, readEndpoint, readSignUp, type SignUp } from '../src/push/rules';
 import { Sql } from './stubs/sql';
 
 const NOW = Date.UTC(2026, 11, 28, 10);
@@ -93,10 +93,18 @@ test('a sign-up needs real keys, something followed and a moment we send', () =>
     endpoint: endpoint(), ...KEYS, follows: ['s:B', 't:A', 't:Z'], moments: 2,
   });
   for (const bad of [
-    null, 'x', {}, signUp({ teams: [] }), signUp({ teams: ["A' OR 1"] }), signUp({ teams: 'T1' }), signUp({ moments: ['chase'] }),
+    null, 'x', {}, signUp({ teams: [] }), signUp({ teams: 'T1' }), signUp({ moments: [] }),
     signUp({ moments: undefined }), signUp({ keys: { ...KEYS, auth: 'short' } }), signUp({ keys: undefined }), signUp({ endpoint: 'https://evil.test/' }),
-    signUp({ teams: Array.from({ length: 61 }, (_, i) => `T${i}`) }),
   ]) assert.equal(readSignUp(bad), null, JSON.stringify(bad)?.slice(0, 80));
+});
+
+test('a sign-up asking for too much keeps what is allowed, and is told what that is', () => {
+  const kept = readSignUp(signUp({ teams: ['T1', "A' OR 1", 7, null, 'x'.repeat(13)], series: ['S1', '../x'], moments: ['result', 'chase', 'start'] })) as SignUp;
+  assert.deepEqual(accepted(kept), { teams: ['T1'], series: ['S1'], moments: ['start', 'result'] });
+
+  const many = readSignUp(signUp({ teams: Array.from({ length: 58 }, (_, i) => `T${i}`), series: ['S1', 'S1', 'S2', 'S3'] })) as SignUp;
+  assert.equal(many.follows.length, MAX_FOLLOWS);
+  assert.deepEqual(accepted(many).series, ['S1', 'S2']);
 });
 
 // ---------------------------------------------------------------- What counts as news
@@ -251,7 +259,7 @@ async function hub() {
   const storage = { sql, getAlarm: async () => alarm, setAlarm: async (at: number) => void (alarm = at) };
   const make = () => new PushHub({ storage } as never, { VAPID_KEY: VAPID });
   let h = make();
-  const post = async (path: string, body: unknown) => (await h.fetch(new Request(`https://push${path}`, { method: 'POST', body: JSON.stringify(body) }))).status;
+  const post = async (path: string, body: unknown, from = '') => (await h.fetch(new Request(`https://push${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'x-push-address': from } }))).status;
   const outbox = () => sql.exec('SELECT * FROM outbox').toArray();
   return {
     post,
@@ -287,10 +295,10 @@ beforeEach(() => {
 test('signing up sends a first alert, and a wicket reaches only those who follow the match', async (t) => {
   const { pass } = clock(t);
   const h = await hub();
-  assert.equal(await h.post('/subscribe', signUp()), 204);
-  assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint(2), teams: ['T5'] })), 204);
-  assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint(3), teams: [], series: ['S1'], moments: ['result'] })), 204);
-  assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint(4), teams: ['T2'], series: ['S1'] })), 204);
+  assert.equal(await h.post('/subscribe', signUp()), 200);
+  assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint(2), teams: ['T5'] })), 200);
+  assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint(3), teams: [], series: ['S1'], moments: ['result'] })), 200);
+  assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint(4), teams: ['T2'], series: ['S1'] })), 200);
   assert.equal(sent.length, 4, 'each new address gets the first alert');
   assert.ok(h.alarm()! <= NOW + SECOND);
 
@@ -356,7 +364,7 @@ test('sign-ups stop at the ceiling, and those already in can still change theirs
     h.sql.exec('INSERT INTO subs (endpoint, p256dh, auth, moments, follows, at) VALUES (?, ?, ?, 7, ?, ?)', endpoint(i), KEYS.p256dh, KEYS.auth, '[]', NOW);
   }
   assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint('late') })), 409);
-  assert.equal(await h.post('/subscribe', signUp({ teams: ['T2'] })), 204);
+  assert.equal(await h.post('/subscribe', signUp({ teams: ['T2'] })), 200);
 });
 
 test('a big audience goes out in batches the free plan allows, nobody twice, nobody missed', async (t) => {
@@ -549,7 +557,32 @@ test('changes are few rows each, limited for a browser and for the day, and neve
   h.sleep();
   assert.equal(await h.post('/subscribe', signUp()), 503);
   pass(24 * 60 * MINUTE);
-  assert.equal(await h.post('/subscribe', signUp()), 204);
+  assert.equal(await h.post('/subscribe', signUp()), 200);
+});
+
+test('one address cannot use up the day’s changes for everyone', async (t) => {
+  clock(t);
+  const h = await hub();
+  const browsers = Math.ceil(CHANGES_PER_ADDRESS / CHANGES_PER_BROWSER) + 1;
+  const answers: number[] = [];
+  for (let i = 0; i < browsers; i++) {
+    for (let j = 0; j < CHANGES_PER_BROWSER; j++) answers.push(await h.post('/subscribe', signUp({ endpoint: endpoint(i), teams: [`T${j}`] }), '203.0.113.9'));
+  }
+  assert.equal(answers.indexOf(429), CHANGES_PER_ADDRESS);
+  sent = [];
+  assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint('new') }), '203.0.113.9'), 429);
+  assert.equal(sent.length, 0, 'no "Alerts are on" before a refusal');
+  assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint('other') }), '198.51.100.7'), 200);
+});
+
+test('a sign-up left with nothing that can be followed ends the one before it', async (t) => {
+  clock(t);
+  const h = await hub();
+  assert.equal(await h.post('/subscribe', signUp({ teams: [''] })), 200);
+  assert.deepEqual([h.subs().length, sent.length], [0, 0], 'nothing stored, no first alert');
+  await h.post('/subscribe', signUp());
+  assert.equal(await h.post('/subscribe', signUp({ teams: ['', 'a-b'] })), 200);
+  assert.equal(h.subs().length, 0);
 });
 
 test('a day’s writes used up does not make a run throw', async (t) => {
@@ -646,6 +679,13 @@ test('the routes hand out the public half of the key only, and take sign-ups fro
   assert.equal((await call('/push/subscribe')).status, 405);
   assert.equal((await call('/push/subscribe', { method: 'POST', body: '{}' })).status, 415);
   assert.equal((await call('/push/subscribe', { ...JSON_POST, body: 'x'.repeat(9_000) })).status, 413);
+
+  // Sent in pieces with no length given: read only as far as the limit.
+  let pulled = 0;
+  const endless = new ReadableStream({ pull: (c) => (pulled++, c.enqueue(new Uint8Array(1_024).fill(120))) });
+  const streamed = await call('/push/subscribe', { ...JSON_POST, body: endless, duplex: 'half' } as RequestInit);
+  assert.deepEqual([streamed.status, streamed.passed], [413, []]);
+  assert.ok(pulled < 20, `${pulled} pieces read`);
   assert.equal((await call('/push/subscribe', JSON_POST, { PUSH_LIMITER: { limit: async () => ({ success: false }) } })).status, 429);
   assert.equal((await call('/push/kick', JSON_POST)).status, 404, 'the inner route is not reachable from outside');
 });

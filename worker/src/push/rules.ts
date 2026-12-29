@@ -6,9 +6,9 @@ import { fromBase64Url, type PushTarget } from './encrypt';
 export const MOMENTS = { start: 1, wicket: 2, result: 4 } as const;
 export type Moment = keyof typeof MOMENTS;
 
-export const MAX_BODY_CHARS = 8_192;
+export const MAX_BODY_BYTES = 8_192;
 const MAX_ENDPOINT_CHARS = 1_024;
-const MAX_FOLLOWS = 60;
+export const MAX_FOLLOWS = 60;
 
 // The hub posts to whatever address it is given, so only the browsers' own push services are taken.
 const SERVICES = [
@@ -22,7 +22,7 @@ const SERVICES = [
 const WINDOWS_QUERY = /^\?token=(?:[\w.~-]|%(?:2B|2F|3D))+$/i;
 
 export interface SignUp extends PushTarget {
-  /** "t:<team key>" and "s:<series key>", sorted. */
+  /** "t:<team key>" and "s:<series key>", sorted. Empty when nothing asked for can be followed. */
   follows: string[];
   /** MOMENTS bits. */
   moments: number;
@@ -59,7 +59,14 @@ function bytes(raw: unknown, length: number): string | null {
 }
 
 const keysOf = (raw: unknown, prefix: string): string[] | null =>
-  Array.isArray(raw) && raw.every((k) => typeof k === 'string' && KEY.test(k)) ? raw.map((k) => `${prefix}:${k}`) : null;
+  Array.isArray(raw) ? raw.filter((k): k is string => typeof k === 'string' && KEY.test(k)).map((k) => `${prefix}:${k}`) : null;
+
+/** What a browser is told of its sign-up: the follows and moments kept, which can be fewer than it asked for. */
+export const accepted = ({ follows, moments }: SignUp) => ({
+  teams: follows.filter((f) => f.startsWith('t:')).map((f) => f.slice(2)),
+  series: follows.filter((f) => f.startsWith('s:')).map((f) => f.slice(2)),
+  moments: (Object.keys(MOMENTS) as Moment[]).filter((m) => moments & MOMENTS[m]),
+});
 
 export function readSignUp(body: unknown): SignUp | Renewal | null {
   if (typeof body !== 'object' || body === null) return null;
@@ -77,9 +84,9 @@ export function readSignUp(body: unknown): SignUp | Renewal | null {
 
   const teams = keysOf(b.teams, 't');
   const series = keysOf(b.series, 's');
-  if (!teams || !series || !Array.isArray(b.moments)) return null;
-  const follows = [...new Set([...teams, ...series])].sort();
+  if (!teams || !series || !Array.isArray(b.moments) || !b.moments.length) return null;
+  if (!(b.teams as unknown[]).length && !(b.series as unknown[]).length) return null;
+  const follows = [...new Set([...teams, ...series])].slice(0, MAX_FOLLOWS).sort();
   const moments = b.moments.reduce<number>((bits, m) => bits | (Object.hasOwn(MOMENTS, m) ? MOMENTS[m as Moment] : 0), 0);
-  if (!follows.length || follows.length > MAX_FOLLOWS || !moments) return null;
   return { endpoint, p256dh, auth, follows, moments };
 }

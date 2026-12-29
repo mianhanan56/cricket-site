@@ -33,6 +33,8 @@ the data source "the upstream" — never name it (user rule); only `worker/src` 
   until then the averages just don't show.
 - Push alerts (2026-12-28) are built, not deployed: set `VAPID_KEY` once, deploy the Worker (migration `v3`), then the
   site (worker/README › Push alerts). The switch stays hidden until the Worker has the key.
+- Security pass (2026-12-29) is built, not deployed: `npm install` in `frontend/` first (Next 15.5.31 and patched
+  packages), then Worker before site as always.
 - Redesign: home and match centre have had their layout pass; next pages are the user's pick
   (series, fixtures, rankings, teams, players).
 
@@ -83,6 +85,7 @@ cd frontend && npm run check:live               # audits today's live feed (netw
 - "Live" anywhere a reader sees it means `isLiveNow` (`lib/matchState.ts`), never `status === 'LIVE'`.
   Stumps matches are in Home's All tab only. This rule is final (user, 2026-10-07).
 - Never guess result attribution or Player of the Match; unattributable results are counted separately.
+- Checks belong on the server: the browser asks, the Worker or route decides and answers with what it did.
 - Security: a new Worker route's string params need an `enum`/`pattern`; a new third-party origin needs
   a CSP entry in `next.config.js`; `/_next/image` is off. Worker error bodies carry only the upstream
   status — use `npm run tail` for the upstream's text.

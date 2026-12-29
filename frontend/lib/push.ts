@@ -22,24 +22,26 @@ export interface PushWants {
   moments: FollowMoment[];
 }
 
-// The Worker's own limits (worker/src/push/rules.ts): one id past them and it refuses the whole sign-up.
-const KEY = /^[A-Za-z0-9]{1,12}$/;
-const MAX_FOLLOWS = 60;
-
-/** What the Worker should hold for this browser, or null for nothing at all. */
+/** What the Worker is asked to hold for this browser, or null for nothing at all. It decides what it keeps. */
 export function pushWants(on: boolean, follows: Follows, prefs: FollowAlerts): PushWants | null {
-  const ids = (list: Array<{ id: string }>) => list.map((e) => e.id).filter((id) => KEY.test(id));
+  const ids = (list: Array<{ id: string }>) => list.map((e) => e.id);
   const moments = (Object.keys(PUSH_MOMENTS) as FollowMoment[]).filter((m) => !prefs.off.includes(m));
-  const teams = ids(follows.teams).slice(0, MAX_FOLLOWS).sort();
-  const series = ids(follows.series).slice(0, MAX_FOLLOWS - teams.length).sort();
+  const teams = ids(follows.teams);
+  const series = ids(follows.series);
   return on && prefs.on && moments.length && teams.length + series.length ? { teams, series, moments } : null;
 }
+
+/** The order follows were made in decides which are kept when there are too many, but is no change by itself. */
+const sameWants = (a: PushWants, b: PushWants) => {
+  const flat = (w: PushWants) => JSON.stringify([[...w.teams].sort(), [...w.series].sort(), w.moments]);
+  return flat(a) === flat(b);
+};
 
 interface PushRecord {
   /** The reader's switch. */
   on: boolean;
-  /** What the Worker last accepted, and for which address. */
-  sent: { endpoint: string; wants: PushWants } | null;
+  /** What was last asked of the Worker, what it kept of that (`wants`), and for which address. */
+  sent: { endpoint: string; asked: PushWants; wants: PushWants } | null;
   at: number;
   /** Addresses given up that the Worker hasn't confirmed deleting. */
   drop: string[];
@@ -51,12 +53,16 @@ const MAX_DROPS = 5;
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
 function readSent(raw: unknown): PushRecord['sent'] {
-  if (!isRecord(raw) || typeof raw.endpoint !== 'string' || !isRecord(raw.wants)) return null;
-  const { teams, series, moments } = raw.wants;
-  return {
-    endpoint: raw.endpoint,
-    wants: { teams: strings(teams), series: strings(series), moments: strings(moments).filter((m) => m in PUSH_MOMENTS) as FollowMoment[] },
-  };
+  if (!isRecord(raw) || typeof raw.endpoint !== 'string') return null;
+  const wants = readWants(raw.wants);
+  // Records from before the Worker said what it kept have no `asked`.
+  return wants && { endpoint: raw.endpoint, asked: readWants(raw.asked) ?? wants, wants };
+}
+
+function readWants(raw: unknown): PushWants | null {
+  if (!isRecord(raw)) return null;
+  const { teams, series, moments } = raw;
+  return { teams: strings(teams), series: strings(series), moments: strings(moments).filter((m) => m in PUSH_MOMENTS) as FollowMoment[] };
 }
 
 export const pushStore = createPersisted<PushRecord>('pc.push', EMPTY, (raw) =>
@@ -67,7 +73,7 @@ export const pushStore = createPersisted<PushRecord>('pc.push', EMPTY, (raw) =>
 
 /**
  * True when the Worker is sending this event, so an open tab need not raise it as well. Judged by
- * what the Worker accepted, not by the follows: those can be ahead of it.
+ * what the Worker kept, not by the follows: those can be ahead of it, or more than it takes.
  */
 export function pushSends({ sent }: Pick<PushRecord, 'sent'>, trigger: TriggerKind, m: Match): boolean {
   if (!sent?.wants.moments.some((k) => PUSH_MOMENTS[k] === trigger)) return false;
@@ -195,16 +201,20 @@ async function register(wants: PushWants): Promise<boolean> {
 
   for (const lastTry of [false, true]) {
     const sub = await subscription(pushManager);
-    const next = { endpoint: sub.endpoint, wants };
+    const { endpoint } = sub;
     const { sent, at } = pushStore.get();
-    if (JSON.stringify(sent) === JSON.stringify(next) && Date.now() - at < RENEW_MS) return clearDrops();
+    const same = sent?.endpoint === endpoint && sameWants(sent.asked, wants);
+    if (same && Date.now() - at < RENEW_MS) return clearDrops();
 
     const res = await post('subscribe', { ...sub.toJSON(), ...wants });
     if (res.ok) {
+      const reply: unknown = await res.json().catch(() => null);
+      // A Worker from before it answered with what it kept takes everything or nothing.
+      const kept = isRecord(reply) && Array.isArray(reply.teams) ? readWants(reply)! : wants;
       pushStore.set((prev) => {
         // The browser can swap its address without the service worker managing to pass it on.
-        const drop = [...prev.drop, ...(prev.sent ? [prev.sent.endpoint] : [])].filter((e) => e !== next.endpoint);
-        return { ...prev, sent: next, at: Date.now(), drop: [...new Set(drop)].slice(-MAX_DROPS) };
+        const drop = [...prev.drop, ...(prev.sent ? [prev.sent.endpoint] : [])].filter((e) => e !== endpoint);
+        return { ...prev, sent: { endpoint, asked: wants, wants: kept }, at: Date.now(), drop: [...new Set(drop)].slice(-MAX_DROPS) };
       });
       return clearDrops();
     }

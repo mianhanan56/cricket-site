@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { clientIp } from '@/lib/clientIp';
 
 const SECRET_HEADER = 'x-pulse-proxy-secret';
 const CLIENT_IP_HEADER = 'x-pulse-client-ip';
@@ -16,11 +17,6 @@ export function middleware(request: NextRequest) {
     headers.set(CLIENT_IP_HEADER, clientIp(request.headers) ?? 'unknown');
   }
   return NextResponse.next({ request: { headers } });
-}
-
-function clientIp(headers: Headers): string | null {
-  const ip = headers.get('x-real-ip') ?? headers.get('x-forwarded-for')?.split(',')[0];
-  return ip?.trim() || null;
 }
 
 export const config = { matcher: '/api/worker/:path*' };

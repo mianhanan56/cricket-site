@@ -1,5 +1,6 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { addressBucket } from '../src/address';
 import worker from '../src/index';
 
 // The handler against a fake edge cache and a scripted upstream.
@@ -184,7 +185,53 @@ test("through the site's proxy, each reader is counted by their own address", as
   await get('/health', { env, headers: via('2001:db8::1') });
   await get('/health', { env, headers: { 'CF-Connecting-IP': '76.76.21.21', 'x-pulse-proxy-secret': SECRET } });
   // The site's own render is not limited.
-  assert.deepEqual(seen, ['reader:203.0.113.9', 'reader:2001:db8::1']);
+  assert.deepEqual(seen, ['reader:203.0.113.9', 'reader:2001:db8:0:0::/64']);
+});
+
+test('an IPv6 reader is one reader, whichever of their addresses they call from', () => {
+  for (const ip of ['2001:db8:1:2::1', '2001:DB8:1:2:ffff:eeee:dddd:cccc', '2001:0db8:0001:0002::']) assert.equal(addressBucket(ip), '2001:db8:1:2::/64', ip);
+  assert.notEqual(addressBucket('2001:db8:1:3::1'), addressBucket('2001:db8:1:2::1'));
+  assert.equal(addressBucket('::1'), '0:0:0:0::/64');
+  assert.equal(addressBucket('203.0.113.9'), '203.0.113.9');
+  assert.equal(addressBucket('::ffff:203.0.113.9'), '203.0.113.9');
+  for (const bad of [null, '', 'unknown', '1::2::3', '1:2:3', '1:2:3:4:5:6:7:8:9', 'fffff::1', '1:2:3:4:5:6:7::8:9', 'x'.repeat(500)]) assert.equal(addressBucket(bad), 'unknown', String(bad));
+});
+
+test('a page in place of data is a failure: never cached, never served from the site', async () => {
+  const page = () => new Response('<script>alert(1)</script>', { headers: { 'Content-Type': 'text/html' } });
+  for (const path of ['/match/info?key=13Q6', '/mapping?t=ZQ1', '/matches/live']) {
+    calls = [];
+    upstream = page;
+    const res = await get(path);
+    assert.equal(res.status, 502, path);
+    assert.ok(!(await res.text()).includes('script'), path);
+    await settle();
+    await get(path);
+    assert.equal(calls.length, 2, `${path} was cached`);
+  }
+
+  upstream = () => Response.json({ a: 1 });
+  const good = await (await get('/match/info?key=13Q6')).text();
+  await settle();
+  for (const [url, res] of cache) {
+    const headers = new Headers(res.headers);
+    headers.set('x-worker-age-basis', '0');
+    cache.set(url, new Response(await res.text(), { headers }));
+  }
+  upstream = page;
+  await get('/match/info?key=13Q6');
+  await settle();
+  assert.equal(await (await get('/match/info?key=13Q6')).text(), good, 'the last good copy stays');
+});
+
+test('data goes out as JSON, whatever type the upstream gives it', async () => {
+  upstream = () => new Response('{"a":1}', { headers: { 'Content-Type': 'text/html' } });
+  for (const path of ['/match/info?key=13Q6', '/match/info?key=13Q6', '/nope']) {
+    const res = await get(path);
+    assert.equal(res.headers.get('Content-Type'), 'application/json');
+    assert.equal(res.headers.get('X-Content-Type-Options'), 'nosniff');
+    await settle();
+  }
 });
 
 test('a forwarded address without the right secret is ignored', async () => {

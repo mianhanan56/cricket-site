@@ -9,6 +9,7 @@
 // the `prev` seq it follows, so a client can tell when one went missing.
 
 import { DurableObject } from 'cloudflare:workers';
+import { addressBucket } from './address';
 import {
   admit,
   isIdle,
@@ -139,7 +140,7 @@ export class LiveHub extends DurableObject<unknown> {
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return this.poll(request);
     }
-    const address = `ip:${request.headers.get('CF-Connecting-IP') ?? 'unknown'}`;
+    const address = `ip:${addressBucket(request.headers.get('CF-Connecting-IP'))}`;
     if (this.full(address)) {
       this.dropIdle();
       if (this.full(address)) return new Response('Too many connections', { status: 503, headers: { 'Retry-After': '60' } });
@@ -245,13 +246,13 @@ export class LiveHub extends DurableObject<unknown> {
       return;
     }
 
-    let msg: { type?: unknown; topics?: unknown };
+    let msg: { type?: unknown; topics?: unknown } | null;
     try {
       msg = JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw));
     } catch {
       return;
     }
-    if (msg.type !== 'subscribe' && msg.type !== 'unsubscribe') return;
+    if (msg?.type !== 'subscribe' && msg?.type !== 'unsubscribe') return;
     const asked: unknown[] = Array.isArray(msg.topics) ? msg.topics : [];
 
     if (msg.type === 'subscribe' && asked.some((t) => typeof t === 'string' && t !== 'matches')) await this.readKnown();

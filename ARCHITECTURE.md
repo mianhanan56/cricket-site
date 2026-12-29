@@ -76,7 +76,8 @@ commands inside `frontend/` or `worker/`.
   header, `/health` and preflights stay open, and `/live` also refuses a dial with no `Origin`.
   Rollout order and local dev: `worker/README.md` › Rate limits and the site lock.
 - Callers are told little (2026-11-11): `/health` is `{status:'ok'}`, an unknown path `{error:'Not found'}`,
-  a failed upstream call `{error, status}` — the upstream's URL and error text go to the log only. An
+  a failed upstream call `{error, status}` — the upstream's URL and error text go to the log only. A 200 that
+  isn't JSON is a failure too, never cached; answers always go out as JSON with `nosniff`. An
   upstream 400/404 is held 60s in the edge cache (not 401/403/408/429/5xx, which are outages, and never
   over a body being served stale). `RATE_LIMITER` (3000/min per reader) runs before every
   route. Browsers and server renders both reach the Worker from Vercel's addresses, so `CF-Connecting-IP`
@@ -494,7 +495,7 @@ Notifications panel) is off until the reader turns it on. `lib/push.ts` then sub
 address, followed teams and series, and the wanted moments (match start, wickets, results only: 50s, close chases,
 players and the reader's own alerts need a ball feed and stay tab-open). `PushSync` (root layout) re-posts when follows
 change and once a day; muting, unfollowing everything or switching off deletes it on the Worker. `pc.push` holds the
-switch, what the Worker last accepted, and addresses it hasn't confirmed deleting; whatever failed is retried. The Worker side is worker/README › Push alerts. Event keys are the engine's
+switch, what was asked of the Worker and what it kept (it applies the rules, the browser only stores its answer), and addresses it hasn't confirmed deleting; whatever failed is retried. The Worker side is worker/README › Push alerts. Event keys are the engine's
 own, used as notification tags, and `pushSends` stops an open tab raising what the Worker has accepted to send.
 A sign-up needs the service worker, which on a first visit installs only after the whole app is saved: `workerReady`
 waits up to 2 minutes while that is under way, and 10 s when nothing is.
@@ -523,13 +524,13 @@ imported only by the route, so none of it ships to the browser:
   and the result quiz replaces the warm-up (the warm-up stays up meanwhile).
 - none — earlier than 6 hours before the start.
 
-- `app/api/quiz/route.ts` — `GET /api/quiz?match=<id>`. 404 when `quizKind` is none, when no warm-up
+- `app/api/quiz/route.ts` — `GET /api/quiz?match=<id>`, no other params (400: they would get past the CDN's copy). 404 when `quizKind` is none, when no warm-up
   source exists, or when `GEMINI_API_KEY` is unset; 503 when a result quiz fails. The kind check runs
   outside the cache so a match that isn't ready never stores a miss.
 - Abuse limits (2026-11-11): a failed generation is remembered for the rest of its 15-minute window
   (`match-quiz-failed-v1`, shared across instances; `lib/quizGuard.ts`), so a match that can't be
   quizzed costs one model call a window instead of one a request; each instance starts at most 40
-  generations an hour. Either case answers 503 without calling the model.
+  generations an hour, 8 of them for any one address. Any of these answers 503 without calling the model.
 - `unstable_cache` keeps one result quiz per match for 30 days (key `match-quiz-v4`; bump it to
   regenerate every quiz, and on any change to the cached shape), so each match costs one model call.
   An in-flight map in the route makes concurrent misses on one instance share a single generation
@@ -703,7 +704,7 @@ Audit and remediation 2026-11-11: `SECURITY_AUDIT_2026-11-11.md` (findings PC-01
 - Tests: `frontend/tests/{securityHeaders,keys,quizGuard,notifications}.test.ts`; `worker/tests/*.test.ts`.
 - Not fixable in code: the Worker's daily request allowance (needs a Cloudflare rate-limiting rule on a custom
   domain), Vercel Firewall limits, a quota cap on the Gemini key.
-- Next.js 15.5.29 / React 19 since 2026-11-12 (PC-01: 14.2.35 was the last 14.x and had 25 unpatched advisories).
+- Next.js 15.5 (15.5.31, 2026-12-29) / React 19 since 2026-11-12 (PC-01: 14.2.35 was the last 14.x and had 25 unpatched advisories).
 
 ## SEO
 

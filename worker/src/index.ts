@@ -4,6 +4,7 @@
 // With WORKER_PROXY_SECRET set, data routes answer only the site (its proxy and its renders).
 // The one thing it accepts is a sign-up for push alerts (src/push).
 
+import { addressBucket } from './address';
 import { POLL_ADDRESS_HEADER } from './live';
 import { UPSTREAMS } from './upstreams';
 import { fetchUpstream, UPSTREAM_TIMEOUT_MS } from './upstream';
@@ -12,7 +13,7 @@ import { SHAPE_VERSION } from './shape';
 import { SHAPES } from './shapes';
 import { parseVapid } from './push/encrypt';
 import { PUSH_ADDRESS_HEADER } from './push/hub';
-import { MAX_BODY_CHARS } from './push/rules';
+import { MAX_BODY_BYTES } from './push/rules';
 import {
   matchRoute,
   ParamError,
@@ -49,7 +50,6 @@ export interface Env {
 
 const PROXY_SECRET_HEADER = 'x-pulse-proxy-secret';
 const CLIENT_IP_HEADER = 'x-pulse-client-ip';
-const ADDRESS = /^[0-9A-Fa-f:.]{2,45}$/;
 
 // How long past its TTL a cached body may still be served when upstream fails.
 // Stale scores beat a broken page.
@@ -70,14 +70,8 @@ const RETRY_AFTER_SECONDS = 10;
 // missing or stale join the one call instead of each going upstream.
 const inFlight = new Map<string, Promise<FetchOutcome>>();
 
-/** A fetched body, held as bytes so every joining caller can build its own Response. */
-interface StoredBody {
-  body: ArrayBuffer;
-  contentType: string;
-}
-
-/** What one upstream attempt produced. `status: 0` means the call never landed. */
-type FetchOutcome = { ok: true; stored: StoredBody } | { ok: false; status: number };
+/** What one upstream attempt produced: its body, as bytes so every joining caller can build its own Response. `status: 0` means the call never landed. */
+type FetchOutcome = { ok: true; body: ArrayBuffer } | { ok: false; status: number };
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -186,15 +180,34 @@ async function servePush(request: Request, url: URL, env: Env, address: string, 
     cors.set('Retry-After', '60');
     return json({ error: 'Too many requests' }, 429, cors);
   }
-  if (Number(request.headers.get('Content-Length') ?? 0) > MAX_BODY_CHARS) return json({ error: 'Too large' }, 413, cors);
-  const body = await request.text();
-  if (body.length > MAX_BODY_CHARS) return json({ error: 'Too large' }, 413, cors);
+  const body = await readBody(request, MAX_BODY_BYTES);
+  if (body === null) return json({ error: 'Too large' }, 413, cors);
   try {
     const res = await pushHub(env).fetch(`https://push${url.pathname.slice('/push'.length)}`, { method: 'POST', body, headers: { [PUSH_ADDRESS_HEADER]: address } });
     return res.status === 204 ? json({ ok: true }, 200, cors) : json(await res.json(), res.status, cors);
   } catch (err) {
     console.warn('push hub unreachable', String(err));
     return json({ error: 'Push alerts unavailable' }, 502, cors);
+  }
+}
+
+/** The body as text, or null once it runs past `max`: a sender can leave out its length, or lie about it. */
+async function readBody(request: Request, max: number): Promise<string | null> {
+  if (Number(request.headers.get('Content-Length') ?? 0) > max) return null;
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
   }
 }
 
@@ -267,12 +280,12 @@ async function serveBuilt(
  * the site's address.
  */
 function rateBucket(request: Request, env: Env): { limiter?: RateLimit; key: string } {
-  const direct = { limiter: env.RATE_LIMITER, key: request.headers.get('CF-Connecting-IP') ?? 'unknown' };
+  const direct = { limiter: env.RATE_LIMITER, key: addressBucket(request.headers.get('CF-Connecting-IP')) };
   if (!fromSite(request, env)) return direct;
   const client = request.headers.get(CLIENT_IP_HEADER)?.trim();
   // The site's own render: one shared bucket would let anyone exhaust it with uncached pages.
   if (!client) return { key: 'server' };
-  return { limiter: env.RATE_LIMITER, key: ADDRESS.test(client) ? client : 'unknown' };
+  return { limiter: env.RATE_LIMITER, key: addressBucket(client) };
 }
 
 function fromSite(request: Request, env: Env): boolean {
@@ -328,7 +341,7 @@ async function serve(
     ctx.waitUntil(refresh);
     if (ageSeconds > (route.maxStale?.(params) ?? Infinity)) {
       const fresh = await within(refresh, FRESH_WAIT_MS);
-      if (fresh?.ok) return withHeaders(responseFrom(fresh.stored), cors, 'MISS', route.ttl);
+      if (fresh?.ok) return withHeaders(responseFrom(fresh.body), cors, 'MISS', route.ttl);
     }
     return withHeaders(cached, cors, 'STALE', route.ttl);
   }
@@ -339,7 +352,7 @@ async function serve(
   const outcome = await fetchAndStore(cacheKey, route, params, cache, ctx, true);
   if (!outcome.ok) return upstreamError(outcome.status, cors);
 
-  return withHeaders(responseFrom(outcome.stored), cors, 'MISS', route.ttl);
+  return withHeaders(responseFrom(outcome.body), cors, 'MISS', route.ttl);
 }
 
 /** The promise's value, or null once `ms` have passed. */
@@ -370,27 +383,18 @@ async function serveMapping(
   const res = await serve(route, rest, cors, ctx);
   if (!res.ok) return res;
 
-  const text = await res.text();
+  const fetched = (await res.json().catch(() => null)) as Partial<Mapping> | null;
+  // A page an older deploy cached.
+  if (!fetched) return upstreamError(502, cors);
   const headers = new Headers(res.headers);
   headers.delete('Content-Length');
-  let fetched: Partial<Mapping>;
-  try {
-    fetched = JSON.parse(text) as Partial<Mapping>;
-  } catch {
-    // Not the shape we know: hand it on as the upstream sent it.
-    return new Response(text, { status: res.status, headers });
-  }
-
   remember(rest, fetched);
   return new Response(JSON.stringify(shape(merge(held, fetched))), { status: 200, headers });
 }
 
 /** A caller's own Response over a shared, already-read body. */
-function responseFrom(stored: StoredBody): Response {
-  return new Response(stored.body, {
-    status: 200,
-    headers: { 'Content-Type': stored.contentType },
-  });
+function responseFrom(body: ArrayBuffer): Response {
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } });
 }
 
 /**
@@ -421,12 +425,13 @@ function fetchAndStore(
       }
 
       const raw = await fresh.arrayBuffer();
-      if (route.failed && bodyFailed(raw, route.failed)) {
+      const parsed = parseJson(raw);
+      // A page instead of data (a block, a maintenance notice) must not be cached, nor served from the site's own address.
+      if (!parsed || route.failed?.(parsed.value)) {
         console.warn('upstream error in body', { route: route.match, detail: new TextDecoder().decode(raw).slice(0, 300) });
         return { ok: false, status: 502 };
       }
-      const contentType = fresh.headers.get('Content-Type') ?? 'application/json';
-      return { ok: true, stored: store(cacheKey, raw, contentType, route, cache, ctx) };
+      return { ok: true, body: store(cacheKey, raw, parsed.value, route, cache, ctx) };
     } catch (err) {
       // status 0 is "never got a reply", which is a 502 rather than a passthrough.
       const timedOut = err instanceof Error && err.name === 'TimeoutError';
@@ -463,17 +468,17 @@ function fetchAndStore(
 function store(
   cacheKey: Request,
   raw: ArrayBuffer,
-  contentType: string,
+  parsed: unknown,
   route: RouteDef,
   cache: Cache,
   ctx: ExecutionContext
-): StoredBody {
+): ArrayBuffer {
   const ttl = route.ttl;
   // /mapping is shaped after its merge with the names held in memory (serveMapping).
-  const body = route.match === '/mapping' ? raw : shapeBody(raw, SHAPES[route.match]);
+  const body = route.match === '/mapping' ? raw : shapeBody(raw, parsed, SHAPES[route.match]);
 
   const headers = new Headers({
-    'Content-Type': contentType,
+    'Content-Type': 'application/json',
     'x-worker-age-basis': String(Date.now()),
     // Keep the entry alive past its TTL so the stale-on-error path has
     // something to fall back to.
@@ -482,22 +487,22 @@ function store(
 
   ctx.waitUntil(cache.put(cacheKey, new Response(body, { status: 200, headers })));
 
-  return { body, contentType };
+  return body;
 }
 
-function bodyFailed(raw: ArrayBuffer, failed: (body: unknown) => boolean): boolean {
+/** Boxed, because a body of `null` is JSON too. */
+function parseJson(raw: ArrayBuffer): { value: unknown } | null {
   try {
-    return failed(JSON.parse(new TextDecoder().decode(raw)));
+    return { value: JSON.parse(new TextDecoder().decode(raw)) as unknown };
   } catch {
-    return true;
+    return null;
   }
 }
 
-/** The body with its route's shape applied; one that isn't JSON is passed on as sent. */
-function shapeBody(raw: ArrayBuffer, shape: ((value: unknown) => unknown) | undefined): ArrayBuffer {
+/** The body with its route's shape applied; one the shape can't read is passed on as sent. */
+function shapeBody(raw: ArrayBuffer, parsed: unknown, shape: ((value: unknown) => unknown) | undefined): ArrayBuffer {
   if (!shape) return raw;
   try {
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(raw));
     return new TextEncoder().encode(JSON.stringify(shape(parsed))).buffer as ArrayBuffer;
   } catch {
     return raw;
@@ -507,6 +512,8 @@ function shapeBody(raw: ArrayBuffer, shape: ((value: unknown) => unknown) | unde
 function withHeaders(response: Response, cors: Headers, status: string, ttl: number): Response {
   const headers = new Headers(response.headers);
   for (const [k, v] of cors) headers.set(k, v);
+  // Whatever an older deploy cached.
+  headers.set('Content-Type', 'application/json');
   headers.set('X-Worker-Cache', status);
   headers.delete('x-worker-age-basis');
   headers.set('Cache-Control', `public, max-age=${Math.min(ttl, 30)}`);
@@ -552,6 +559,7 @@ function corsHeaders(request: Request, env: Env, self: URL): Headers {
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Access-Control-Max-Age': '86400',
+    'X-Content-Type-Options': 'nosniff',
     Vary: 'Origin',
   });
 

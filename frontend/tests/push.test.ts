@@ -25,21 +25,20 @@ describe('push message', () => {
   });
   it('opens only this site', () => {
     assert.equal(safePath('/matches/M1?tab=live'), '/matches/M1?tab=live');
-    for (const bad of ['//evil.test', '/\\evil.test', 'https://evil.test', 'javascript:alert(1)', '', null, 7]) assert.equal(safePath(bad), '/', String(bad));
+    for (const bad of ['//evil.test', '/\\evil.test', 'https://evil.test', 'javascript:alert(1)', '/\t/evil.test', '/\n/evil.test', '', null, 7]) assert.equal(safePath(bad), '/', String(bad));
   });
 });
 
 describe('what the Worker is asked to hold', () => {
   const two = follows({ teams: [team('B'), team('A')], series: [{ id: 'S1', name: 'S1' }], players: [{ id: 'P', name: 'P' }] });
   it('is teams, series and the moments it can send, never players', () => {
-    assert.deepEqual(pushWants(true, two, ON), { teams: ['A', 'B'], series: ['S1'], moments: ['start', 'wicket', 'result'] });
+    assert.deepEqual(pushWants(true, two, ON), { teams: ['B', 'A'], series: ['S1'], moments: ['start', 'wicket', 'result'] });
     assert.deepEqual(pushWants(true, two, { on: true, off: ['wicket', 'chase'] })?.moments, ['start', 'result']);
   });
-  it('keeps to the ids and the number of them the Worker takes', () => {
-    const many = follows({ teams: Array.from({ length: 58 }, (_, i) => team(`T${i}`)), series: ['a-b', 'S1', 'S2', 'S3'].map((id) => ({ id, name: id })) });
+  it('asks for everything followed: what is kept is the Worker’s to say', () => {
+    const many = follows({ teams: Array.from({ length: 70 }, (_, i) => team(`T${i}`)), series: [{ id: 'a-b', name: 'a-b' }] });
     const wants = pushWants(true, many, ON)!;
-    assert.equal(wants.teams.length + wants.series.length, 60);
-    assert.deepEqual(wants.series, ['S1', 'S2']);
+    assert.deepEqual([wants.teams.length, wants.series], [70, ['a-b']]);
   });
   it('is nothing when switched off, muted, or with nothing to send', () => {
     assert.equal(pushWants(false, two, ON), null);
@@ -50,8 +49,10 @@ describe('what the Worker is asked to hold', () => {
 });
 
 describe('an open tab beside push', () => {
-  const sent = { endpoint: 'e', wants: { teams: ['A'], series: ['S1'], moments: ['start' as const, 'wicket' as const] } };
-  it('leaves to the Worker only what the Worker accepted', () => {
+  const kept = { teams: ['A'], series: ['S1'], moments: ['start' as const, 'wicket' as const] };
+  const sent = { endpoint: 'e', asked: { ...kept, teams: ['A', 'X'] }, wants: kept };
+  it('leaves to the Worker only what the Worker kept', () => {
+    assert.equal(pushSends({ sent }, 'WICKET', match('X', 'B')), false, 'asked for, not kept');
     assert.equal(pushSends({ sent }, 'WICKET', match('A', 'B')), true);
     assert.equal(pushSends({ sent }, 'WICKET', match('C', 'D', 'S1')), true);
     assert.equal(pushSends({ sent }, 'SIX', match('A', 'B')), false);
