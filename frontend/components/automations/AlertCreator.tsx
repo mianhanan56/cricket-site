@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import {
   addAutomation,
+  coversScope,
   describeAutomation,
   sameScope,
   scopePhrase,
@@ -65,8 +66,9 @@ export default function AlertCreator({
   const anyLive = matches.some(isLiveNow);
   const [triggers, setTriggers] = useState<TriggerKind[]>(editing?.triggers ?? ['WICKET']);
   const [scopeKind, setScopeKind] = useState<ScopeKind | null>(editing?.scope.kind ?? null);
-  const [entity, setEntity] = useState<PickedEntity | null>(
-    editing?.scope.id ? { id: editing.scope.id, name: editing.scope.name ?? editing.scope.id } : null
+  // Each tab keeps its own picks, so looking at another tab loses nothing.
+  const [picks, setPicks] = useState<Partial<Record<ScopeKind, PickedEntity[]>>>(
+    editing?.scope.picks ? { [editing.scope.kind]: editing.scope.picks } : {}
   );
   const [browser, setBrowser] = useState(editing?.action.system ?? false);
   const [done, setDone] = useState<string | null>(notice);
@@ -77,14 +79,15 @@ export default function AlertCreator({
   const preferred = scopeKind ?? (followsAny ? 'FOLLOWED' : 'ANY');
   const kind = scopes.includes(preferred) ? preferred : scopes[0];
   const needsEntity = kind in PICK_NOUN;
-  const scope: AutomationScope = needsEntity ? { kind, id: entity?.id, name: entity?.name } : { kind };
+  const picked = picks[kind] ?? [];
+  const scope: AutomationScope = needsEntity ? { kind, picks: picked } : { kind };
   const system = browser && permission === 'granted';
 
   const offered = kind === 'MATCH' ? PRESET_ORDER.filter((t) => fits(t, kind)) : PRESET_ORDER;
   const chosen = inOrder(triggers).filter((t) => offered.includes(t));
   const allOn = offered.every((t) => triggers.includes(t));
   const covered = automations.some(
-    (a) => a.id !== editing?.id && sameScope(a.scope, scope) && chosen.every((t) => a.triggers.includes(t))
+    (a) => a.id !== editing?.id && coversScope(a.scope, scope) && chosen.every((t) => a.triggers.includes(t))
   );
   const changed =
     !editing ||
@@ -93,15 +96,12 @@ export default function AlertCreator({
     editing.action.system !== system;
   const created = done !== null && done !== notice;
   const unfollowed = kind === 'FOLLOWED' && !followsAny;
-  const ready = chosen.length > 0 && (!needsEntity || Boolean(entity)) && !unfollowed && !covered && changed;
+  const ready = chosen.length > 0 && (!needsEntity || picked.length > 0) && !unfollowed && !covered && changed;
 
   const pickTriggers = (next: TriggerKind[]) => {
     setTriggers(next);
     setDone(null);
-    if (!keeps(kind, next)) {
-      setScopeKind(null);
-      setEntity(null);
-    }
+    if (!keeps(kind, next)) setScopeKind(null);
   };
 
   const toggleTrigger = (t: TriggerKind) =>
@@ -109,12 +109,11 @@ export default function AlertCreator({
 
   const pickScope = (next: ScopeKind) => {
     setScopeKind(next);
-    setEntity(null);
     setDone(null);
   };
 
-  const pickEntity = (next: PickedEntity | null) => {
-    setEntity(next);
+  const pickEntities = (next: PickedEntity[]) => {
+    setPicks((prev) => ({ ...prev, [kind]: next }));
     setDone(null);
   };
 
@@ -135,14 +134,14 @@ export default function AlertCreator({
     }
     addAutomation(input);
     setDone('Alert created. You’ll find it under Your alerts.');
-    setEntity(null);
+    setPicks((prev) => ({ ...prev, [kind]: [] }));
   };
 
   const status = done
     ? done
     : !chosen.length
       ? 'Pick at least one moment.'
-      : needsEntity && !entity
+      : needsEntity && !picked.length
         ? `Pick ${PICK_NOUN[kind]} to finish this alert.`
         : unfollowed
           ? 'Follow a team or series to finish this alert.'
@@ -220,9 +219,9 @@ export default function AlertCreator({
           ))}
         </div>
         {kind === 'FOLLOWED' && <FollowedList />}
-        {kind === 'MATCH' && <LiveMatchPicker value={entity} onChange={pickEntity} />}
+        {kind === 'MATCH' && <LiveMatchPicker value={picked} onChange={pickEntities} />}
         {needsEntity && kind !== 'MATCH' && (
-          <EntityPicker kind={kind as 'TEAM' | 'SERIES' | 'PLAYER'} value={entity} onChange={pickEntity} />
+          <EntityPicker key={kind} kind={kind as 'TEAM' | 'SERIES' | 'PLAYER'} value={picked} onChange={pickEntities} />
         )}
       </div>
 

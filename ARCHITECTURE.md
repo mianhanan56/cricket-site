@@ -464,14 +464,16 @@ The hero and the match header show a ball as the last one only within `MAX_FEED_
 ## Automations
 
 Rules in `lib/automations.ts`: each alert holds `triggers: TriggerKind[]` (one or more moments),
-one scope and one delivery; alerts saved with the old single `trigger` are read as a one-item list
-(`parseAutomations`). The Alerts page (simple creator only; the advanced builder was removed) creates one alert per submit (Select all included), edits in
+one scope and one delivery. A team, series, live-match or player scope holds `picks` (up to
+`MAX_PICKS`, 10) and fires for any of them. Alerts saved with the old single `trigger`, or the old
+single scope `id`/`name`, are read as one-item lists (`parseAutomations`). The Alerts page (simple creator only; the advanced builder was removed) creates one alert per submit (Select all included), edits in
 place (`updateAutomation`) and deletes behind a confirm dialog (`components/ui/ConfirmDialog`, a
 native `<dialog>`). The team/series picker offers current names from the live list
-(`lib/alertSuggestions.ts`). "What I follow" lists the followed teams and series under the
+(`lib/alertSuggestions.ts`) and searches the remote index (series: the full catalogue, initials
+like "IPL" as whole tags). Each "Who?" tab keeps its own picks until the alert is created. "What I follow" lists the followed teams and series under the
 scope row (`FollowedList`; nothing followed blocks Create and links to My Cricket's team picker).
-Scope `MATCH` (2026-10-27, "Live match"): one match by id, picked from `isLiveNow` matches
-(`LiveMatchPicker`, a second click clears the pick), stored name "Home vs Away". Match start doesn't apply to it, so the creator
+Scope `MATCH` (2026-10-27, "Live match"): matches by id, picked from `isLiveNow` matches
+(`LiveMatchPicker`, each card toggles), stored name "Home vs Away". Match start doesn't apply to it, so the creator
 disables that moment under `MATCH` instead of hiding the tab and saves only the moments that fit.
 Rules are evaluated by `components/automations/AutomationEngine.tsx` against
 consecutive live snapshots (match start, wicket, tight chase, stoppage, result from the list;

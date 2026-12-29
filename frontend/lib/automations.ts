@@ -24,11 +24,19 @@ export type TriggerKind =
 
 export type ScopeKind = 'ANY' | 'FOLLOWED' | 'TEAM' | 'SERIES' | 'MATCH' | 'PLAYER';
 
+export interface ScopePick {
+  id: string;
+  name: string;
+}
+
 export interface AutomationScope {
   kind: ScopeKind;
-  id?: string;
-  name?: string;
+  /** The teams, series, matches or players picked; any of them fires the alert. */
+  picks?: ScopePick[];
 }
+
+export const MAX_PICKS = 10;
+
 
 export interface AutomationAction {
   inApp: boolean;
@@ -79,6 +87,25 @@ export const TRIGGERS: TriggerSpec[] = [
 export const triggerSpec = (kind: TriggerKind): TriggerSpec =>
   TRIGGERS.find((t) => t.kind === kind) as TriggerSpec;
 
+/** "a wicket falls, a six is hit or a match finishes" */
+function joinPhrases(parts: string[]): string {
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} or ${parts[parts.length - 1]}`;
+}
+
+const NAMED = 3;
+const picksOf = (scope: AutomationScope) => scope.picks ?? [];
+
+/** "Pakistan’s, India’s or England’s", then "Pakistan’s, India’s or 3 other teams’" past three. */
+function anyOf(scope: AutomationScope, one: string, others: string, mark = (n: string) => n): string {
+  const names = picksOf(scope).map((p) => p.name);
+  if (!names.length) return mark(one);
+  if (names.length <= NAMED) return joinPhrases(names.map(mark));
+  const rest = names.length - (NAMED - 1);
+  return joinPhrases([...names.slice(0, NAMED - 1).map(mark), `${rest} ${others}`]);
+}
+
+const possessive = (n: string) => `${n}’s`;
+
 export function scopePhrase(scope: AutomationScope): string {
   switch (scope.kind) {
     case 'ANY':
@@ -86,25 +113,21 @@ export function scopePhrase(scope: AutomationScope): string {
     case 'FOLLOWED':
       return 'in teams and series I follow';
     case 'TEAM':
-      return `in ${scope.name ?? 'this team'}’s matches`;
+      return `in ${anyOf(scope, 'this team', 'other teams’', possessive)} matches`;
     case 'SERIES':
-      return `in ${scope.name ?? 'this series'}`;
+      return `in ${anyOf(scope, 'this series', 'other series')}`;
     case 'MATCH':
-      return `in ${scope.name ?? 'this match'}`;
+      return `in ${anyOf(scope, 'this match', 'other matches')}`;
     case 'PLAYER':
-      return `for ${scope.name ?? 'this player'}`;
+      return `for ${anyOf(scope, 'this player', 'other players')}`;
   }
-}
-
-/** "a wicket falls, a six is hit or a match finishes" */
-function joinPhrases(parts: string[]): string {
-  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} or ${parts[parts.length - 1]}`;
 }
 
 export function describeAutomation(a: Pick<Automation, 'triggers' | 'scope'>): string {
   if (a.scope.kind === 'PLAYER') {
     const marks = a.triggers.filter((t) => t === 'FIFTY' || t === 'HUNDRED').map((t) => (t === 'FIFTY' ? '50' : '100'));
-    return `When ${a.scope.name ?? 'this player'} reaches ${joinPhrases(marks)}`;
+    const verb = picksOf(a.scope).length > NAMED ? 'reach' : 'reaches';
+    return `When ${anyOf(a.scope, 'this player', 'other players')} ${verb} ${joinPhrases(marks)}`;
   }
   return `When ${joinPhrases(a.triggers.map((t) => triggerSpec(t).phrase))} ${scopePhrase(a.scope)}`;
 }
@@ -128,12 +151,20 @@ export function scopeLabel(scope: AutomationScope): string {
       return 'Any match';
     case 'FOLLOWED':
       return 'What I follow';
-    default:
-      return scope.name ?? 'Unnamed';
+    default: {
+      const names = picksOf(scope).map((p) => p.name);
+      if (!names.length) return 'Unnamed';
+      return names.length > NAMED ? `${names.slice(0, 2).join(', ')} + ${names.length - 2} more` : names.join(', ');
+    }
   }
 }
 
-export const sameScope = (a: AutomationScope, b: AutomationScope) => a.kind === b.kind && (a.id ?? '') === (b.id ?? '');
+/** True when an alert under `outer` fires for everything `inner` picks. */
+export const coversScope = (outer: AutomationScope, inner: AutomationScope) =>
+  outer.kind === inner.kind && picksOf(inner).every((p) => picksOf(outer).some((q) => q.id === p.id));
+
+export const sameScope = (a: AutomationScope, b: AutomationScope) =>
+  coversScope(a, b) && coversScope(b, a);
 
 const VALID_TRIGGERS = new Set(TRIGGERS.map((t) => t.kind));
 const SCOPE_KINDS = new Set<ScopeKind>(['ANY', 'FOLLOWED', 'TEAM', 'SERIES', 'MATCH', 'PLAYER']);
@@ -141,8 +172,16 @@ const SCOPE_KINDS = new Set<ScopeKind>(['ANY', 'FOLLOWED', 'TEAM', 'SERIES', 'MA
 function parseScope(raw: unknown): AutomationScope | null {
   if (!isRecord(raw) || !SCOPE_KINDS.has(raw.kind as ScopeKind)) return null;
   const scope: AutomationScope = { kind: raw.kind as ScopeKind };
-  if (typeof raw.id === 'string') scope.id = raw.id;
-  if (typeof raw.name === 'string') scope.name = raw.name;
+  // Alerts saved before an alert could pick several held one `id` and `name`.
+  const listed = Array.isArray(raw.picks) ? raw.picks : [raw];
+  const picks = new Map<string, ScopePick>();
+  for (const p of listed) {
+    if (!isRecord(p)) continue;
+    const name = typeof p.name === 'string' ? p.name : typeof p.id === 'string' ? p.id : '';
+    const id = typeof p.id === 'string' ? p.id : name;
+    if (id && !picks.has(id)) picks.set(id, { id, name });
+  }
+  if (picks.size) scope.picks = [...picks.values()].slice(0, MAX_PICKS);
   return scope;
 }
 
@@ -221,13 +260,17 @@ export function matchInScope(scope: AutomationScope, m: Match, ctx: ScopeContext
         ctx.followedSeries.has(m.series.id)
       );
     case 'TEAM':
-      return m.homeTeam.id === scope.id || m.awayTeam.id === scope.id;
+      return picksOf(scope).some((p) => p.id === m.homeTeam.id || p.id === m.awayTeam.id);
     case 'SERIES':
-      return m.series.id === scope.id;
+      return picksOf(scope).some((p) => p.id === m.series.id);
     case 'MATCH':
-      return m.id === scope.id;
+      return picksOf(scope).some((p) => p.id === m.id);
   }
 }
+
+/** A player alert fires for any of its players; every other alert for whoever scored. */
+export const playerInScope = (scope: AutomationScope, feedName: string | undefined) =>
+  scope.kind !== 'PLAYER' || picksOf(scope).some((p) => playerMatches(p.name, feedName));
 
 export interface Firing {
   key: string;

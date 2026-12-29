@@ -16,7 +16,7 @@ describe('followRules', () => {
     assert.equal(rules.length, 2);
     assert.deepEqual(rules[0].scope, { kind: 'FOLLOWED' });
     assert.deepEqual(rules[0].triggers, ['MATCH_START', 'WICKET', 'FIFTY', 'HUNDRED', 'CLOSE_CHASE', 'RESULT']);
-    assert.deepEqual(rules[1].scope, { kind: 'PLAYER', id: '1IG', name: 'Harry Brook' });
+    assert.deepEqual(rules[1].scope, { kind: 'PLAYER', picks: [{ id: '1IG', name: 'Harry Brook' }] });
     assert.deepEqual(rules[1].triggers, ['FIFTY', 'HUNDRED']);
     assert.ok(rules.every((r) => isFollowRule(r.id) && r.enabled && r.action.system));
   });

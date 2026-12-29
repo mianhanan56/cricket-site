@@ -9,7 +9,7 @@ import {
   feedFirings,
   listFirings,
   matchInScope,
-  playerMatches,
+  playerInScope,
   recordFire,
   triggerSpec,
   useAutomations,
@@ -113,7 +113,7 @@ function Runner({ rules, background }: { rules: Automation[]; background: boolea
       (rule) =>
         rule.triggers.includes(firing.trigger) &&
         matchInScope(rule.scope, m, ctxRef.current) &&
-        (rule.scope.kind !== 'PLAYER' || playerMatches(rule.scope.name, firing.player))
+        playerInScope(rule.scope, firing.player)
     );
     if (!matched.length || !claimEvent(`event:${firing.key}`)) return;
     matched.forEach((rule) => !isFollowRule(rule.id) && recordFire(rule.id));
@@ -152,7 +152,7 @@ function Runner({ rules, background }: { rules: Automation[]; background: boolea
 
   const feedRules = rules.filter((r) => r.triggers.some((t) => triggerSpec(t).feed));
   // Keyed on the scopes, not the count: editing an alert's team must move its watchers.
-  const feedScopes = feedRules.map((r) => `${r.scope.kind}:${r.scope.id ?? ''}:${r.scope.name ?? ''}`).join('|');
+  const feedScopes = feedRules.map((r) => `${r.scope.kind}:${(r.scope.picks ?? []).map((p) => p.id).join(',')}`).join('|');
   const feedTargets = useMemo(
     () =>
       feedRules.length

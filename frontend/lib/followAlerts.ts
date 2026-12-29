@@ -75,7 +75,7 @@ export function followRules(follows: Follows, prefs: FollowAlerts): Automation[]
   }
   const milestones = triggers.filter((t) => t === 'FIFTY' || t === 'HUNDRED');
   if (milestones.length) {
-    for (const p of follows.players) rules.push(rule(`player:${p.id}`, milestones, { kind: 'PLAYER', id: p.id, name: p.name }));
+    for (const p of follows.players) rules.push(rule(`player:${p.id}`, milestones, { kind: 'PLAYER', picks: [{ id: p.id, name: p.name }] }));
   }
   return rules;
 }
