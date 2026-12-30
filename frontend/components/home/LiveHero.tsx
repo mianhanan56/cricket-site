@@ -3,14 +3,14 @@
 import Link from 'next/link';
 import { ON_INTENT } from '@/lib/intentPrefetch';
 import { useMemo, type ReactNode } from 'react';
-import type { CommentaryBall, InningsScore, Match, Team } from '@/types';
-import type { NameSeed } from '@/lib/api';
+import type { Match, Team } from '@/types';
+import { equationOf, type MatchView } from '@/lib/matchView';
 import { useApiMatchExtras } from '@/hooks/useApiMatches';
 import { matchStateOf } from '@/lib/matchState';
-import { PHASE_LABEL, equationSentence, inningsProgress, inningsStarted, isChaseTight, liveEquation } from '@/lib/telemetry';
+import { PHASE_LABEL, equationSentence, inningsStarted, isChaseTight, liveEquation } from '@/lib/telemetry';
 import { battedInnings, formatInnings, formatTeamScore, inningsFor, withCard } from '@/lib/innings';
 import { DEFAULT_BALLS_PER_OVER, formatProgressShort } from '@/lib/overs';
-import { creaseContext, matchSituation } from '@/lib/situation';
+import { matchSituation } from '@/lib/situation';
 import { creaseFromCard } from '@/lib/crease';
 import { feedCheckedNote } from '@/lib/api';
 import { feedLag, groupBalls, latestFirst, MAX_FEED_LAG, reachedByCard, toBallEntry } from '@/lib/balls';
@@ -28,12 +28,10 @@ import { matchFormat } from '@/lib/seriesFormat';
 
 const HERO_INTERVAL_MS = 10_000;
 
-/** The stage match's card and newest over, read with the page so the hero is whole at first paint. */
+/** The stage match, read with the page so the hero is whole at first paint. */
 export interface HeroSeed {
   id: string;
-  innings: InningsScore[];
-  balls: CommentaryBall[];
-  names: NameSeed;
+  view: MatchView;
 }
 
 function opponentLine(match: Match, team: Team): string | null {
@@ -50,17 +48,16 @@ function fixtureScore(match: Match, team: Team, perOver: number): { score: strin
 
 export default function LiveHero({ match, switcher, seed }: { match: Match; switcher?: ReactNode; seed?: HeroSeed }) {
   const extras = useApiMatchExtras(match.id, {
+    format: match.format,
     intervalMs: HERO_INTERVAL_MS,
     ballsPerOver: match.ballsPerOver,
-    status: match.status,
     listInnings: match.scorecard?.innings,
-    wholeOver: true,
-    initialInnings: seed?.innings,
-    initialBalls: seed?.balls,
+    initial: seed?.view,
   });
 
   const card = extras.innings.length ? extras.innings : undefined;
-  const eq = liveEquation(match, card) ?? liveEquation(match);
+  const { figures } = extras;
+  const eq = equationOf(match, extras.innings, figures?.equation) ?? liveEquation(match);
   const perOver = match.ballsPerOver || DEFAULT_BALLS_PER_OVER;
 
   // Same check as the match page: the upstream latches break notes after play resumes.
@@ -81,7 +78,7 @@ export default function LiveHero({ match, switcher, seed }: { match: Match; swit
   }, [balls, perOver, state.alive]);
 
   const crease = card ? creaseFromCard(match, card, balls[0]?.text ?? null) : null;
-  const stand = card ? creaseContext(card) : { partnership: null, lastWicket: null };
+  const partnership = figures?.stand.partnership ?? null;
 
   const batting = eq?.battingTeam ?? match.homeTeam;
   const bowling = eq?.bowlingTeam ?? match.awayTeam;
@@ -90,7 +87,7 @@ export default function LiveHero({ match, switcher, seed }: { match: Match; swit
   const read = withCard(match, card);
   // A Test has no equation; where it stands is the lead, the deficit or the chase. The feed's innings
   // are in batting order too, so it stands in until the card arrives.
-  const situation = match.format === 'TEST' ? matchSituation(match, read.scorecard?.innings ?? []) : null;
+  const situation = match.format === 'TEST' ? (figures?.situation ?? matchSituation(match, match.scorecard?.innings ?? [])) : null;
   const sentence = situation
     ? (situation.target ?? situation.followOn ?? situation.margin)
     : eq
@@ -197,7 +194,7 @@ export default function LiveHero({ match, switcher, seed }: { match: Match; swit
           ) : (
             state.alive && !inn && <p className={styles.stateLine}>{match.note?.label ?? 'Waiting for the first ball'}</p>
           )}
-          <CreaseLine family={state.family} progress={inningsProgress(match, card)} />
+          <CreaseLine family={state.family} progress={figures?.equation?.progress ?? null} />
         </div>
 
         {inn && (
@@ -226,10 +223,10 @@ export default function LiveHero({ match, switcher, seed }: { match: Match; swit
             <div className={styles.tile}>
               <dt>Partnership</dt>
               <dd>
-                {stand.partnership ? (
+                {partnership ? (
                   <>
-                    {stand.partnership.runs}
-                    <small>({stand.partnership.balls})</small>
+                    {partnership.runs}
+                    <small>({partnership.balls})</small>
                   </>
                 ) : (
                   '—'

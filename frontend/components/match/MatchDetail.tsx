@@ -8,6 +8,7 @@ import {
   useApiMatch,
   useApiMatchExtras,
   useApiMatchSquads,
+  useMatchStory,
 } from '@/hooks/useApiMatches';
 import { useSeriesLeaders } from '@/hooks/useSeriesLeaders';
 import { useMatchQuiz } from '@/hooks/useMatchQuiz';
@@ -16,12 +17,13 @@ import { pickParam } from '@/lib/queryParams';
 import { useLiveStatus } from '@/lib/live/socket';
 import { DEFAULT_BALLS_PER_OVER, formatProgressShort } from '@/lib/overs';
 import { battedInnings, formatTeamScore, inningsFor, withCard } from '@/lib/innings';
-import { creaseContext, matchSituation, type MatchSituation } from '@/lib/situation';
-import { isStaleStoppage, inningsBreakNote, attributeResult, seedNames, type NameSeed } from '@/lib/api';
+import type { MatchSituation } from '@/lib/situation';
+import { equationOf, type MatchView } from '@/lib/matchView';
+import { isStaleStoppage, inningsBreakNote, attributeResult } from '@/lib/api';
 import { inningsUnderway, matchStateOf } from '@/lib/matchState';
 import { quizKind } from '@/lib/quiz';
 import { breakFromFeed } from '@/lib/feedBreak';
-import { inningsProgress, liveEquation, targetFromFeed, withoutMistakenClose } from '@/lib/telemetry';
+import { liveEquation, withoutMistakenClose } from '@/lib/telemetry';
 import { creaseFromCard } from '@/lib/crease';
 import { dedupeDeliveries, feedLag, groupBalls, latestFirst, MAX_FEED_LAG, reachedByCard, toBallEntry, type BallEntry } from '@/lib/balls';
 import { mergeFeedItems } from '@/lib/live/frames';
@@ -40,7 +42,6 @@ import CommentaryFeed from './CommentaryFeed';
 import InfoPanel from './InfoPanel';
 import QuizPanel from './QuizPanel';
 import { regulationInnings } from './inningsView';
-import { useChaseTarget } from './useChaseTarget';
 import mc from './matchCenter.module.scss';
 import styles from './MatchDetail.module.scss';
 
@@ -51,6 +52,7 @@ const MAX_COMMENTARY = 60;
 const RECENT_OVERS = 3;
 
 const NO_SITUATION: MatchSituation = { margin: null, followOn: null, target: null };
+const NO_STAND = { partnership: null, lastWicket: null };
 
 // "287/4"; once a Test side bats again, its earlier innings ("462") ride in front of the latest.
 function scoreParts(list: InningsScore[], perOver: number, multiInnings: boolean): ScoreParts | null {
@@ -70,15 +72,12 @@ export default function MatchDetail({
   headToHead,
   seriesTable,
   seriesLeaders,
-  initialCard,
-  initialNames,
+  initialView,
 }: {
   matchId: string;
   initial: Match;
-  /** The card read on the server, so the first HTML carries it. */
-  initialCard?: InningsScore[] | null;
-  /** The names behind `initialCard`, held before the first poll so it asks for none. */
-  initialNames?: NameSeed;
+  /** Read on the server, so the first HTML carries the card. */
+  initialView?: MatchView | null;
   /** A scheduled fixture with no upstream key yet — nothing match-keyed exists upstream. */
   preview?: boolean;
   headToHead?: HeadToHead | null;
@@ -86,8 +85,9 @@ export default function MatchDetail({
   /** The series' leaders, for the Stats tab; null where the upstream has none yet. */
   seriesLeaders?: SeriesLeaders | null;
 }) {
-  useState(() => seedNames(initialNames));
-  const [match, setMatch] = useState<Match>(() => withCard(initial, initialCard ?? undefined));
+  const [match, setMatch] = useState<Match>(() =>
+    withCard(initial, initialView?.innings.filter((i) => i !== null))
+  );
   // Offered only once questions exist, so a match the model can't quiz never shows an empty tab.
   // The clock only gates a fetch, never markup, so reading it in render can't break hydration.
   const quiz = useMatchQuiz(matchId, preview ? null : quizKind(match, Date.now()));
@@ -132,11 +132,9 @@ export default function MatchDetail({
     enabled: extrasEnabled,
     // A finished card is final: fetch once, then stop.
     repeat: isLive,
+    format: match.format,
     ballsPerOver: match.ballsPerOver,
-    status: match.status,
-    initialInnings: initialCard ?? undefined,
-    // The newest over is enough: the innings' depth comes from the history read, in parallel.
-    wholeOver: true,
+    initial: initialView,
     // Not `match`, whose innings are already the card's.
     listInnings: (polled ?? initial).scorecard?.innings,
   });
@@ -206,21 +204,19 @@ export default function MatchDetail({
   const homeScore = scoreParts(inningsFor(scored, match.homeTeam), perOver, multiInnings);
   const awayScore = scoreParts(inningsFor(scored, match.awayTeam), perOver, multiInnings);
 
-  const situation = useMemo(
-    () => (isLive ? matchSituation(match, apiExtras.innings) : NO_SITUATION),
-    [isLive, match, apiExtras.innings]
-  );
-  const stand = useMemo(
-    () => (isLive ? creaseContext(apiExtras.innings) : { partnership: null, lastWicket: null }),
-    [isLive, apiExtras.innings]
-  );
+  const { figures } = apiExtras;
+  const situation = figures?.situation ?? NO_SITUATION;
+  const stand = figures?.stand ?? NO_STAND;
+  const wholeStory = useMatchStory(matchId, { enabled: extrasEnabled && tab === 'live', format: match.format, stamp: apiExtras.stamp });
+  const story = wholeStory ?? apiExtras.story;
 
   // The innings in play: the feed's newest ball, else the last one either card has started.
   const startedInnings = (apiExtras.innings.length ? apiExtras.innings : innings).filter((i) => !i.notStarted).length;
   const inningInPlay = commentary[0]?.inning ?? (startedInnings ? startedInnings - 1 : null);
   const history = useApiCommentaryHistory(matchId, {
-    enabled: !preview && (tab === 'commentary' || tab === 'live') && match.status !== 'UPCOMING',
+    enabled: extrasEnabled && tab === 'commentary',
     inning: inningInPlay,
+    breaks: apiExtras.breaks,
   });
 
   // Mapped once per history read, not on every live feed update.
@@ -267,19 +263,13 @@ export default function MatchDetail({
     [apiExtras.events, history.events, heldBalls]
   );
 
-  const chasing = isLive && !multiInnings && apiExtras.innings.filter((i) => !i.notStarted).length === 2 ? 1 : null;
-  const chaseRows = useChaseTarget(matchId, chasing);
-  // Rates and crease read the fetched card — only it returns innings in innings order.
-  const revised = useMemo(
-    () => (isLive ? targetFromFeed([...feedEvents, ...withoutMistakenClose(chaseRows, heldBalls)]) : null),
-    [isLive, feedEvents, chaseRows, heldBalls]
-  );
+  // The list's own figures until the card is in.
   const eq = useMemo(
-    () => (isLive ? liveEquation(match, apiExtras.innings.length ? apiExtras.innings : undefined, revised) : null),
-    [isLive, match, apiExtras.innings, revised]
+    () => (isLive ? (equationOf(match, apiExtras.innings, figures?.equation) ?? liveEquation(match)) : null),
+    [isLive, match, apiExtras.innings, figures]
   );
 
-  // The Live tab's strip: the innings' last three overs, from the whole feed rather than its newest page.
+  // The Live tab's strip: the innings' last three overs.
   const recentBalls = useMemo(() => {
     const inning = feedBalls[0]?.inning;
     const chrono = feedBalls.filter((b) => b.inning === inning).reverse();
@@ -387,7 +377,7 @@ export default function MatchDetail({
           eq={eq}
           situation={situation}
           stand={stand}
-          progress={state.alive ? inningsProgress(match, apiExtras.innings.length ? apiExtras.innings : undefined, revised) : null}
+          progress={state.alive ? (figures?.equation?.progress ?? null) : null}
           connecting={isLive && !isConnected && !apiExtras.fetchedAt}
           interrupted={interrupted}
           perOver={perOver}
@@ -446,14 +436,12 @@ export default function MatchDetail({
             perOver={perOver}
             innings={apiExtras.innings}
             balls={feedBalls}
-            overs={feedOvers}
-            events={feedEvents}
-            revised={revised}
+            story={story}
+            win={figures?.win ?? null}
             groups={ballGroups}
             crease={crease}
             conditions={conditions}
             pending={extrasPending}
-            history={history}
           />
         )}
         {tab === 'scorecard' && (
@@ -485,7 +473,7 @@ export default function MatchDetail({
         {tab === 'info' && (
           <InfoPanel
             match={match}
-            events={feedEvents}
+            events={[...feedEvents, ...(story?.keyMoments ?? [])]}
             squads={squads}
             squadsPending={squadsPending}
             conditions={conditions}

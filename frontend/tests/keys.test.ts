@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { isKey, mergeSeeds } from '../lib/api/names';
+import { isKey } from '../lib/api/names';
 import { parseScheduledMatchId } from '../lib/api/schedule';
 
 describe('ids taken from a URL', () => {
@@ -20,14 +20,4 @@ describe('ids taken from a URL', () => {
       assert.equal(parseScheduledMatchId(id), null, id);
     }
   });
-});
-
-it('merged name seeds hold each key once, first entry kept', () => {
-  const merged = mergeSeeds([
-    { t: [{ key: 'Q', name: 'Australia' }], v: [{ key: '20', name: 'MCG' }] },
-    { t: [{ key: 'Q', name: 'Other' }, { key: 'R', name: 'New Zealand' }] },
-    {},
-  ]);
-  assert.deepEqual(merged.t?.map((e) => e.name), ['Australia', 'New Zealand']);
-  assert.deepEqual(merged.v?.map((e) => e.key), ['20']);
 });

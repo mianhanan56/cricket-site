@@ -146,4 +146,30 @@ describe('live socket', () => {
     mock.timers.tick(60_000);
     globalThis.fetch = realFetch;
   });
+
+  it('keeps asking for what waits in the background with the tab hidden, and only for that', async () => {
+    const { subscribeLive } = await import('../lib/live/socket');
+    const asked: Array<string | null> = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = ((url: string, init: RequestInit) => {
+      asked.push(new URL(url, 'http://x').searchParams.get('topics'));
+      return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+    }) as typeof fetch;
+    const page = document as unknown as { visibilityState: string };
+
+    page.visibilityState = 'hidden';
+    const offCard = subscribeLive('card:C3', noop);
+    mock.timers.tick(3_000);
+    assert.deepEqual(asked, [], 'nothing waits on a hidden tab');
+
+    const offEvents = subscribeLive('events', noop, { background: true });
+    mock.timers.tick(3_000);
+    assert.deepEqual(asked, ['events']);
+
+    offEvents();
+    offCard();
+    page.visibilityState = 'visible';
+    globalThis.fetch = realFetch;
+    mock.timers.tick(60_000);
+  });
 });

@@ -187,18 +187,6 @@ export function nameSeed(wanted: Partial<Record<ApiMapKind, Iterable<string>>>):
   return seed;
 }
 
-/** Several seeds as one, each key once. */
-export function mergeSeeds(seeds: NameSeed[]): NameSeed {
-  const merged: NameSeed = {};
-  for (const seed of seeds) {
-    for (const [kind, entries] of Object.entries(seed) as Array<[ApiMapKind, ApiMapEntry[]]>) {
-      const held = (merged[kind] ??= []);
-      for (const entry of entries) if (!held.some((e) => e.key === entry.key)) held.push(entry);
-    }
-  }
-  return merged;
-}
-
 /** Take a server render's names. Already cleaned, so they skip `remember`. */
 export function seedNames(seed: NameSeed | undefined): void {
   for (const [kind, entries] of Object.entries(seed ?? {}) as Array<[ApiMapKind, ApiMapEntry[]]>) {
@@ -212,13 +200,3 @@ export function seedNames(seed: NameSeed | undefined): void {
 const PLAYER_IMAGE_BASE = 'https://cricketvectors.akamaized.net/players/org';
 
 export const playerImageUrl = (key: string) => `${PLAYER_IMAGE_BASE}/${key}.png`;
-
-/** A player's name as the upstream prints it on a card: the third name token, or the last if shorter. */
-export function shortName(key: string | undefined, names: NameCache): string {
-  if (!key) return '';
-  const full = names.p.get(key)?.name;
-  if (!full) return key;
-
-  const parts = full.trim().split(/\s+/);
-  return parts[Math.min(parts.length - 1, 2)];
-}

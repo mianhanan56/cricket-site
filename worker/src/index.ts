@@ -5,15 +5,17 @@
 // The one thing it accepts is a sign-up for push alerts (src/push).
 
 import { addressBucket } from './address';
-import { HUB_KICK_URL, HUB_LIST_URL, POLL_ADDRESS_HEADER } from './live';
+import { HUB_EVENTS_URL, HUB_KICK_URL, HUB_LIST_URL, POLL_ADDRESS_HEADER } from './live';
+import { feedEvents } from './match/events';
+import { ViewDesk, briefOf, formatOf, readCard, storyInnings, storyOf, type Brief, type ViewReads } from './match/view';
 import { decodeList, rowsOf } from './matches/decode';
-import { nameRows } from './matches/names';
+import { nameRows, type ReadNames } from './matches/names';
 import { BreakWatch, scoreSignature } from './matches/notes';
 import { UPSTREAMS } from './upstreams';
-import { fetchUpstream, UPSTREAM_TIMEOUT_MS } from './upstream';
+import { fetchUpstream, readUpstreamJson, UPSTREAM_TIMEOUT_MS } from './upstream';
 import { merge, remember, splitKnown, type Mapping } from './names';
 import { SHAPE_VERSION } from './shape';
-import { isLatchProneStoppage, type Match } from './shared';
+import { feedFromRows, isLatchProneStoppage, settleCard, type ApiFeedRow, type Match, type MatchFormat } from './shared';
 import { SHAPES } from './shapes';
 import { parseVapid } from './push/encrypt';
 import { PUSH_ADDRESS_HEADER } from './push/hub';
@@ -125,6 +127,9 @@ export default {
     }
 
     if (url.pathname === '/matches/list') return serveMatchList(env, cors, ctx);
+
+    const part = MATCH_PARTS[url.pathname];
+    if (part) return serveMatchPart(url, part, env, cors, ctx);
 
     const built = BUILT[url.pathname];
     if (built) return serveBuilt(url, built, env, cors, ctx);
@@ -394,28 +399,213 @@ function serveMatchList(env: Env, cors: Headers, ctx: ExecutionContext): Promise
 }
 
 async function buildMatchList(env: Env, cors: Headers, ctx: ExecutionContext): Promise<FetchOutcome> {
-  const rawKey = cacheKeyOf(LIVE_ROUTE, {});
-  // A copy past its time would be stamped fresh again here, so it is read anew.
-  const cached = await caches.default.match(rawKey);
-  const refused = cached?.headers.get(REFUSAL_HEADER);
-  if (refused) return { ok: false, status: Number(refused) };
-  const raw: FetchOutcome = cached && ageOf(cached) < LIVE_ROUTE.ttl
-    ? { ok: true, body: await cached.arrayBuffer() }
-    : await fetchAndStore(rawKey, LIVE_ROUTE, {}, ctx, !cached);
+  const raw = await readFresh(LIVE_ROUTE, {}, ctx);
   if (!raw.ok) return raw;
 
-  const { rows, names } = await nameRows(rowsOf(parseJson(raw.body)?.value), async (keys) => {
-    const res = await serve(MAPPING_ROUTE, keys, cors, ctx);
-    if (!res.ok) throw new Error(`names ${res.status}`);
-    return (await res.json()) as Partial<Mapping>;
-  });
+  const { rows, names } = await nameRows(rowsOf(parseJson(raw.body)?.value), namesReader(cors, ctx));
   const now = Date.now();
   const list = decodeList(rows, names, now);
   const own = breaks.judge(list, now);
   const watched = list.some((m) => isLatchProneStoppage(m.note)) ? await hubJudged(list, env, ctx) : null;
   const byId: Record<string, Match> = Object.fromEntries((watched ?? own).map((m) => [m.id, m]));
-  return { ok: true, body: new TextEncoder().encode(JSON.stringify(byId)).buffer as ArrayBuffer };
+  return { ok: true, body: encodeJson(byId) };
 }
+
+/** A route's body within its time, for building on: a copy past it would be stamped fresh again there, so it is read anew. */
+async function readFresh(route: RouteDef, params: Record<string, ParamValue>, ctx: ExecutionContext): Promise<FetchOutcome> {
+  const key = cacheKeyOf(route, params);
+  const cached = await caches.default.match(key);
+  const refused = cached?.headers.get(REFUSAL_HEADER);
+  if (refused) return { ok: false, status: Number(refused) };
+  return cached && ageOf(cached) < route.ttl
+    ? { ok: true, body: await cached.arrayBuffer() }
+    : fetchAndStore(key, route, params, ctx, !cached);
+}
+
+const namesReader =
+  (cors: Headers, ctx: ExecutionContext): ReadNames =>
+  async (keys) => {
+    const res = await serve(MAPPING_ROUTE, keys, cors, ctx);
+    if (!res.ok) throw new Error(`names ${res.status}`);
+    return (await res.json()) as Partial<Mapping>;
+  };
+
+/** What building one match's answer has to work with. */
+interface PartContext {
+  match: Match | null;
+  reads: ViewReads;
+  env: Env;
+  ctx: ExecutionContext;
+}
+
+interface MatchPart {
+  params: Record<string, ParamSpec>;
+  /** Whether it needs the match as the list has it. */
+  listed: boolean;
+  /** An unreadable list fails it, rather than standing for a match that has left the list. */
+  strict?: boolean;
+  ttl?: number;
+  build(params: Record<string, ParamValue>, part: PartContext): Promise<unknown>;
+}
+
+const MATCH_KEY: ParamSpec = { type: 'string', required: true, pattern: KEY };
+// Only for a match that has left the list, which says nothing of its format.
+const FORMAT: ParamSpec = { type: 'string', enum: ['TEST', 'ODI', 'T20', 'T10', 'HUNDRED'], default: 'T20' };
+const PART_TTL = 5;
+const EVENTS_TTL = 10;
+
+const desk = new ViewDesk();
+
+/** One match, decoded (src/match). */
+const MATCH_PARTS: Record<string, MatchPart> = {
+  '/match/card': {
+    params: { key: MATCH_KEY, perOver: { type: 'int', min: 4, max: 10, default: 6 }, live: { type: 'int', enum: [0, 1], default: 0 } },
+    listed: false,
+    build: async (p, { reads }) =>
+      readCard(await reads.card(String(p.key)), { ballsPerOver: Number(p.perOver), status: p.live === 1 ? 'LIVE' : undefined }, reads.names),
+  },
+  '/match/view': {
+    params: { key: MATCH_KEY, format: FORMAT },
+    listed: true,
+    build: (p, { match, reads }) => desk.view(String(p.key), match, formatOf(p.format as MatchFormat), reads, Date.now()),
+  },
+  // What the hub's `events` topic, or a match's `balls` topic, carries: for tabs the live channel can't reach.
+  '/match/events': {
+    params: { key: { ...MATCH_KEY, required: false } },
+    listed: true,
+    // An empty answer would pass for all that had happened, and the next one's old balls for news.
+    strict: true,
+    ttl: EVENTS_TTL,
+    build: async (p, { match, reads, env }) => {
+      if (p.key === undefined) return { ts: Date.now(), events: await hubEvents(env) };
+      const events = match?.status === 'LIVE' ? feedEvents(match, await reads.page(match.id)) : [];
+      return { ts: Date.now(), events };
+    },
+  },
+  // The innings read whole, for the graph and the key moments.
+  '/match/story': {
+    params: { key: MATCH_KEY, format: FORMAT },
+    listed: true,
+    build: async (p, { match, reads, ctx }) => {
+      const key = String(p.key);
+      const about = match ?? formatOf(p.format as MatchFormat);
+      const card = await readCard(await reads.card(key), { ballsPerOver: about.ballsPerOver, status: match?.status }, reads.names);
+      const innings = settleCard(card, match?.scorecard?.innings);
+      const batted = innings.filter((i) => !i.notStarted);
+      const briefs = await Promise.all(
+        storyInnings(about, innings).map((n) => {
+          const { runs, wickets, overs } = batted[n];
+          return readBrief(key, n, `${runs}.${wickets}.${overs}`, n < batted.length - 1 || match?.status !== 'LIVE', ctx);
+        })
+      );
+      const newestFirst = briefs.reverse();
+      return storyOf(about, innings, {
+        overs: newestFirst.flatMap((b) => b.overs),
+        events: newestFirst.flatMap((b) => b.events),
+        balls: newestFirst.flatMap((b) => b.balls),
+      });
+    },
+  },
+};
+
+/** An upstream call that failed inside a build, with the status the caller is told. */
+class ReadError extends Error {
+  constructor(readonly status: number) {
+    super(`upstream ${status}`);
+  }
+}
+
+function serveMatchPart(url: URL, part: MatchPart, env: Env, cors: Headers, ctx: ExecutionContext): Promise<Response> | Response {
+  let params: Record<string, ParamValue>;
+  try {
+    params = readParams(part, url.searchParams);
+  } catch (err) {
+    if (err instanceof ParamError) return json({ error: err.message, path: url.pathname }, 400, cors);
+    throw err;
+  }
+  const query = new URLSearchParams(Object.entries(params).sort().map(([k, v]) => [k, String(v)]));
+  const cacheKey = new Request(`https://match.parts${url.pathname}?${query}&shape=${SHAPE_VERSION}`, { method: 'GET' });
+  const ttl = part.ttl ?? PART_TTL;
+  const read = () =>
+    settled(cacheKey, url.pathname, async () => {
+      try {
+        const match = part.listed && params.key !== undefined ? await listedMatch(String(params.key), Boolean(part.strict), env, cors, ctx) : null;
+        const answer = await part.build(params, { match, reads: partReads(cors, ctx), env, ctx });
+        return { ok: true, body: put(cacheKey, encodeJson(answer), ttl, ctx) };
+      } catch (err) {
+        if (err instanceof ReadError) return { ok: false, status: err.status };
+        throw err;
+      }
+    });
+  return throughCache(cacheKey, { ttl, maxStale: CARD_ROUTE.maxStale?.({}) }, read, cors, ctx);
+}
+
+/** Null as well while the list can't be read: a card is worth showing without it. */
+async function listedMatch(key: string, strict: boolean, env: Env, cors: Headers, ctx: ExecutionContext): Promise<Match | null> {
+  const res = await serveMatchList(env, cors, ctx);
+  if (!res.ok && strict) throw new ReadError(502);
+  if (!res.ok) return null;
+  const list = (await res.json()) as Record<string, Match>;
+  return Object.hasOwn(list, key) ? list[key] : null;
+}
+
+const CARD_ROUTE = matchRoute('/match/scorecard')!;
+const FEED_ROUTE = matchRoute('/match/commentary')!;
+
+function partReads(cors: Headers, ctx: ExecutionContext): ViewReads {
+  const body = async (route: RouteDef, query: Record<string, string>): Promise<unknown> => {
+    const outcome = await readFresh(route, readParams(route, new URLSearchParams(query)), ctx);
+    if (!outcome.ok) throw new ReadError(outcome.status);
+    return parseJson(outcome.body)?.value;
+  };
+  return {
+    card: (key) => body(CARD_ROUTE, { key }),
+    page: async (key, before) => {
+      const rows = await body(FEED_ROUTE, { matchKey: key, ...(before === undefined ? null : { lastDocId: String(before) }) });
+      return Array.isArray(rows) ? (rows as ApiFeedRow[]) : [];
+    },
+    targets: (key, inning) =>
+      kept(`https://match.parts/targets?key=${key}&inning=${inning}&shape=${SHAPE_VERSION}`, () => TARGETS_TTL_SECONDS, ctx, async () =>
+        feedFromRows((await wholeInnings(key, inning)).filter((r) => r.type === 'tc')).events
+      ),
+    names: namesReader(cors, ctx),
+  };
+}
+
+// A later revision comes in with the newest balls; this only bounds how old a new isolate's first answer is.
+const TARGETS_TTL_SECONDS = 60;
+const BRIEF_TTL_SECONDS = 10;
+const FINISHED_BRIEF_TTL_SECONDS = 86_400;
+
+/** One innings' feed for the story. Named by its score, so an innings played on in after a mistaken close is read again. */
+function readBrief(key: string, inning: number, score: string, finished: boolean, ctx: ExecutionContext): Promise<Brief> {
+  const name = `https://match.parts/brief?key=${key}&inning=${inning}&at=${score}&done=${finished ? 1 : 0}&shape=${SHAPE_VERSION}`;
+  // The feed trails the card, so a finished innings is only held once its end is in.
+  const ttl = (brief: Brief) =>
+    finished && brief.events.some((e) => e.kind === 'INNINGS_END') ? FINISHED_BRIEF_TTL_SECONDS : BRIEF_TTL_SECONDS;
+  return kept(name, ttl, ctx, async () => briefOf(await wholeInnings(key, inning)));
+}
+
+/** A whole innings of the feed, read for what is made of it and not kept itself: it can run to a megabyte. */
+async function wholeInnings(key: string, inning: number): Promise<ApiFeedRow[]> {
+  const raw = await readUpstreamJson(FEED_ROUTE, { matchKey: key, lastDocId: '1', inning });
+  const rows = SHAPES[FEED_ROUTE.match]?.(raw) ?? raw;
+  if (!Array.isArray(rows)) throw new ReadError(502);
+  return rows as ApiFeedRow[];
+}
+
+/** `make`'s answer from the edge cache while it is within its time. */
+async function kept<T>(name: string, ttl: (value: T) => number, ctx: ExecutionContext, make: () => Promise<T>): Promise<T> {
+  const cacheKey = new Request(name, { method: 'GET' });
+  const cached = await caches.default.match(cacheKey);
+  const held = cached && (parseJson(await cached.arrayBuffer())?.value as T | undefined);
+  if (cached && held !== undefined && ageOf(cached) < ttl(held)) return held;
+  const value = await make();
+  put(cacheKey, encodeJson(value), ttl(value), ctx);
+  return value;
+}
+
+const encodeJson = (value: unknown): ArrayBuffer => new TextEncoder().encode(JSON.stringify(value)).buffer as ArrayBuffer;
 
 /** This isolate's own watch, for when the hub can't be asked. */
 const breaks = new BreakWatch();
@@ -456,8 +646,14 @@ async function hubJudged(list: Match[], env: Env, ctx: ExecutionContext): Promis
   // A match the hub hasn't got yet leaves its break unjudged, so this isolate's own watch does it all.
   if (!answer || !breaking.every((m) => Object.hasOwn(answer, m.id))) return null;
   const judged = breaking.map((m): [string, Judged] => [m.id, { label: m.note!.label, score: scoreSignature(answer[m.id]), note: answer[m.id].note }]);
-  put(cacheKey, new TextEncoder().encode(JSON.stringify(judged)).buffer as ArrayBuffer, JUDGED_TTL_SECONDS, ctx);
+  put(cacheKey, encodeJson(judged), JUDGED_TTL_SECONDS, ctx);
   return list.map((m) => (breaking.includes(m) ? answer[m.id] : m));
+}
+
+async function hubEvents(env: Env): Promise<unknown> {
+  const res = await env.LIVE_HUB.get(env.LIVE_HUB.idFromName('live')).fetch(HUB_EVENTS_URL);
+  if (!res.ok) throw new ReadError(502);
+  return res.json();
 }
 
 /** The hub's own copy of the list, or null when it can't give one. */

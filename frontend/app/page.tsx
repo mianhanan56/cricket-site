@@ -1,5 +1,6 @@
 import type { Match } from '@/types';
-import { getApiMatchFeed, getApiMatchList, getApiScorecardSeeded } from '../lib/api';
+import { getApiMatchList, getApiMatchView } from '../lib/api';
+import { seedOf } from '../lib/matchView';
 import { rankLive } from '../lib/featured';
 import { isLiveNow } from '../lib/matchState';
 import { HOME_DESCRIPTION, HOME_TITLE, pageMeta } from '../lib/seo';
@@ -17,13 +18,9 @@ export const revalidate = 60;
 async function heroSeed(matches: Match[]): Promise<HeroSeed | null> {
   const match = rankLive(matches.filter(isLiveNow))[0];
   if (!match) return null;
-  // Every read at the page's own revalidate: a shorter one would rebuild the whole page that often.
-  const [card, feed] = await Promise.all([
-    getApiScorecardSeeded(match.id, { revalidate, ballsPerOver: match.ballsPerOver, status: match.status }).catch(() => null),
-    getApiMatchFeed(match.id, { revalidate, wholeOver: true }).catch(() => null),
-  ]);
-  if (!card?.innings.length && !feed?.balls.length) return null;
-  return { id: match.id, innings: card?.innings ?? [], balls: feed?.balls ?? [], names: card?.names ?? {} };
+  // Read at the page's own revalidate: a shorter one would rebuild the whole page that often.
+  const view = await getApiMatchView(match.id, { revalidate, format: match.format }).catch(() => null);
+  return view?.innings.length ? { id: match.id, view: { ...seedOf(view), story: null } } : null;
 }
 
 export default async function HomePage() {

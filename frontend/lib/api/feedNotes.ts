@@ -1,9 +1,9 @@
 // The upstream's markup as plain text or text runs, and the non-delivery rows of the
 // ball feed (notes, stat cards, reviews, milestones) as `FeedNote`s.
 import type { FeedNote, RichParagraph, RichRun } from '@/types';
-import type { ApiBallFeed } from './commentary';
+import type { ApiBallFeed } from './feedRows';
 import { istToPakistan } from '../pakistanTime';
-import { cleanKey } from './names';
+import { cleanKey } from './refs';
 
 /** The upstream writes bold tags and entities into its commentary; the UI renders text. */
 export function plainText(raw: string | undefined): string {

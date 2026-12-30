@@ -7,7 +7,7 @@
 // team-matching rule, which is how the card came to show a Test side's *first*
 // innings score three days into the match.
 
-import type { InningsScore, Match, Team } from '@/types';
+import type { InningsScore, Match, MatchFormat, Team } from '@/types';
 
 /**
  * The innings a side has batted, in card order (first innings, then second).
@@ -115,4 +115,9 @@ export function settleCard(card: InningsScore[], feed: InningsScore[] | undefine
     if (n > last) return { ...i, notStarted: true, phase: 'UPCOMING' };
     return n === last ? { ...i, phase: 'CURRENT' } : i;
   });
+}
+
+// A tied limited-overs match's super overs arrive as innings three onward; they are not the match score.
+export function regulationInnings<T>(innings: T[], format: MatchFormat): T[] {
+  return format === 'TEST' || innings.length <= 2 ? innings : innings.slice(0, 2);
 }

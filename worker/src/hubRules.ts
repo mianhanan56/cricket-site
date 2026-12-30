@@ -6,7 +6,7 @@ export const MAX_SOCKETS = 10_000;
 // One address can be a whole mobile network behind carrier NAT, so this is loose.
 export const MAX_SOCKETS_PER_ADDRESS = 100;
 export const MAX_TOPICS_PER_SOCKET = 30;
-// Every topic is an upstream poll; the live window is a few dozen matches, two topics each.
+// Every topic is an upstream poll; the live window is a few dozen matches, a few topics each.
 export const MAX_TOPICS = 400;
 export const MAX_MESSAGE_CHARS = 4_096;
 export const MESSAGE_WINDOW_MS = 10_000;
@@ -26,9 +26,11 @@ export const MAX_POLLS_PER_ADDRESS = 300;
 
 const MAX_TOPICS_PER_MESSAGE = 100;
 
-export type Kind = 'matches' | 'list' | 'card' | 'feed';
+/** One match's topics. */
+export const MATCH_KINDS = ['match', 'balls', 'card', 'feed'] as const;
+export type Kind = 'matches' | 'list' | 'events' | (typeof MATCH_KINDS)[number];
 
-/** The two topics that carry every match rather than one. */
+/** The two topics that carry the match list itself. */
 export const isListKind = (kind: Kind): boolean => kind === 'matches' || kind === 'list';
 
 export interface Attachment {
@@ -41,11 +43,11 @@ export interface Attachment {
 }
 
 export function parseTopic(topic: unknown): { kind: Kind; key: string } | null {
-  if (topic === 'matches' || topic === 'list') return { kind: topic, key: '' };
+  if (topic === 'matches' || topic === 'list' || topic === 'events') return { kind: topic, key: '' };
   if (typeof topic !== 'string') return null;
   const [kind, key, extra] = topic.split(':');
-  if ((kind === 'card' || kind === 'feed') && key && extra === undefined && KEY.test(key)) return { kind, key };
-  return null;
+  const own = MATCH_KINDS.find((k) => k === kind);
+  return own && key && extra === undefined && KEY.test(key) ? { kind: own, key } : null;
 }
 
 /**

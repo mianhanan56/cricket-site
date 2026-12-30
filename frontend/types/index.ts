@@ -1232,3 +1232,33 @@ export interface MatchQuiz {
   generatedAt: string;
   questions: QuizQuestion[];
 }
+
+/** The moments an alert can be set for. */
+export type TriggerKind =
+  | 'MATCH_START'
+  | 'WICKET'
+  | 'SIX'
+  | 'FOUR'
+  | 'FIFTY'
+  | 'HUNDRED'
+  | 'TEAM_MILESTONE'
+  | 'CLOSE_CHASE'
+  | 'STOPPAGE'
+  | 'RESULT'
+  | 'TOURNAMENT_MILESTONE';
+
+/** A moment the Worker saw in a match (worker/src/match/events.ts). */
+export interface LiveEvent {
+  /** One moment, one key: an alert for it is raised once however it was heard of. */
+  key: string;
+  trigger: TriggerKind;
+  matchId: string;
+  title: string;
+  body: string;
+  href: string;
+  /** When it was seen, or bowled, by the Worker's clock. */
+  at: number;
+  /** Whose moment it is, on a milestone. */
+  player?: string;
+  playerId?: string | null;
+}

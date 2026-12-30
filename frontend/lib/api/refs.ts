@@ -48,3 +48,13 @@ export function venueOf(key: string | undefined, names: Pick<Names, 'v'>): { ven
   const id = cleanKey(key);
   return { venue: names.v.get(id)?.name ?? 'TBD', venueId: id || null };
 }
+
+/** A player's name as the upstream prints it on a card: the third name token, or the last if shorter. */
+export function shortName(key: string | undefined, names: Pick<Names, 'p'>): string {
+  if (!key) return '';
+  const full = names.p.get(key)?.name;
+  if (!full) return key;
+
+  const parts = full.trim().split(/\s+/);
+  return parts[Math.min(parts.length - 1, 2)];
+}

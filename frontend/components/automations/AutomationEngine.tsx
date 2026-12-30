@@ -1,39 +1,31 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Match } from '@/types';
-import { HIDDEN_INTERVAL_MS, useApiMatches } from '@/hooks/useApiMatches';
-import { feedFromRows, getApiMatchFeed, type ApiFeedRow } from '@/lib/api';
-import { isTopicLive, onLiveChange, subscribeLive } from '@/lib/live/socket';
+import type { LiveEvent } from '@/types';
+import { useApiMatches } from '@/hooks/useApiMatches';
+import { getApiEvents } from '@/lib/api';
+import { isTopicLive, subscribeLive } from '@/lib/live/socket';
 import {
-  feedFirings,
-  listFirings,
   matchInScope,
   playerInScope,
   recordFire,
-  stoppedAt,
   triggerSpec,
   useAutomations,
   type Automation,
-  type Firing,
   type ScopeContext,
 } from '@/lib/automations';
-import { announcedEvents, claimEvent, pushNotification } from '@/lib/notifications';
+import { claimEvent, pushNotification } from '@/lib/notifications';
 import { useFollows } from '@/lib/follows';
 import { followRules, isFollowRule, useFollowAlerts } from '@/lib/followAlerts';
 import { pushSends, pushStore } from '@/lib/push';
 import { useNotificationPermission } from './useNotificationPermission';
 
 const LIST_INTERVAL_MS = 15_000;
-const FEED_INTERVAL_MS = 20_000;
-// With the socket delivering each ball, the poll is only a safety net.
-const SOCKET_FEED_INTERVAL_MS = 5 * 60_000;
+// With neither the socket nor the long poll getting through, the same events are asked for instead.
+const FALLBACK_MS = 15_000;
 const MAX_FEED_MATCHES = 6;
-// A tab frozen, asleep or parked longer than this saw nothing happen live; what
-// changed meanwhile is history, not an alert.
-const STALE_GAP_MS = 5 * 60_000;
-
-const isHidden = () => document.visibilityState === 'hidden';
+// A tab frozen, asleep or cut off for longer than this hears of it as history, not as an alert.
+const NEWS_MS = 5 * 60_000;
 
 /**
  * One engine per browser, however many tabs are open: the Web Locks API hands
@@ -64,9 +56,8 @@ function useEngineLock(wanted: boolean): boolean {
 }
 
 /**
- * Runs the reader's automations against the live feed while a tab is open.
- * Nothing here runs once the browser closes the page: alerts for a closed site
- * are the Worker's (lib/push.ts), and what it sends is not raised again here.
+ * Checks what the Worker sees happen against the reader's alerts while a tab is open. With the site
+ * closed they are the Worker's to send (lib/push.ts), and what it sends is not raised again here.
  */
 export default function AutomationEngine() {
   const automations = useAutomations();
@@ -92,8 +83,7 @@ export default function AutomationEngine() {
 
 function Runner({ rules, background }: { rules: Automation[]; background: boolean }) {
   const follows = useFollows();
-  const { matches, lastUpdated } = useApiMatches({ intervalMs: LIST_INTERVAL_MS, background });
-  const prev = useRef<{ matches: Match[]; at: number } | null>(null);
+  const { matches } = useApiMatches({ intervalMs: LIST_INTERVAL_MS, background });
 
   const ctx = useMemo<ScopeContext>(
     () => ({
@@ -103,20 +93,17 @@ function Runner({ rules, background }: { rules: Automation[]; background: boolea
     [follows]
   );
 
-  const rulesRef = useRef(rules);
-  rulesRef.current = rules;
-  const ctxRef = useRef(ctx);
-  ctxRef.current = ctx;
-
   // One event, one notification: two alerts that both cover a wicket still send it once.
-  const deliver = (firing: Firing, m: Match) => {
-    const matched = rulesRef.current.filter(
+  const deliver = (firing: LiveEvent): boolean => {
+    const m = matches.find((x) => x.id === firing.matchId);
+    if (!m) return false;
+    const matched = rules.filter(
       (rule) =>
         rule.triggers.includes(firing.trigger) &&
-        matchInScope(rule.scope, m, ctxRef.current) &&
+        matchInScope(rule.scope, m, ctx) &&
         playerInScope(rule.scope, firing)
     );
-    if (!matched.length || !claimEvent(`event:${firing.key}`)) return;
+    if (!matched.length || !claimEvent(`event:${firing.key}`)) return true;
     matched.forEach((rule) => !isFollowRule(rule.id) && recordFire(rule.id));
     pushNotification({
       kind: triggerSpec(firing.trigger).notification,
@@ -129,27 +116,8 @@ function Runner({ rules, background }: { rules: Automation[]; background: boolea
         matched.some((rule) => rule.action.system) &&
         !pushSends(pushStore.get(), firing, m),
     });
+    return true;
   };
-
-  useEffect(() => {
-    if (!matches.length) return;
-    const now = Date.now();
-    // An unchanged list is still a fresh look: without this a quiet spell would read as a stale gap.
-    if (prev.current?.matches === matches) {
-      prev.current.at = now;
-      return;
-    }
-    if (prev.current && now - prev.current.at < STALE_GAP_MS) {
-      const byId = new Map(matches.map((m) => [m.id, m]));
-      for (const f of listFirings(prev.current.matches, matches, stoppedAt(announcedEvents()))) {
-        const m = byId.get(f.matchId);
-        if (m) deliver(f, m);
-      }
-    }
-    prev.current = { matches, at: now };
-    // `deliver` reads refs only.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [matches, lastUpdated]);
 
   const feedRules = rules.filter((r) => r.triggers.some((t) => triggerSpec(t).feed));
   // Keyed on the scopes, not the count: editing an alert's team must move its watchers.
@@ -168,99 +136,69 @@ function Runner({ rules, background }: { rules: Automation[]; background: boolea
 
   return (
     <>
+      <EventWatcher onEvent={deliver} background={background} />
       {feedTargets.map((m) => (
-        <FeedWatcher key={m.id} match={m} onFire={deliver} background={background} />
+        <EventWatcher key={m.id} matchId={m.id} onEvent={deliver} background={background} />
       ))}
     </>
   );
 }
 
-function FeedWatcher({
-  match,
-  onFire,
+/**
+ * Every match's events, or one match's balls. The first answer is what had already happened when this
+ * tab began to listen.
+ */
+function EventWatcher({
+  matchId = null,
+  onEvent,
   background,
 }: {
-  match: Match;
-  onFire: (f: Firing, m: Match) => void;
+  matchId?: string | null;
+  /** False when the event's match isn't known here yet, to be offered it again. */
+  onEvent: (e: LiveEvent) => boolean;
   background: boolean;
 }) {
-  const matchRef = useRef(match);
-  matchRef.current = match;
-  const fireRef = useRef(onFire);
-  fireRef.current = onFire;
-  const backgroundRef = useRef(background);
-  backgroundRef.current = background;
+  const onEventRef = useRef(onEvent);
+  onEventRef.current = onEvent;
+  const waiting = useRef<Array<{ event: LiveEvent; until: number }>>([]);
 
   useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const seenBalls = new Set<string>();
-    const seenEvents = new Set<string>();
-    let baseline = true;
-    let readAt = 0;
-    let reading = false;
-
-    const topic = `feed:${match.id}`;
-
-    // Socket frames and polls land here alike; the seen sets make a repeat of either a no-op.
-    const consume = (feed: Pick<Awaited<ReturnType<typeof getApiMatchFeed>>, 'balls' | 'events'>) => {
-      // A long gap means these balls are old news: learn them, don't announce them.
-      if (Date.now() - readAt > STALE_GAP_MS) baseline = true;
-      const found = feedFirings(matchRef.current, feed.balls, feed.events, seenBalls, seenEvents);
-      // The first read only learns what is already on the feed.
-      if (!baseline) found.forEach((f) => fireRef.current(f, matchRef.current));
-      baseline = false;
-      readAt = Date.now();
-    };
-
-    const run = async () => {
-      // One chain only: a return-to-tab read must not start a second one beside the timer's.
-      if (reading) return;
-      reading = true;
-      if (timer) clearTimeout(timer);
-      if (!isHidden() || backgroundRef.current) {
-        try {
-          const feed = await getApiMatchFeed(match.id, { minBalls: 6, maxPages: 1 });
-          if (cancelled) return;
-          consume(feed);
-        } catch {
-          // Try again next tick.
-        }
+    const topic = matchId ? `balls:${matchId}` : 'events';
+    const seen = new Set<string>();
+    let learned = false;
+    // `ts` is the Worker's clock: this device's can be minutes out.
+    const take = (events: LiveEvent[], ts: number) => {
+      const fresh = events.filter((e) => !seen.has(e.key)).sort((a, b) => a.at - b.at);
+      for (const event of fresh) {
+        seen.add(event.key);
+        if (!learned || ts - event.at >= NEWS_MS || onEventRef.current(event)) continue;
+        waiting.current.push({ event, until: Date.now() + NEWS_MS });
       }
-      reading = false;
-      arm();
+      learned = true;
     };
 
-    const arm = () => {
-      if (timer) clearTimeout(timer);
-      const every = isTopicLive(topic) ? SOCKET_FEED_INTERVAL_MS : FEED_INTERVAL_MS;
-      if (!cancelled) timer = setTimeout(run, isHidden() ? Math.max(HIDDEN_INTERVAL_MS, every) : every);
-    };
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      if (isTopicLive(topic) || (!background && document.visibilityState === 'hidden')) return;
+      getApiEvents(matchId, { signal: controller.signal })
+        .then((answer) => {
+          if (!controller.signal.aborted && Array.isArray(answer?.events)) take(answer.events, answer.ts);
+        })
+        .catch(() => undefined);
+    }, FALLBACK_MS);
 
-    // Losing the push must not leave the next read minutes away.
-    let wasLive = isTopicLive(topic);
-    const offChange = onLiveChange(() => {
-      const now = isTopicLive(topic);
-      if (wasLive && !now && !reading) arm();
-      wasLive = now;
-    });
-
-    const offLive = subscribeLive(topic, (frame) => {
-      if (Array.isArray(frame.data)) consume(feedFromRows(frame.data as ApiFeedRow[]));
-    });
-
-    // Back on screen: read now rather than wait out a hidden-tab interval.
-    const onVisible = () => !isHidden() && void run();
-    document.addEventListener('visibilitychange', onVisible);
-    void run();
+    const off = subscribeLive(topic, (frame) => Array.isArray(frame.data) && take(frame.data as LiveEvent[], frame.ts), { background });
     return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-      offChange();
-      offLive();
+      off();
+      clearInterval(timer);
+      controller.abort();
     };
-  }, [match.id]);
+  }, [matchId, background]);
+
+  // The match list renders this again as it arrives.
+  useEffect(() => {
+    if (waiting.current.length) waiting.current = waiting.current.filter((w) => w.until > Date.now() && !onEvent(w.event));
+  });
 
   return null;
 }

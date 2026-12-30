@@ -6,14 +6,15 @@ import {
   getApiFixtureRangeChecked,
   getApiMatch,
   getApiMatchSeriesSquads,
+  getApiMatchView,
   getApiScheduledMatch,
-  getApiScorecardSeeded,
   getApiSeriesLeaders,
   getApiSeriesTable,
   parseScheduledMatchId,
   type Fixture,
 } from '../../../lib/api';
 import { headToHead } from '../../../lib/headToHead';
+import { seedOf } from '../../../lib/matchView';
 import MatchDetail from '../../../components/match/MatchDetail';
 import { VENUE_TBD } from '@/lib/venue';
 import { matchOrdinal } from '@/lib/seriesFormat';
@@ -103,9 +104,9 @@ export default async function MatchDetailPage(props: {
 
   // Head-to-head, standings, series squads (upcoming only — the floor under an
   // announced XI) and leaders: static for the life of the page, each on its own cache window.
-  // The card is read here so the first HTML carries every batter and bowler: a finished one is final and
-  // cached for an hour, a live one at the page's own window. Its names come too, so the first poll asks for none.
-  const [record, table, squads, leaders, card] = await Promise.all([
+  // The match's view is read here so the first HTML carries every batter and bowler: a finished one is final
+  // and cached for an hour, a live one at the page's own window.
+  const [record, table, squads, leaders, view] = await Promise.all([
     cachedHeadToHead(match.homeTeam, match.awayTeam, params.id).catch(() => null),
     match.series.id
       ? getApiSeriesTable(match.series.id).catch(() => [] as PointsTableGroup[])
@@ -117,11 +118,10 @@ export default async function MatchDetailPage(props: {
       ? getApiSeriesLeaders(match.series.id, { revalidate: match.status === 'LIVE' ? REVALIDATE : 300 }).catch(() => null)
       : Promise.resolve(null as SeriesLeaders | null),
     match.status !== 'UPCOMING' && !preview
-      ? getApiScorecardSeeded(match.id, {
+      ? getApiMatchView(match.id, {
           revalidate: match.status === 'COMPLETED' ? 3600 : REVALIDATE,
           final: match.status === 'COMPLETED',
-          ballsPerOver: match.ballsPerOver,
-          status: match.status,
+          format: match.format,
         }).catch(() => null)
       : Promise.resolve(null),
   ]);
@@ -141,8 +141,7 @@ export default async function MatchDetailPage(props: {
         headToHead={record}
         seriesTable={table}
         seriesLeaders={leaders}
-        initialCard={card?.innings.length ? card.innings : null}
-        initialNames={card?.names}
+        initialView={view?.innings.length ? seedOf(view) : null}
       />
     </>
   );

@@ -1,29 +1,12 @@
 'use client';
 
-import type { Match, MatchEvent } from '@/types';
-import type { PulseBall } from './pulse';
+import type { Match, TriggerKind } from '@/types';
 import { createPersisted, isRecord, newId } from './persisted';
-import { isChaseTight, liveEquation } from './telemetry';
-import { formatTeamScore, inningsFor } from './innings';
-import { isStartDelay } from './api/notes';
-import { matchStateOf } from './matchState';
-import { DEFAULT_BALLS_PER_OVER, ballsFrom } from './overs';
 import type { NotificationKind } from './notifications';
 
-// ---------------------------------------------------------------- Model
+export type { TriggerKind };
 
-export type TriggerKind =
-  | 'MATCH_START'
-  | 'WICKET'
-  | 'SIX'
-  | 'FOUR'
-  | 'FIFTY'
-  | 'HUNDRED'
-  | 'TEAM_MILESTONE'
-  | 'CLOSE_CHASE'
-  | 'STOPPAGE'
-  | 'RESULT'
-  | 'TOURNAMENT_MILESTONE';
+// ---------------------------------------------------------------- Model
 
 export type ScopeKind = 'ANY' | 'FOLLOWED' | 'TEAM' | 'SERIES' | 'MATCH' | 'PLAYER';
 
@@ -39,7 +22,6 @@ export interface AutomationScope {
 }
 
 export const MAX_PICKS = 10;
-
 
 export interface AutomationAction {
   inApp: boolean;
@@ -246,6 +228,7 @@ export function recordFire(id: string) {
 }
 
 // ---------------------------------------------------------------- Evaluation
+// What happened is the Worker's to say (worker/src/match/events.ts); whom it concerns is decided here.
 
 export interface ScopeContext {
   followedTeams: Set<string>;
@@ -277,187 +260,6 @@ export const playerInScope = (scope: AutomationScope, who: { player?: string; pl
   scope.kind !== 'PLAYER' ||
   // An alert saved before ids were kept holds the name as its id.
   picksOf(scope).some((p) => (who.playerId && p.id !== p.name ? p.id === who.playerId : surnameMatches(p.name, who.player)));
-
-export interface Firing {
-  key: string;
-  trigger: TriggerKind;
-  matchId: string;
-  title: string;
-  body: string;
-  href: string;
-  /** Whose moment it is, on a milestone. */
-  player?: string;
-  playerId?: string | null;
-}
-
-const fixture = (m: Match) => `${m.homeTeam.shortName} vs ${m.awayTeam.shortName}`;
-
-function scoreLine(m: Match): string {
-  const multi = m.format === 'TEST';
-  return [m.homeTeam, m.awayTeam]
-    .map((t) => {
-      const s = formatTeamScore(inningsFor(m, t), multi);
-      return s ? `${t.shortName} ${s}` : null;
-    })
-    .filter(Boolean)
-    .join(' · ');
-}
-
-/** Balls bowled in a match when each delay it has had was last announced. */
-export type StoppedAt = Map<string, number>;
-
-/** Read back from the events already announced, so a reload or another tab doesn't repeat one. */
-export function stoppedAt(announced: string[]): StoppedAt {
-  const out: StoppedAt = new Map();
-  for (const key of announced) {
-    const [, stop, balls] = /(stop:.+):b(\d+)$/.exec(key) ?? [];
-    if (stop) out.set(stop, Math.max(Number(balls), out.get(stop) ?? 0));
-  }
-  return out;
-}
-
-// The higher first: passing both between two looks is one alert. Keys match the Worker's (worker/src/push/detect.ts).
-const TEAM_MARKS = [100, 50];
-
-/** Events visible from two consecutive match-list snapshots. */
-export function listFirings(prev: Match[], next: Match[], stopped: StoppedAt = new Map()): Firing[] {
-  const before = new Map(prev.map((m) => [m.id, m]));
-  const out: Firing[] = [];
-
-  for (const m of next) {
-    const was = before.get(m.id);
-    if (!was) continue;
-    const href = `/matches/${m.id}`;
-
-    if (was.status === 'UPCOMING' && m.status === 'LIVE') {
-      out.push({ key: `start:${m.id}`, trigger: 'MATCH_START', matchId: m.id, href, title: `${fixture(m)} is live`, body: m.series.name });
-    }
-
-    if (was.status !== 'COMPLETED' && m.status === 'COMPLETED') {
-      out.push({ key: `result:${m.id}`, trigger: 'RESULT', matchId: m.id, href, title: m.result ?? `${fixture(m)} has finished`, body: scoreLine(m) || fixture(m) });
-    }
-
-    if (m.status === 'LIVE') {
-      const now = (m.scorecard?.innings ?? []).find((i) => i.phase === 'CURRENT');
-      const then = now && (was.scorecard?.innings ?? []).find(
-        (i) => i.teamId === now.teamId && i.inningsNumber === now.inningsNumber
-      );
-      if (now && then && now.wickets > then.wickets && now.wickets <= 10) {
-        out.push({
-          key: `wkt:${m.id}:${now.teamId}:${now.inningsNumber}:${now.wickets}`,
-          trigger: 'WICKET',
-          matchId: m.id,
-          href,
-          title: `Wicket — ${now.teamShortName} ${now.runs}/${now.wickets}`,
-          body: `${fixture(m)} · ${now.overs} ov`,
-        });
-      }
-
-      const mark = now && then ? TEAM_MARKS.find((n) => then.runs < n && now.runs >= n) : undefined;
-      if (now && mark) {
-        out.push({
-          key: `team:${m.id}:${now.teamId}:${now.inningsNumber}:${mark}`,
-          trigger: 'TEAM_MILESTONE',
-          matchId: m.id,
-          href,
-          title: `${now.teamShortName} reach ${mark}`,
-          body: `${now.runs}/${now.wickets} in ${now.overs} ov · ${fixture(m)}`,
-        });
-      }
-
-      const eqNow = liveEquation(m);
-      const eqThen = liveEquation(was);
-      if (
-        isChaseTight(eqNow) &&
-        eqThen?.rrr != null && eqThen.crr != null && eqThen.rrr <= eqThen.crr
-      ) {
-        out.push({
-          key: `chase:${m.id}:${eqNow.ballsBowled}`,
-          trigger: 'CLOSE_CHASE',
-          matchId: m.id,
-          href,
-          title: `${eqNow.battingTeam.shortName} need ${eqNow.need} from ${eqNow.ballsLeft}`,
-          body: `Required ${eqNow.rrr.toFixed(2)} vs current ${eqNow.crr.toFixed(2)} · ${fixture(m)}`,
-        });
-      }
-
-      const stateNow = matchStateOf(m);
-      const stateThen = matchStateOf(was);
-      const stoppage = ['interval', 'transition', 'dormant', 'weather', 'hold'];
-      const perOver = m.ballsPerOver || DEFAULT_BALLS_PER_OVER;
-      const balls = (m.scorecard?.innings ?? []).reduce((n, i) => n + ballsFrom(i.overs, perOver), 0);
-      const stop = `stop:${m.id}:${stateNow.key}:${m.day ?? 1}`;
-      // Rain can stop play twice in a day; breaks are announced once. The label drops out for a while when
-      // the last ball lands late, so a new delay is one with an over bowled since.
-      const repeats = (stateNow.family === 'weather' || stateNow.family === 'hold') && !(m.note && isStartDelay(m.note));
-      const anew = balls - (stopped.get(stop) ?? -perOver) >= perOver;
-      if (stoppage.includes(stateNow.family) && stateNow.key !== stateThen.key && (!repeats || anew)) {
-        out.push({
-          key: repeats ? `${stop}:b${balls}` : stop,
-          trigger: 'STOPPAGE',
-          matchId: m.id,
-          href,
-          title: `${stateNow.label} — ${fixture(m)}`,
-          body: scoreLine(m) || m.series.name,
-        });
-      }
-    }
-  }
-
-  return out;
-}
-
-/** Events visible in newly arrived deliveries and feed rows for one match. */
-export function feedFirings(
-  m: Match,
-  balls: Array<PulseBall & { text?: string }>,
-  events: MatchEvent[],
-  seenBalls: Set<string>,
-  seenEvents: Set<string>
-): Firing[] {
-  const out: Firing[] = [];
-  const href = `/matches/${m.id}`;
-
-  for (const b of balls) {
-    if (seenBalls.has(b.id)) continue;
-    seenBalls.add(b.id);
-    if (b.batRuns !== 6 && b.batRuns !== 4) continue;
-    const six = b.batRuns === 6;
-    out.push({
-      key: `${six ? 'six' : 'four'}:${m.id}:${b.id}`,
-      trigger: six ? 'SIX' : 'FOUR',
-      matchId: m.id,
-      href,
-      title: `${six ? 'Six' : 'Four'} — ${fixture(m)}`,
-      body: `${b.over}.${b.ball}${b.text ? ` · ${b.text.split('—')[0].trim()}` : ''}`,
-    });
-  }
-
-  for (const e of events) {
-    if (seenEvents.has(e.id)) continue;
-    seenEvents.add(e.id);
-    if (e.kind !== 'MILESTONE' || !e.text) continue;
-    // The upstream writes "R Ram Arvindh — Scored 50 in 28 Balls"; team milestones say "overs".
-    const m100 = /scored\s+(\d+)\s+in\s+\d+\s+balls/i.exec(e.text);
-    if (!m100) continue;
-    const runs = Number(m100[1]);
-    const trigger: TriggerKind | null = runs === 50 ? 'FIFTY' : runs === 100 ? 'HUNDRED' : null;
-    if (!trigger) continue;
-    const player = e.text.split('—')[0].trim();
-    out.push({
-      key: `ms:${m.id}:${e.id}`,
-      trigger,
-      matchId: m.id,
-      href,
-      player,
-      playerId: e.playerId,
-      title: `${player} reaches ${runs}`,
-      body: fixture(m),
-    });
-  }
-
-  return out;
-}
 
 /** For alerts saved before player ids were kept: the surname is all the two spellings share for sure. */
 function surnameMatches(ruleName: string | undefined, feedName: string | undefined): boolean {

@@ -40,8 +40,8 @@ export default function InsightCard({ match }: { match: Match }) {
   const extras = useApiMatchExtras(match.id, {
     enabled: visible && match.status === 'LIVE',
     intervalMs: CARD_INTERVAL_MS,
+    format: match.format,
     ballsPerOver: match.ballsPerOver,
-    status: match.status,
     listInnings: match.scorecard?.innings,
   });
   const state = matchStateOf(

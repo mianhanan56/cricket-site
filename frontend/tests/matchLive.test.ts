@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { InningsScore, Match, MatchEvent, Team } from '../types';
 import { chaseOf, liveEquation, targetFromFeed, withoutMistakenClose } from '../lib/telemetry';
-import { feedFromRows } from '../lib/api/commentary';
+import { feedFromRows } from '../lib/api/feedRows';
 import {
   hasSuperOvers,
   inningsInProgress,

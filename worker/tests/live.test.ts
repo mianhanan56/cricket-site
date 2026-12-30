@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_POLLS_PER_ADDRESS } from '../src/hubRules';
-import { HUB_KICK_URL, HUB_LIST_URL, LiveHub, MAX_REFRESHES_PER_ALARM } from '../src/live';
+import { HUB_EVENTS_URL, HUB_KICK_URL, HUB_LIST_URL, LiveHub, MAX_READS_PER_ALARM } from '../src/live';
 import { READ_DEADLINE_MS } from '../src/upstream';
 
 // The hub against fake sockets, fake alarm storage and a scripted upstream, on mocked clocks.
@@ -164,12 +164,12 @@ test('readers coming back in a quiet spell do not wake the hub early, and one wi
 });
 
 test('one alarm refreshes at most the cap; the rest go first on the next', async () => {
-  const keys = Array.from({ length: MAX_REFRESHES_PER_ALARM + 10 }, (_, i) => `K${i}`);
+  const keys = Array.from({ length: MAX_READS_PER_ALARM + 10 }, (_, i) => `K${i}`);
   sockets = [socket(...keys.slice(0, 30).map((k) => `card:${k}`)), socket(...keys.slice(30).map((k) => `card:${k}`))];
   const live = hub();
 
   await live.alarm();
-  assert.equal(calls.length, MAX_REFRESHES_PER_ALARM);
+  assert.equal(calls.length, MAX_READS_PER_ALARM);
   const first = new Set(calls.map(keyOf));
 
   calls = [];
@@ -512,4 +512,108 @@ test('the hourly check leaves a run under way to set its own next alarm', async 
   assert.equal(alarmsSet, 0);
   mock.timers.tick(READ_DEADLINE_MS);
   await run;
+});
+
+const FEED = [
+  { type: 'b', id: 990_002, inning: 0, o: '18.2', b: '6', c1: 'A to B', c2: 'over long on', s: '90/4' },
+  { type: 'b', id: 990_001, inning: 0, o: '18.1', b: '0', c1: 'A to B', c2: 'left', s: '84/4' },
+];
+const CARD = [{ c: 'T1', b: ['K1.50.60.4.1', 'K2.30.40.2.0'], d: '90/4(110' }];
+const servePlay = (list: () => object, feed: () => object[] = () => FEED) =>
+  (upstream = (url) => {
+    if (url.includes('mapping')) return Response.json(NAMED);
+    if (url.includes('getBallFeeds')) return Response.json(feed());
+    return Response.json(url.includes('getSC4') ? CARD : list());
+  });
+const readsOf = (path: string) => calls.filter((url) => url.includes(path)).length;
+
+test('a match topic, its alerts and the raw ones for older pages share one read of the card and the feed', async () => {
+  // Past the rest a names failure in an earlier test left behind.
+  mock.timers.tick(60 * 60_000);
+  servePlay(() => ({ M1: row('90/4(18.2') }));
+  const now = socket('list', 'match:M1', 'balls:M1');
+  const before = socket('matches', 'card:M1', 'feed:M1');
+  sockets = [now, before];
+  const live = hub();
+  await live.alarm();
+  assert.deepEqual([lists(), readsOf('getSC4')], [1, 1]);
+  const view = now.sent.find((f) => f.type === 'match:update')!.data as { innings: unknown[]; balls: { id: string }[]; story: unknown };
+  assert.equal(view.innings.length, 1);
+  assert.deepEqual(view.balls.map((b) => b.id), ['990002', '990001']);
+  assert.equal(view.story, null);
+  assert.deepEqual((now.sent.find((f) => f.type === 'balls:update')!.data as { key: string }[]).map((e) => e.key), ['six:M1:990002']);
+  assert.deepEqual(before.sent.map((f) => f.type).sort(), ['card:update', 'feed:update', 'matches:snapshot']);
+});
+
+test('events go out as they are seen, and what was seen outlives the hub', async () => {
+  let score = '90/4(18.2';
+  serveList(() => ({ M1: row(score) }));
+  const reader = socket('events');
+  sockets = [reader];
+  await hub().alarm();
+  await settle();
+  assert.deepEqual(reader.sent[0].data, []);
+  assert.equal(writes, 1);
+
+  score = '91/5(18.4';
+  mock.timers.tick(20_000);
+  const live = hub();
+  await live.alarm();
+  assert.deepEqual((reader.sent[1].data as { key: string }[]).map((e) => e.key), ['wkt:M1:T1:1:5']);
+
+  mock.timers.tick(2_000);
+  await live.alarm();
+  assert.equal(reader.sent.length, 2, 'nothing new, nothing sent');
+});
+
+test('a match topic goes on while the list cannot be read', async () => {
+  let down = false;
+  servePlay(() => ({ M1: row('90/4(18.2') }));
+  const play = upstream;
+  upstream = (url) => (down && url.includes('getLiveMatches') ? new Response('busy', { status: 500 }) : play(url));
+  const reader = socket('match:M1');
+  sockets = [reader];
+  const live = hub();
+  await live.alarm();
+  down = true;
+  for (let i = 0; i < 3; i++) {
+    mock.timers.tick(2_000);
+    await live.alarm();
+  }
+  assert.deepEqual(reader.sent.map((f) => f.type), ['match:update']);
+});
+
+test('a match topic does not wait out a list that hangs', async () => {
+  let hung = false;
+  servePlay(() => ({ M1: row('90/4(18.2') }));
+  const play = upstream;
+  upstream = (url) => (hung && url.includes('getLiveMatches') ? new Promise<Response>(() => {}) : play(url));
+  sockets = [socket('match:M1')];
+  const live = hub();
+  await live.alarm();
+  hung = true;
+  mock.timers.tick(2_000);
+  const run = live.alarm();
+  await settle();
+  mock.timers.tick(1_500);
+  await run;
+  assert.equal(readsOf('getSC4'), 2);
+});
+
+test('a reader with no live channel is told the same events', async () => {
+  serveList(() => ({ M1: row('90/4(18.2') }));
+  const res = await hub().fetch(new Request(HUB_EVENTS_URL));
+  assert.deepEqual([res.status, await res.json()], [200, []]);
+});
+
+test('a hub with no list yet waits out one hung read of it, not one per match', async () => {
+  servePlay(() => ({ M1: row('90/4(18.2') }));
+  const play = upstream;
+  upstream = (url) => (url.includes('getLiveMatches') ? new Promise<Response>(() => {}) : play(url));
+  sockets = [socket(...Array.from({ length: 12 }, (_, i) => `balls:M${i}`))];
+  const run = hub().alarm();
+  await settle();
+  mock.timers.tick(READ_DEADLINE_MS + 100);
+  await run;
+  assert.equal(lists(), 1);
 });

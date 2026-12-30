@@ -4,6 +4,12 @@ import { matchStateOf } from './matchState';
 import { DEFAULT_BALLS_PER_OVER, SCHEDULED_OVERS, ballsFrom, inningsBallLimit } from './overs';
 import { chaseOf, type RevisedTarget } from './telemetry';
 
+export interface WinSplit {
+  homePct: number;
+  awayPct: number;
+  drawPct: number;
+}
+
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 
 // A day's play, as the rough innings length a Test projection is scaled against.
@@ -93,7 +99,7 @@ export function winProbability(
   match: Match,
   innings: InningsScore[],
   revised: RevisedTarget | null = null
-): { homePct: number; awayPct: number; drawPct: number } | null {
+): WinSplit | null {
   const listed = innings.filter((i) => !i.notStarted);
   // The feed opens the second innings at 0/0 as the first one closes: that is the break.
   const atBreak = match.format !== 'TEST' && listed.length === 2 && isBlank(listed[1]) && !isBlank(listed[0]);

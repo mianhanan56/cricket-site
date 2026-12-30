@@ -1,23 +1,16 @@
 'use client';
 
-import type { InningsScore, Match } from '@/types';
-import type { RevisedTarget } from '@/lib/telemetry';
-import { winProbability } from '@/lib/winProbability';
+import type { Match } from '@/types';
+import type { WinSplit } from '@/lib/winProbability';
 import styles from './WinProbability.module.scss';
 
 export default function WinProbability({
   match,
-  innings,
-  revised = null,
+  win: wp,
 }: {
-  match: Match;
-  /** The fetched card — only it is in innings order, which a chase is read off. */
-  innings: InningsScore[];
-  revised?: RevisedTarget | null;
+  match: Pick<Match, 'homeTeam' | 'awayTeam'>;
+  win: WinSplit;
 }) {
-  const wp = winProbability(match, innings, revised);
-  if (!wp) return null;
-
   return (
     <section className={styles.widget} aria-label="Win probability">
       <div className={styles.head}>

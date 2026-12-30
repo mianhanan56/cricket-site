@@ -1,14 +1,15 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
-import type { InningsScore, Match, MatchConditions, MatchEvent, OverSummary, PlayerOfMatch, Team } from '@/types';
+import { useMemo } from 'react';
+import type { InningsScore, Match, MatchConditions, PlayerOfMatch, Team } from '@/types';
+import type { MatchStory } from '@/lib/matchView';
+import type { WinSplit } from '@/lib/winProbability';
 import { inningsUnderway, type MatchStateView } from '@/lib/matchState';
 import type { Crease } from '@/lib/crease';
 import type { BallEntry, BallGroup } from '@/lib/balls';
 import { legalBalls, matchPulse, pulseTrace, recentInningsBalls } from '@/lib/pulse';
-import { axisMoments, inningsWorms } from '@/lib/momentum';
-import { keyMoments } from '@/lib/keyMoments';
-import { SCHEDULED_OVERS, ballsFrom, inningsBallLimit } from '@/lib/overs';
+import { wormsAt } from '@/lib/momentum';
+import { ballsFrom } from '@/lib/overs';
 import MatchPulse from '../live/MatchPulse';
 import PulseTrace from '../live/PulseTrace';
 import BallTimeline from '../live/BallTimeline';
@@ -21,12 +22,8 @@ import TopPerformers from './TopPerformers';
 import PreStart from './PreStart';
 import Skeleton from '../ui/Skeleton';
 import { fmtOvers } from './ScorecardPanel';
-import { regulationInnings } from './inningsView';
 import mc from './matchCenter.module.scss';
 import styles from './LivePanel.module.scss';
-import type { RevisedTarget } from '@/lib/telemetry';
-
-const GRAPH_WALK_BUDGET = 8;
 
 function initialsOf(name: string): string {
   const words = name.split(/[\s-]+/).filter(Boolean);
@@ -70,14 +67,12 @@ export default function LivePanel({
   perOver,
   innings,
   balls,
-  overs,
-  events,
-  revised,
+  story,
+  win,
   groups,
   crease,
   conditions,
   pending,
-  history,
 }: {
   match: Match;
   state: MatchStateView;
@@ -86,22 +81,19 @@ export default function LivePanel({
   innings: InningsScore[];
   /** Deliveries, newest first. */
   balls: BallEntry[];
-  overs: OverSummary[];
-  events: MatchEvent[];
-  revised: RevisedTarget | null;
+  story: MatchStory | null;
+  win: WinSplit | null;
   groups: BallGroup[];
   crease: Crease | null;
   conditions: MatchConditions | null;
   pending: boolean;
-  history: { loadMore: () => void; loading: boolean; exhausted: boolean };
 }) {
   const live = match.status === 'LIVE';
   const recent = useMemo(() => recentInningsBalls(balls), [balls]);
   const pulseOn = inningsUnderway(state);
   const started = innings.filter((i) => !i.notStarted);
   const current = started[started.length - 1];
-  // Read whatever window is in hand (6 balls up) rather than wait on the older pages; the meters
-  // fill to the full window as they land. The card's wicket count still vets the window.
+  // Read whatever window is in hand (6 balls up); the card's wicket count still vets it.
   const readings = useMemo(() => {
     if (!pulseOn) return null;
     const inHand = legalBalls(recent) + 1;
@@ -113,43 +105,14 @@ export default function LivePanel({
     );
   }, [pulseOn, recent, match.format, perOver, current]);
   const trace = useMemo(() => pulseTrace(recent), [recent]);
-  const worms = useMemo(
-    () => inningsWorms(regulationInnings(innings, match.format), overs, balls, perOver),
-    [innings, match.format, overs, balls, perOver]
-  );
-  const moments = useMemo(() => axisMoments(events), [events]);
-  const keyEvents = useMemo(() => keyMoments(events, innings), [events, innings]);
-
-  const batted = innings.filter((i) => !i.notStarted);
-  const ballLimit =
-    match.format === 'TEST'
-      ? null
-      : batted.length >= 1
-        ? match.ballsLimit ?? (batted.length > 1 ? inningsBallLimit(batted[0], match, perOver) : null) ?? (SCHEDULED_OVERS[match.format] ?? 20) * perOver
-        : null;
-
-  // Walk the feed back to the start of the latest innings so the per-over bars fill in.
-  const walks = useRef(0);
-  const latestInning = batted.length - 1;
-  const reachedStart = useMemo(() => {
-    const own = balls.filter((b) => (b.inning ?? 0) === latestInning);
-    return balls.some((b) => (b.inning ?? 0) < latestInning) || (own.length > 0 && Math.min(...own.map((b) => b.over)) === 0);
-  }, [balls, latestInning]);
-  const shouldWalk =
-    match.format !== 'TEST' && !history.exhausted && !reachedStart && balls.length > 0 && walks.current < GRAPH_WALK_BUDGET;
-
-  useEffect(() => {
-    if (!shouldWalk || history.loading) return;
-    walks.current += 1;
-    history.loadMore();
-  }, [shouldWalk, history]);
+  const worms = useMemo(() => wormsAt(story?.worms ?? [], innings, perOver), [story, innings, perOver]);
 
   const showLive = live && state.family !== 'upcoming';
   // Nothing on the board and nothing in the feed: the grid would be two empty panels.
   const preStart =
     live &&
     !balls.length &&
-    !batted.some((i) => i.overs > 0 || i.runs > 0 || i.wickets > 0);
+    !started.some((i) => i.overs > 0 || i.runs > 0 || i.wickets > 0);
 
   return (
     <div className={mc.panel}>
@@ -268,7 +231,7 @@ export default function LivePanel({
         </div>
       )}
 
-      {showLive && <WinProbability match={match} innings={innings} revised={revised} />}
+      {showLive && win && <WinProbability match={match} win={win} />}
 
       {worms.length > 0 && (
         <section className={mc.block}>
@@ -276,7 +239,7 @@ export default function LivePanel({
             <h2 className={mc.blockTitle}>Match graph</h2>
           </div>
           <div className={mc.surface}>
-            <MomentumGraph worms={worms} perOver={perOver} format={match.format} moments={moments} ballLimit={ballLimit} />
+            <MomentumGraph worms={worms} perOver={perOver} format={match.format} moments={story?.moments ?? []} ballLimit={story?.ballLimit ?? null} />
           </div>
         </section>
       )}
@@ -286,7 +249,7 @@ export default function LivePanel({
           <h2 className={mc.blockTitle}>Key moments</h2>
         </div>
         <div className={mc.surface}>
-          <MatchEvents events={keyEvents} pending={pending} limit={10} />
+          <MatchEvents events={story?.keyMoments ?? []} pending={pending} limit={10} />
           <PlayerSituations innings={innings} />
         </div>
       </section>

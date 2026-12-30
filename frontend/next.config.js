@@ -15,7 +15,7 @@ const WORKER_PROXY_PATH = '/api/worker';
 // Ball-by-ball routes are left out: a saved copy is a score going backwards, and
 // routing them through the service worker only adds a hop to every poll. So is the push key: an old
 // one signs a browser up for alerts that can't be sent.
-const WORKER_LIVE_PATHS = '(matches/(live|list)|match/(scorecard|commentary)|live)(\\?|$)';
+const WORKER_LIVE_PATHS = '(matches/(live|list)|match/(card|view|story|events|scorecard|commentary)|live)(\\?|$)';
 const WORKER_PROXY_PATTERN = new RegExp(`^https?://[^/]+${WORKER_PROXY_PATH}/(?!push/|${WORKER_LIVE_PATHS})`, 'i');
 
 // `NEXT_PUBLIC_*` is inlined into the client bundle at build time, so a local

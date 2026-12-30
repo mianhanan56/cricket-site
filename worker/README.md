@@ -52,6 +52,10 @@ cacheable and the frontend stays simple.
 |---|---|---|---|
 | `/matches/list` | the same read, decoded and named (`src/matches`) — what the site uses | 2s | — |
 | `/matches/live` | `GET php /getLiveMatches` | 2s | — |
+| `/match/card` | `/match/scorecard`, decoded and named (`src/match`) | 5s | `key`; `perOver` 4–10; `live` 0/1 |
+| `/match/view` | card and newest balls, with the figures read off them | 5s | `key`; `format` TEST/ODI/T20/T10/HUNDRED, used once the match has left the list |
+| `/match/story` | graph and key moments, from whole innings | 5s | as `/match/view` |
+| `/match/events` | the hub's `events` topic, or with `key` that match's `balls` topic, for tabs the live channel can't reach | 10s | `key`, optional |
 | `/rankings` | `POST oc /ranking/rankingFront` | 1h | `category` 0=test 1=odi 2=t20, `gender` 0=men 1=women, `play` |
 | `/mapping` | `POST oc /mapping/getHomeMapData` | 6h | `t` teams, `v` venues, `s` series, `p` players, `u` umpires — comma-separated keys |
 | `/fixtures` | `POST stats /fixture/getFixture` | 5m | `wise` 1=date 2=series 3=team, `page` (negative = past), `gender`, `format`, `level` — see below |
@@ -111,6 +115,7 @@ fields the frontend never reads. Values are passed on exactly as sent — packed
 strings like `"282/6(50.0"`, `^`-prefixed keys and numeric codes are still decoded
 in [`frontend/lib/api`](../frontend/lib/api). The match list is the exception:
 [`src/matches/`](src/matches) decodes it here, and `/matches/list` answers with the site's own `Match` objects.
+So is match detail: [`src/match/`](src/match) answers `/match/card`, `/match/view` and `/match/story`.
 
 ```
 upstream  {"b":"4","o":"6.5","c1":"Simelane to Hamza","pf":"HJ","fv":16,"tsl":"…"}
@@ -425,12 +430,17 @@ every connected socket and sends only what changed.
 | --- | --- | --- |
 | `list` | `/matches/live`, decoded | a snapshot on subscribe, then per-match diffs (`changed`, `removed`), in `matches:*` frames |
 | `matches` | `/matches/live` as sent, on the same read; for pages opened before `list` | the same |
-| `card:<matchKey>` | `/match/scorecard` | the whole body, when it changes |
-| `feed:<matchKey>` | `/match/commentary` (newest page) | the whole page, when it changes |
+| `match:<matchKey>` | card and newest feed page | the view, when it changes; `null` in place of a finished innings unchanged for a minute |
+| `events` | the `list` read | recent alert moments (start, wicket, team 50/100, close chase, stoppage, result), each with a stable `key` |
+| `balls:<matchKey>` | newest feed page | the same for sixes, fours and batters' 50s and 100s |
+| `card:<matchKey>` | `/match/scorecard`; for pages opened before `match:` | the whole body, when it changes |
+| `feed:<matchKey>` | `/match/commentary` (newest page); likewise | the whole page, when it changes |
+
+Topics of one match that fall due together share their reads.
 
 ```text
-client → {"type":"subscribe","topics":["list","card:14NE"]}
-client → {"type":"unsubscribe","topics":["card:14NE"]}
+client → {"type":"subscribe","topics":["list","match:14NE"]}
+client → {"type":"unsubscribe","topics":["match:14NE"]}
 client → {"type":"ping"}                       ← answered {"type":"pong"} without waking the object
 hub    → {"type":"hello","v":1,"epoch":"…","ts":…}
 hub    → {"type":"matches:update","topic":"list","epoch":"…","seq":42,"prev":38,"ts":…,"changed":{…},"removed":[]}
@@ -440,14 +450,14 @@ hub    → {"type":"matches:update","topic":"list","epoch":"…","seq":42,"prev"
 client can tell a missed diff from topics interleaving. `epoch` changes when the
 object restarts. A topic polls every 2s while it keeps changing, then 10s and
 30s once quiet, and stops when nothing subscribes. Each read has a 12s ceiling, body
-included, and one alarm refreshes at most 40 topics (the free plan's 50 subrequests);
+included, and one alarm makes at most 40 upstream reads (the free plan's 50 subrequests);
 the rest go first on the next one. After two failed reads in a row the hub sends
 `{"type":"topic:stale","topic":…}`, and the client polls the API for that topic until
 its next update, which is sent even when the body hasn't changed. The Origin header is checked
 against `ALLOWED_ORIGINS` by hand, since WebSockets skip CORS.
 
 Every topic is an upstream poll, so the hub limits who can start one
-(`src/hubRules.ts`): a `card:` or `feed:` topic is accepted only for a match in the
+(`src/hubRules.ts`): a match's topic is accepted only for a match in the
 current `/matches/live` list (anything else is ignored, and the page's own HTTP poll
 carries on); 30 topics a socket, 400 in the hub; 100 sockets an address and 10,000 in
 all, with sockets that never subscribed closed first when it is full; a message over
@@ -457,7 +467,7 @@ A plain GET on `/live` is the long poll, for networks that block the socket (the
 through `/api/worker/live`, so it needs the site secret like the data routes):
 
 ```text
-GET /live?epoch=<epoch>&topics=list@42,card:14NE   ← the seq held for each topic; none = send everything
+GET /live?epoch=<epoch>&topics=list@42,match:14NE  ← the seq held for each topic; none = send everything
 {"frames":[…]}                                        ← the frames above; empty after 25s with no change
 ```
 
@@ -526,6 +536,7 @@ The upstream has no per-year records, so a Durable Object (`src/records/builder.
 | Route | TTL | Answers |
 | --- | --- | --- |
 | `/records/year` | 1d past years, 10m this year | `year`, `format` (-1 all, 1 ODI, 2 T20I, 3 Test), `type` (as `/records/top`), `page` 1–10 → `{batting}` or `{bowling}` in `/records/top`'s row shape, plus `notOuts`, `highScoreNotOut`, `innings`, `balls`, `runs`, `bestBowling`. 404 until the year is finished (held 60s). Years only: `type` 7 highest scores → `{innings}`, 8 best bowling → `{figures}`, a row an innings with `opponent`, `match`, `nth`, `format`, `date` |
+| `/records/rivalry` | 1h | `a`, `b` — team keys → the two sides' meetings and their leading batters and bowlers, for Compare |
 | `/records/years` | 10m | `{years: {"-1": [...], "1": [...], "2": [...], "3": [...]}, building}` — the finished years per format, newest first |
 | `/records/status` | 1m | progress: walk and upkeep per format, matches counted/waiting/stuck/no play, team checks, writes today, halt reason, last error |
 

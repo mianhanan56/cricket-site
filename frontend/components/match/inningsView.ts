@@ -1,15 +1,12 @@
 import type { InningsScore, MatchEvent, MatchFormat } from '@/types';
 
+export { regulationInnings } from '@/lib/innings';
+
 export const lastBattedIndex = (innings: InningsScore[]): number => innings.map((i) => !i.notStarted).lastIndexOf(true);
 
 // The card lists the side still to bat as an empty innings, so "in progress" is the last one batted.
 export function inningsInProgress(innings: InningsScore[], selected: number, underway: boolean): boolean {
   return underway && selected >= 0 && selected === lastBattedIndex(innings);
-}
-
-// A tied limited-overs match's super overs arrive as innings three onward; they are not the match score.
-export function regulationInnings<T>(innings: T[], format: MatchFormat): T[] {
-  return format === 'TEST' || innings.length <= 2 ? innings : innings.slice(0, 2);
 }
 
 export const hasSuperOvers = (innings: InningsScore[], format: MatchFormat): boolean =>

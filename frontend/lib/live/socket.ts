@@ -36,6 +36,8 @@ const live = {
   ws: null as WebSocket | null,
   status: (ENABLED ? 'idle' : 'disabled') as LiveStatus,
   topics: new Map<string, Set<Handler>>(),
+  /** Topics wanted with the tab hidden too, and by how many. */
+  background: new Map<string, number>(),
   /** Topics that have delivered a frame on the current connection. */
   ready: new Set<string>(),
   /** Ready topics the long poll left behind, until the socket delivers them. */
@@ -55,6 +57,10 @@ const live = {
   bound: false,
 };
 
+const isHidden = () => document.visibilityState === 'hidden';
+/** Whether to keep a way in to the hub: on screen, or while something waits on it behind. */
+const awake = () => !isHidden() || live.background.size > 0;
+
 function notify() {
   live.statusListeners.forEach((l) => l());
 }
@@ -70,7 +76,7 @@ function send(message: object) {
 }
 
 const longPoll = createLongPoll({
-  topics: () => [...live.topics.keys()],
+  topics: () => [...(isHidden() ? live.background : live.topics).keys()],
   held: (topic) => live.book.get(topic),
   onFrames: (frames) => {
     live.longPollWorked = true;
@@ -88,7 +94,7 @@ const longPoll = createLongPoll({
 
 /** Brings the long poll in if the socket still isn't open shortly. */
 function armLongPoll() {
-  if (live.longPollTimer || longPoll.running() || document.visibilityState === 'hidden') return;
+  if (live.longPollTimer || longPoll.running() || !awake()) return;
   live.longPollTimer = setTimeout(
     () => {
       live.longPollTimer = null;
@@ -142,8 +148,8 @@ function scheduleRetry() {
   // Only a Worker that has never answered is written off; an outage keeps retrying at the normal cap.
   const unavailable = !live.everOpened && live.failures >= UNAVAILABLE_AFTER;
   setStatus(unavailable ? 'unavailable' : 'reconnecting');
-  // A hidden tab reconnects when it comes back rather than on a throttled timer.
-  if (document.visibilityState === 'hidden') return;
+  // A hidden tab nothing waits on reconnects when it comes back rather than on a throttled timer.
+  if (!awake()) return;
   armLongPoll();
   const delay = unavailable
     ? UNAVAILABLE_RETRY_MS
@@ -257,8 +263,10 @@ function bindLifecycle() {
   if (live.bound) return;
   live.bound = true;
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') reconnectNow();
-    else stopLongPoll();
+    if (!awake()) return stopLongPoll();
+    // The long poll asks for other topics now.
+    longPoll.refresh();
+    if (!isHidden()) reconnectNow();
   });
   window.addEventListener('online', () => {
     // Out of its backoff, to start over with the connection.
@@ -278,12 +286,13 @@ function bindLifecycle() {
 
 /**
  * Receive a topic's frames. The socket opens with the first subscription and
- * closes a little after the last one goes. Returns the unsubscribe.
+ * closes a little after the last one goes. `background` keeps it up with the tab hidden. Returns the unsubscribe.
  */
-export function subscribeLive(topic: string, handler: Handler): () => void {
+export function subscribeLive(topic: string, handler: Handler, { background = false } = {}): () => void {
   if (!ENABLED || typeof window === 'undefined') return () => undefined;
   if (live.idleTimer) clearTimeout(live.idleTimer);
   live.idleTimer = null;
+  if (background) live.background.set(topic, (live.background.get(topic) ?? 0) + 1);
 
   let handlers = live.topics.get(topic);
   if (!handlers) {
@@ -296,6 +305,11 @@ export function subscribeLive(topic: string, handler: Handler): () => void {
   connect();
 
   return () => {
+    if (background) {
+      const left = (live.background.get(topic) ?? 1) - 1;
+      if (left > 0) live.background.set(topic, left);
+      else live.background.delete(topic);
+    }
     const set = live.topics.get(topic);
     if (!set?.delete(handler) || set.size) return;
     live.topics.delete(topic);

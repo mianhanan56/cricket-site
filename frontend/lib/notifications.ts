@@ -81,9 +81,6 @@ export function claimEvent(key: string): boolean {
   return true;
 }
 
-/** Keys of the events announced lately, in any tab. */
-export const announcedEvents = (): string[] => Object.keys(firedStore.get());
-
 type Toast = PulseNotification;
 const toastListeners = new Set<(t: Toast) => void>();
 

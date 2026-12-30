@@ -110,6 +110,25 @@ export function inningsWorms(
     });
 }
 
+/** The worms with their ends brought up to the card: they are read once an over, and the score moves by the ball. */
+export function wormsAt(worms: InningsWorm[], innings: InningsScore[], perOver: number = DEFAULT_BALLS_PER_OVER): InningsWorm[] {
+  const batted = innings.filter((i) => !i.notStarted);
+  return worms.map((worm) => {
+    const inn = batted[worm.index];
+    const balls = inn ? ballsFrom(inn.overs, perOver) : 0;
+    if (!inn || balls < worm.balls) return worm;
+    return {
+      ...worm,
+      runs: inn.runs,
+      wickets: inn.wickets,
+      balls,
+      fall: inn.fallOfWickets ?? worm.fall,
+      points: [...worm.points.filter((p) => p.source !== 'now' && p.balls < balls), { balls, runs: inn.runs, source: 'now' }],
+      current: inn.phase === 'CURRENT',
+    };
+  });
+}
+
 /** Non-delivery moments worth pinning to the over axis. */
 export function axisMoments(events: MatchEvent[]): MatchEvent[] {
   return events.filter(

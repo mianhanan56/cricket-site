@@ -9,7 +9,7 @@ import { liveEquation, inningsProgress, targetFromFeed } from '../lib/telemetry'
 import { inningsUnderway, matchStateOf } from '../lib/matchState';
 import { matchPulse, pulseTrace, recentInningsBalls, type PulseBall } from '../lib/pulse';
 import { inningsWorms } from '../lib/momentum';
-import { listFirings, feedFirings, describeAutomation, playerInScope, stoppedAt } from '../lib/automations';
+import { describeAutomation, playerInScope } from '../lib/automations';
 
 const team = (id: string): Team => ({ id, name: id, shortName: id, country: id });
 const inn = (teamId: string, runs: number, wickets: number, overs: number, extra: Partial<InningsScore> = {}): InningsScore => ({
@@ -224,55 +224,6 @@ describe('inningsWorms', () => {
 });
 
 describe('automation triggers', () => {
-  it('fires on start, wicket, tight chase and result — and only on change', () => {
-    const upcoming = match({ status: 'UPCOMING' });
-    assert.deepEqual(listFirings([upcoming], [match()]).map((f) => f.trigger), ['MATCH_START']);
-
-    const before = chase(142, 4, 17.3);
-    const after = chase(142, 5, 17.4);
-    assert.deepEqual(listFirings([before], [after]).map((f) => f.trigger), ['WICKET']);
-    assert.deepEqual(listFirings([after], [after]), []);
-
-    const easy = chase(150, 2, 15);
-    const tight = chase(151, 2, 16);
-    assert.ok(listFirings([easy], [tight]).some((f) => f.trigger === 'CLOSE_CHASE'));
-
-    const done = { ...after, status: 'COMPLETED' as const, result: 'ENG won by 20 runs' };
-    assert.deepEqual(listFirings([after], [done]).map((f) => f.trigger), ['RESULT']);
-  });
-
-  it('fires on a team’s 50 and 100 with the Worker’s keys, the higher when both pass at once', () => {
-    const team = (f: ReturnType<typeof listFirings>) => f.filter((x) => x.trigger === 'TEAM_MILESTONE').map((x) => [x.key, x.title]);
-    const m = (runs: number) => match({ id: 'M1', scorecard: { innings: [inn('PAK', runs, 2, 10, { phase: 'CURRENT', inningsNumber: 1 })] } });
-    assert.deepEqual(team(listFirings([m(48)], [m(51)])), [['team:M1:PAK:1:50', 'PAK reach 50']]);
-    assert.deepEqual(team(listFirings([m(51)], [m(60)])), []);
-    assert.deepEqual(team(listFirings([m(45)], [m(104)])), [['team:M1:PAK:1:100', 'PAK reach 100']]);
-  });
-
-  it('announces a second rain delay, but not one stoppage twice, whatever was reloaded between', () => {
-    const rain = { label: 'Rain Delay', kind: 'DELAY' as const, paused: true };
-    const drinks = { label: 'Drinks Break', kind: 'BREAK' as const, paused: true };
-    const announced: string[] = [];
-    const stops = (overs: number, note: Match['note']) => {
-      const at = (n: Match['note']) =>
-        match({ note: n, scorecard: { innings: [inn('PAK', 40, 1, overs, { phase: 'CURRENT' })] } });
-      const keys = listFirings([at(null)], [at(note)], stoppedAt(announced)).filter((f) => f.trigger === 'STOPPAGE').map((f) => `event:${f.key}`);
-      const fresh = keys.filter((k) => !announced.includes(k));
-      announced.push(...fresh);
-      return fresh.length;
-    };
-    assert.equal(stops(5.2, rain), 1);
-    // The last ball lands late: the label drops out and comes back.
-    assert.equal(stops(5.3, rain), 0);
-    assert.equal(stops(9.1, rain), 1);
-    assert.equal(stops(9.1, drinks), 1);
-    const late = { label: 'Start Delayed', kind: 'DELAY' as const, paused: true };
-    assert.equal(stops(0, late), 1);
-    assert.equal(stops(8, late), 0, 'a day starts once');
-    // A break's label left up through play is not a second break.
-    assert.equal(stops(14, drinks), 0);
-  });
-
   it('knows a player by id, and by surname only for an alert saved without one', () => {
     const scope = (id: string, name: string) => ({ kind: 'PLAYER' as const, picks: [{ id, name }] });
     assert.ok(playerInScope(scope('RS1', 'Rohit Sharma'), { player: 'R G Sharma', playerId: 'RS1' }));
@@ -280,24 +231,6 @@ describe('automation triggers', () => {
     assert.ok(playerInScope(scope('Rohit Sharma', 'Rohit Sharma'), { player: 'R Sharma', playerId: 'RS1' }));
     assert.ok(playerInScope(scope('RS1', 'Rohit Sharma'), { player: 'R Sharma', playerId: null }));
     assert.ok(!playerInScope(scope('RS1', 'Rohit Sharma'), { player: 'Virat Kohli' }));
-  });
-
-  it('reads sixes and milestones off new feed rows only', () => {
-    const seenBalls = new Set<string>();
-    const seenEvents = new Set<string>();
-    const m = match();
-    const first = feedFirings(m, [ball(0, 6)], [], seenBalls, seenEvents);
-    assert.equal(first[0].trigger, 'SIX');
-    assert.equal(feedFirings(m, [ball(0, 6)], [], seenBalls, seenEvents).length, 0);
-    const ms = feedFirings(
-      m,
-      [],
-      [{ id: 'e1', kind: 'MILESTONE', label: 'Milestone', text: 'Babar Azam — Scored 50 in 31 Balls', over: 9 }],
-      seenBalls,
-      seenEvents
-    );
-    assert.equal(ms[0].trigger, 'FIFTY');
-    assert.equal(ms[0].player, 'Babar Azam');
   });
 
   it('describes a rule in plain words', () => {

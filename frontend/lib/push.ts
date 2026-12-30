@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { Match } from '@/types';
-import type { Automation, AutomationScope, Firing, TriggerKind } from './automations';
+import type { LiveEvent, Match } from '@/types';
+import type { Automation, AutomationScope, TriggerKind } from './automations';
 import { followRules, type FollowAlerts } from './followAlerts';
 import type { Follows } from './follows';
 import { systemPermission, type SystemPermission } from './notifications';
@@ -120,7 +120,7 @@ export const pushStore = createPersisted<PushRecord>('pc.push', EMPTY, (raw) =>
  * True when the Worker is sending this event, so an open tab need not raise it as well. Judged by
  * what the Worker kept, not by the alerts: those can be ahead of it, or more than it takes.
  */
-export function pushSends({ sent }: Pick<PushRecord, 'sent'>, firing: Pick<Firing, 'trigger' | 'playerId'>, m: Match): boolean {
+export function pushSends({ sent }: Pick<PushRecord, 'sent'>, firing: Pick<LiveEvent, 'trigger' | 'playerId'>, m: Match): boolean {
   const moment = PUSH_MOMENTS[firing.trigger];
   if (!sent || !moment) return false;
   const keys = ['*', `t:${m.homeTeam.id}`, `t:${m.awayTeam.id}`, `s:${m.series.id}`, `m:${m.id}`];

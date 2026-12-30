@@ -2,10 +2,11 @@
 // aged-out results, and fixtures the upstream has not given a match key yet.
 import type { Match } from '@/types';
 import { apiGet, isRejectedRequest, type FetchOpts } from './client';
+import { DEFAULT_BALLS_PER_OVER } from '../overs';
 import { knockoutStage, scheduleBalls, scheduleFormat, scheduleStatus } from './codes';
 import type { ApiMatchInfo } from './matchInfo';
 import { cleanKey, isKey, resolveKeys, seriesRef, toTeam, venueOf } from './names';
-import { scorecardFromRaw, type ApiScorecardBody } from './scorecard';
+import { getApiScorecard } from './scorecard';
 
 /** One match as /series/matches sends it, grouped under a date key ("2026/7/21"). */
 export interface ApiSeriesMatch {
@@ -63,15 +64,15 @@ export async function getApiArchivedMatch(id: string, opts: FetchOpts = {}): Pro
   // Nothing on this path is live, so each endpoint keeps its own window rather than the caller's.
   const archived: FetchOpts = { signal: opts.signal };
 
-  // The card only needs the key, so it is read alongside the info rather than after the schedule.
+  // Read alongside the info rather than after the schedule, which would say how many balls an over has:
+  // the few with five are read again.
+  const readCard = (ballsPerOver: number) =>
+    getApiScorecard(key, { ...archived, revalidate: 3600, final: true, ballsPerOver }).catch(() => []);
   const [info, card] = await Promise.all([
     apiGet<ApiMatchInfo>(`/match/info?key=${encodeURIComponent(key)}`, { ...archived, revalidate: 3600 }).catch(
       nullIfRejected
     ),
-    apiGet<ApiScorecardBody>(`/match/scorecard?key=${encodeURIComponent(key)}`, {
-      ...archived,
-      revalidate: 3600,
-    }).catch(() => null),
+    readCard(DEFAULT_BALLS_PER_OVER),
   ]);
 
   const seriesKey = cleanKey(info?.seriesKey);
@@ -94,11 +95,7 @@ export async function getApiArchivedMatch(id: string, opts: FetchOpts = {}): Pro
       archived
     ),
     // The upstream opens no innings slot before the first ball.
-    status === 'UPCOMING' || !card
-      ? []
-      : scorecardFromRaw(card, { ...archived, revalidate: 3600, ballsPerOver: balls.ballsPerOver, status }).catch(
-          () => []
-        ),
+    status === 'UPCOMING' ? [] : balls.ballsPerOver === DEFAULT_BALLS_PER_OVER ? card : readCard(balls.ballsPerOver),
   ]);
 
   const startedAt = row.startTime ?? (info?.scheduledStart ? Date.parse(info.scheduledStart) : NaN);

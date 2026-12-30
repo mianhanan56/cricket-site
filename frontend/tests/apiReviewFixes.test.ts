@@ -43,8 +43,10 @@ describe('series stat tables in The Hundred', () => {
           },
         };
       }
-      if (url.includes('/match/scorecard')) {
-        return { status: 200, body: [{ teamKey: 'P', total: '150/5(100', batting: [], bowling: ['BW1.30.20.0.2'] }] };
+      // Asked for in sets of five, or the Worker would count the spell in sixes.
+      if (url.includes('/match/card') && url.includes('perOver=5')) {
+        const bowling = [{ playerId: 'BW1', name: 'BW1', overs: 4, maidens: 0, runs: 30, wickets: 2, economy: 7.5 }];
+        return { status: 200, body: [{ teamId: 'P', teamShortName: 'P', runs: 150, wickets: 5, overs: 20, batting: [], bowling }] };
       }
       return null;
     });
@@ -61,22 +63,30 @@ describe('series stat tables on a tour', () => {
   const row = (matchKey: string, matchNumber: string, startTime: number, status: number, team1Key = 'P') => ({
     matchKey, id: startTime, team1Key, team2Key: 'Q', venueKey: 'V', matchNumber, startTime, status, format: 3,
   });
-  const batted = (line: string) => ({ teamKey: 'Q', total: '200/3(300', batting: [line], bowling: [] });
+  const batted = (runs: number, balls: number) => ({
+    teamId: 'Q',
+    teamShortName: 'Q',
+    runs: 200,
+    wickets: 3,
+    overs: 50,
+    batting: [{ playerId: 'A', name: 'A', runs, balls, fours: 0, sixes: 0, strikeRate: 0, out: false, dismissal: 'not out' }],
+    bowling: [],
+  });
 
   it('leaves the warm-up out, and holds only a match that can still change open', async (t) => {
     t.after(() => mock.restoreAll());
     const now = Date.now();
     const cards: Record<string, unknown[]> = {
-      W: [batted('A.90.100.1.0.')],
-      M1: [batted('A.60.100.4.1.'), batted('A.30.40.2.0.')],
-      M2: [batted('A.110.150.9.2.')],
+      W: [batted(90, 100)],
+      M1: [batted(60, 100), batted(30, 40)],
+      M2: [batted(110, 150)],
     };
     stubFetch((url) => {
       if (url.includes('/series/matches')) {
         const rows = [row('W', 'Tour', now - 20 * day, 2, 'X'), row('M1', '1', now - 10 * day, 2), row('M2', '2', now - day, 1)];
         return { status: 200, body: { all: rows } };
       }
-      const key = /scorecard\?key=(\w+)/.exec(url)?.[1];
+      const key = /match\/card\?key=(\w+)/.exec(url)?.[1];
       return key ? { status: 200, body: cards[key] } : null;
     });
 
@@ -101,7 +111,7 @@ describe('series stat tables on a tour', () => {
     stubFetch((url) =>
       url.includes('/series/matches')
         ? { status: 200, body: { all: rows } }
-        : { status: 200, body: [batted('A.10.10.0.0.')] }
+        : { status: 200, body: [batted(10, 10)] }
     );
 
     const schedule = await getApiSeriesSchedule('TS2');

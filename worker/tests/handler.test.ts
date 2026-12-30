@@ -553,3 +553,73 @@ test('the hourly run looks in on the live hub, and on the push hub with no key s
   await Promise.all(waits);
   assert.deepEqual(asked, ['https://hub/kick', 'https://push/tidy']);
 });
+
+const partUpstream = (feed: () => object[] = () => []) => (url: string) => {
+  if (url.includes('mapping')) return Response.json({ t: [{ f_key: 'HT1', n: 'Home', sn: 'HOM' }, { f_key: 'HT2', n: 'Away', sn: 'AWY' }], s: [{ f_key: 'HS', n: 'Cup' }], v: [], p: [{ f_key: 'K1', n: 'First Batter' }, { f_key: 'K2', n: 'Second Batter' }] });
+  if (url.includes('getBallFeeds')) return Response.json(feed());
+  if (url.includes('getSC4')) return Response.json([{ c: 'HT1', b: ['K1.50.60.4.1', 'K2.30.40.2.0'], d: '90/4(110' }]);
+  return Response.json({ HM1: listRow() });
+};
+
+test('a card, a view and a story come decoded, checked and cached', async (t) => {
+  // Past the rest a names failure in an earlier test left behind.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 3 * 60 * 60_000 });
+  upstream = partUpstream(() => [{ type: 'o', id: 5, inning: 0, on: 17, runs: 6, ow: 0, rb: '1.1.1.1.1.1', s: '88/4' }, { type: 'b', id: 4, inning: 0, o: '17.6', b: '1', c1: 'A to B', c2: 'pushed', s: '88/4' }]);
+  const card = await get('/match/card?key=HM1&live=1');
+  const [inn] = (await card.json()) as Array<{ teamShortName: string; phase: string; batting: Array<{ name: string }> }>;
+  assert.deepEqual([inn.teamShortName, inn.phase, inn.batting[0].name], ['HOM', 'CURRENT', 'First Batter']);
+
+  const view = (await (await get('/match/view?key=HM1')).json()) as { figures: { win: object } | null; balls: object[] };
+  assert.ok(view.figures?.win);
+  assert.equal(view.balls.length, 1);
+  const story = (await (await get('/match/story?key=HM1')).json()) as { stamp: string; worms: Array<{ bars: object[] }> };
+  assert.equal(story.stamp, '1:4:18');
+  assert.equal(story.worms[0].bars.length, 1);
+
+  await settle();
+  const before = calls.length;
+  for (const path of ['/match/card?key=HM1&live=1&final=1', '/match/view?key=HM1&again=1', '/match/story?key=HM1']) {
+    assert.equal((await get(path)).headers.get('X-Worker-Cache'), 'HIT', path);
+  }
+  assert.equal(calls.length, before);
+
+  for (const path of ['/match/card', '/match/view?key=../x', '/match/view?key=HM1&format=X', '/match/story?key=HM1&format=', '/match/card?key=HM1&perOver=0', '/match/card?key=HM1&live=2']) {
+    assert.equal((await get(path)).status, 400, path);
+  }
+  assert.equal((await get('/match/view?key=HM1', { env: { WORKER_PROXY_SECRET: SECRET } })).status, 403);
+});
+
+test('a card the upstream refuses says so, and one whose names fail is not shown as keys', async () => {
+  upstream = (url) => (url.includes('getSC4') ? new Response('no', { status: 404 }) : partUpstream()(url));
+  const res = await get('/match/card?key=NOPE');
+  assert.deepEqual([res.status, await res.json()], [502, { error: 'Upstream error', status: 404 }]);
+
+  upstream = (url) => {
+    if (url.includes('mapping')) return new Response('busy', { status: 500 });
+    return url.includes('getSC4') ? Response.json([{ c: 'HT1', b: ['NEWP.50.60.4.1'], d: '50/0(60' }]) : partUpstream()(url);
+  };
+  assert.equal((await get('/match/card?key=HM2')).status, 502);
+});
+
+test('events answer for every match from the hub, and for one from its balls', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 4 * 60 * 60_000 });
+  upstream = partUpstream(() => [{ type: 'b', id: 4, inning: 0, o: '17.6', b: '6', c1: 'A to B', c2: 'over long on', s: '88/4' }]);
+  const asked: string[] = [];
+  const all = await get('/match/events', { env: hubAnswering(() => Response.json([{ key: 'start:HM1' }]), asked) });
+  assert.deepEqual(((await all.json()) as { events: object[] }).events, [{ key: 'start:HM1' }]);
+  assert.ok(asked.some((url) => url.endsWith('/events')));
+
+  const one = (await (await get('/match/events?key=HM1')).json()) as { ts: number; events: Array<{ key: string }> };
+  assert.deepEqual([one.ts, one.events.map((e) => e.key)], [Date.now(), ['six:HM1:4']]);
+  assert.equal((await get('/match/events?key=../x')).status, 400);
+});
+
+test('a card is still shown while the match list cannot be read', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 5 * 60 * 60_000 });
+  const up = partUpstream();
+  upstream = (url) => (url.includes('getLiveMatches') ? new Response('busy', { status: 500 }) : up(url));
+  const res = await get('/match/view?key=HM1');
+  const view = (await res.json()) as { innings: object[]; figures: null };
+  assert.deepEqual([res.status, view.innings.length, view.figures], [200, 1, null]);
+  assert.equal((await get('/match/events?key=HM1')).status, 502, 'no events is not the same as not knowing');
+});

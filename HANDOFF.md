@@ -39,6 +39,9 @@ the data source "the upstream" — never name it (user rule); only `worker/src` 
   packages), then Worker before site as always.
 - Match list decoded in the Worker (2026-12-29, step 1 of moving match logic to the server) is live, Worker and site.
   Alert and live-list fixes after it (2026-12-29) are site only, pushed.
+- Match cards, balls, win probability, graph, key moments and alert moments worked out in the Worker (2026-12-30, the rest of
+  that move) are built, not deployed: Worker first, since the site needs its `/match/card|view|story|events` routes and new
+  live topics (ARCHITECTURE › Match detail).
 - Small fixes (2026-12-29) are pushed: the hourly live hub check needs a Worker deploy, the rest is the site.
 - Alert sign-up limits kept through restarts (2026-12-29) are in the same Worker deploy. Push the site first: its privacy
   page says what is stored.

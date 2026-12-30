@@ -19,7 +19,7 @@ import { HOME_QUERY_DEFAULTS, readHomeQuery } from '@/lib/urlFilters';
 import { rankLive } from '@/lib/featured';
 import { isAtStumps, isLiveNow } from '@/lib/matchState';
 import { useFollows } from '@/lib/follows';
-import { seedNames, seriesFromMatches } from '@/lib/api';
+import { seriesFromMatches } from '@/lib/api';
 import { readerZone } from '@/lib/datetime';
 import { dayKeyIn } from '@/lib/fixtureDays';
 import { SeriesList } from '../series/SeriesFilter';
@@ -51,8 +51,6 @@ export interface HomeMatchesProps {
 }
 
 export default function HomeMatches({ initialMatches, initialHero }: HomeMatchesProps) {
-  // Before the first poll (an effect), so the hero's card finds every name held.
-  useState(() => seedNames(initialHero?.names));
   const { matches, isLoading, error, refresh, isRefreshing } = useApiMatches({ initial: initialMatches });
   const follows = useFollows();
   const [{ tab: picked, type: typeKey }, setQuery] = useQueryTabs(HOME_QUERY_DEFAULTS, { type: 'all' }, readHomeQuery);
