@@ -15,7 +15,7 @@ function isMeeting(m: Match, a: string, b: string): boolean {
 }
 
 /** A drawn, tied or abandoned match, as the upstream words those. A tie someone won is not one. */
-function isNoResult(result: string): boolean {
+export function isNoResult(result: string): boolean {
   return /\b(draw|drawn|tie|tied|no result|abandon|cancel)/i.test(result) && !/\bwon\b/i.test(result);
 }
 

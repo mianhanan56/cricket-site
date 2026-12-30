@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import type { PlayerProfile } from '@/types';
+import type { PlayerProfile, TeamCrest } from '@/types';
 import { getApiPlayerProfile, isRejectedRequest, teamLogoUrl } from '@/lib/api';
 import { useQueryTabs } from '@/hooks/useQueryTabs';
 import { useMatchup, type MatchupState } from '@/hooks/useMatchup';
@@ -28,6 +28,7 @@ import { FormRow, MoreToggle, StatTiles } from '../FormCard';
 import formStyles from '../FormCard.module.scss';
 import PlayerPicker from './PlayerPicker';
 import CareerCompare, { CareerCompareSkeleton } from './CareerCompare';
+import TeamCompare from './TeamCompare';
 import styles from './PlayerCompare.module.scss';
 
 type Slot =
@@ -99,23 +100,25 @@ const MODES: Array<{ value: CompareMode; label: string }> = [
   { value: '', label: 'Batter vs bowler' },
   { value: 'batters', label: 'Batters' },
   { value: 'bowlers', label: 'Bowlers' },
+  { value: 'teams', label: 'Teams' },
 ];
 
 type SlotKey = 'bat' | 'bowl' | 'a' | 'b';
 
 const keysOf = (mode: CompareMode): [SlotKey, SlotKey] => (mode ? ['a', 'b'] : ['bat', 'bowl']);
 
-export default function PlayerCompare() {
+export default function PlayerCompare({ teams }: { teams: TeamCrest[] }) {
   const [query, setQuery] = useQueryTabs(COMPARE_QUERY_DEFAULTS, COMPARE_QUERY_DEFAULTS, readCompareQuery);
   // The URL is read after mount; until then a shared link would flash the empty board.
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
   const mode = careerMode(query.mode);
+  const teamsMode = query.mode === 'teams';
   const [k1, k2] = keysOf(query.mode as CompareMode);
   const first = query[k1];
   const second = query[k2];
-  const ids = useMemo(() => [first, second].filter(Boolean), [first, second]);
+  const ids = useMemo(() => (teamsMode ? [] : [first, second].filter(Boolean)), [teamsMode, first, second]);
   const [slots, forget] = useProfiles(ids);
   const [attempt, setAttempt] = useState(0);
   const slotOf = (id: string) => (id ? (slots.find((s) => s.id === id) ?? null) : null);
@@ -130,7 +133,8 @@ export default function PlayerCompare() {
 
   // A player who doesn't exist has no matches to read.
   const ready = one && two && one.state !== 'missing' && two.state !== 'missing';
-  const matchup = useMatchup(ready && !mode ? first : null, ready && !mode ? second : null, attempt);
+  const matchupOn = ready && !mode && !teamsMode;
+  const matchup = useMatchup(matchupOn ? first : null, matchupOn ? second : null, attempt);
 
   const switchMode = (next: CompareMode) => {
     const from = query.mode as CompareMode;
@@ -165,20 +169,41 @@ export default function PlayerCompare() {
 
   if (!mounted) return <CompareSkeleton />;
 
+  const modeSwitch = (
+    <Segmented
+      className={styles.modes}
+      label="Compare"
+      value={query.mode as CompareMode}
+      options={MODES}
+      onChange={switchMode}
+      fill
+    />
+  );
+
+  if (teamsMode) {
+    return (
+      <div className={styles.root}>
+        {modeSwitch}
+        <TeamCompare
+          teams={teams}
+          pair={[first, second]}
+          format={query.format}
+          onPick={(side, id) => setQuery({ [side ? k2 : k1]: id })}
+          onRemove={(side) => setQuery({ [side ? k2 : k1]: '' })}
+          onSwap={() => setQuery({ [k1]: second, [k2]: first })}
+          onFormat={(format) => setQuery({ format })}
+        />
+      </div>
+    );
+  }
+
   const roles: ['Batter' | 'Bowler', 'Batter' | 'Bowler'] =
     mode === 'batters' ? ['Batter', 'Batter'] : mode === 'bowlers' ? ['Bowler', 'Bowler'] : ['Batter', 'Bowler'];
   const both = one?.state === 'ready' && two?.state === 'ready' ? ([one.profile, two.profile] as const) : null;
 
   return (
     <div className={styles.root}>
-      <Segmented
-        className={styles.modes}
-        label="Compare"
-        value={mode ?? ''}
-        options={MODES}
-        onChange={switchMode}
-        fill
-      />
+      {modeSwitch}
 
       <section
         className={styles.faceoff}

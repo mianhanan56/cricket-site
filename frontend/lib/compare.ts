@@ -3,8 +3,8 @@ import type { PlayerBattingCareer, PlayerBowlingCareer, PlayerFormEntry, PlayerP
 import { isKey } from './api';
 import { formatSlug, readMatchupQuery } from './matchup';
 
-export type CompareMode = '' | 'batters' | 'bowlers';
-export type CareerMode = Exclude<CompareMode, ''>;
+export type CompareMode = '' | 'batters' | 'bowlers' | 'teams';
+export type CareerMode = 'batters' | 'bowlers';
 
 export const COMPARE_FORMATS = ['Test', 'ODI', 'T20I'] as const;
 export type CompareFormat = (typeof COMPARE_FORMATS)[number];
@@ -25,7 +25,7 @@ const keyParam = (raw: string | null) => (raw && isKey(raw) ? raw : '');
 
 export function readCompareQuery(q: URLSearchParams): CompareQuery {
   const mode = q.get('mode');
-  if (mode !== 'batters' && mode !== 'bowlers') return { ...COMPARE_QUERY_DEFAULTS, ...readMatchupQuery(q) };
+  if (mode !== 'batters' && mode !== 'bowlers' && mode !== 'teams') return { ...COMPARE_QUERY_DEFAULTS, ...readMatchupQuery(q) };
   const a = keyParam(q.get('a'));
   const b = keyParam(q.get('b'));
   const format = q.get('format') ?? '';
@@ -42,8 +42,9 @@ export const careerMode = (mode: string): CareerMode | null => (mode === 'batter
 
 export type Pair = [string, string];
 
-/** Who comes along to a mode not visited yet: the batter to Batters, the bowler to Bowlers. */
+/** Who comes along to a mode not visited yet: the batter to Batters, the bowler to Bowlers. No one to or from Teams. */
 export function carriedPair(from: CompareMode, to: CompareMode, [first, second]: Pair): Pair {
+  if (from === 'teams' || to === 'teams') return ['', ''];
   if (from && to) return [first, second];
   if (!from) return [to === 'bowlers' ? second : first, ''];
   // A lone player in either slot comes along.

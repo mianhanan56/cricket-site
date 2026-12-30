@@ -331,3 +331,19 @@ describe('World Cup form', () => {
     );
   });
 });
+
+describe('Teams mode', () => {
+  it('reads two teams and a format from the URL', () => {
+    const q = readCompareQuery(new URLSearchParams('mode=teams&a=Q&b=S&format=odi'));
+    assert.deepEqual([q.mode, q.a, q.b, q.format], ['teams', 'Q', 'S', 'odi']);
+    assert.equal(readCompareQuery(new URLSearchParams('mode=teams&a=Q&b=Q')).b, '');
+    assert.equal(readCompareQuery(new URLSearchParams('mode=teams&a=Q&format=nope')).format, '');
+  });
+
+  it('takes no player into Teams and no team out of it', () => {
+    assert.deepEqual(carriedPair('batters', 'teams', ['A', 'B']), ['', '']);
+    assert.deepEqual(carriedPair('', 'teams', ['BAT', 'BOWL']), ['', '']);
+    assert.deepEqual(carriedPair('teams', 'bowlers', ['Q', 'S']), ['', '']);
+    assert.deepEqual(modeQuery('teams', ['Q', 'S'], 'all'), { mode: 'teams', bat: '', bowl: '', a: 'Q', b: 'S', format: 'all' });
+  });
+});

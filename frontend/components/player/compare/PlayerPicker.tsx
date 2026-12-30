@@ -23,24 +23,30 @@ export default function PlayerPicker({
   exclude,
   onPick,
   inputRef,
+  options,
+  noun = 'player',
 }: {
   /** "Search batter" — the placeholder and the accessible name. */
   label: string;
   exclude: readonly string[];
   onPick: (id: string) => void;
   inputRef?: React.RefObject<HTMLInputElement | null>;
+  /** A fixed list to choose from in place of every player. */
+  options?: SearchEntity[];
+  noun?: 'player' | 'team';
 }) {
   const id = useId();
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const [entities, setEntities] = useState<SearchEntity[] | null>(null);
+  const [loaded, setEntities] = useState<SearchEntity[] | null>(null);
+  const entities = options ?? loaded;
   const requested = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   // The squad list is ~470 KB, so it is only fetched once someone reaches for the box.
   const load = () => {
-    if (requested.current) return;
+    if (options || requested.current) return;
     requested.current = true;
     loadSearchIndex((index) => {
       // Nothing came back: let the next keystroke ask again.
@@ -135,7 +141,7 @@ export default function PlayerPicker({
       {showMenu && (
         <div className={styles.menu}>
           {listed && (
-            <ul id={`${id}-list`} role="listbox" aria-label="Players">
+            <ul id={`${id}-list`} role="listbox" aria-label={noun === 'team' ? 'Teams' : 'Players'}>
               {results.map((p, i) => (
                 <li
                   key={p.id}
@@ -155,7 +161,7 @@ export default function PlayerPicker({
           )}
           {/* Stays mounted while the menu shows, so a change to its text is announced. */}
           <p role="status" className={listed ? styles.srOnly : styles.none}>
-            {listed ? '' : entities ? `No player matches “${q.trim()}”` : 'Loading players'}
+            {listed ? '' : entities ? `No ${noun} matches “${q.trim()}”` : 'Loading players'}
           </p>
         </div>
       )}

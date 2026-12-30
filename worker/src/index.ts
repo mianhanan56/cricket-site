@@ -19,6 +19,7 @@ import { parseVapid } from './push/encrypt';
 import { PUSH_ADDRESS_HEADER } from './push/hub';
 import { MAX_BODY_BYTES } from './push/rules';
 import {
+  KEY,
   matchRoute,
   ParamError,
   readParams,
@@ -236,6 +237,10 @@ const BUILT: Record<string, { params: Record<string, ParamSpec>; ttl: (p: Record
     ttl: (p) => (Number(p.year) < new Date().getUTCFullYear() ? 86_400 : 600),
   },
   '/records/years': { params: {}, ttl: () => 600 },
+  '/records/rivalry': {
+    params: { a: { type: 'string', required: true, pattern: KEY }, b: { type: 'string', required: true, pattern: KEY } },
+    ttl: () => 3600,
+  },
   '/records/status': { params: {}, ttl: () => 60 },
 };
 

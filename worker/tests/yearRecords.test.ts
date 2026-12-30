@@ -1,7 +1,7 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readCard, type PlayerMatch } from '../src/records/card';
-import { bestBowling, highScores, packMatch, rankYear, unpackMatch } from '../src/records/totals';
+import { bestBowling, highScores, packMatch, rankRivalry, rankYear, unpackMatch } from '../src/records/totals';
 import { fixtureMatch, RecordsBuilder } from '../src/records/builder';
 import { Sql } from './stubs/sql';
 
@@ -108,7 +108,8 @@ test('single-innings lists take both innings of a Test, not outs first on a tie,
 
 test('only finished international-format rows with both sides become matches', () => {
   const row = { mf: 'ZN8', status: 2, ft: 3, fo: 'Test', t1f: 'Q', t2f: 'S', date: '12/1/1950', t: -602281800000 };
-  assert.deepEqual(fixtureMatch(row, 3), { key: 'ZN8', format: 3, year: 1950, t: -602281800000, t1: 'Q', t2: 'S' });
+  assert.deepEqual(fixtureMatch(row, 3), { key: 'ZN8', format: 3, year: 1950, t: -602281800000, t1: 'Q', t2: 'S', result: null });
+  assert.equal(fixtureMatch({ ...row, result: ' Australia won by 28 runs ' }, 3)?.result, 'Australia won by 28 runs');
   assert.equal(fixtureMatch({ ...row, fo: undefined }, 3)?.year, 1950, 'old rows carry no label');
   for (const bad of [{ status: 0 }, { ft: 1 }, { fo: 'Multi Day' }, { fo: 'Youth ODI' }, { mf: undefined }, { t2f: '' }]) {
     assert.equal(fixtureMatch({ ...row, ...bad }, 3), null, JSON.stringify(bad));
@@ -145,11 +146,11 @@ Object.assign(globalThis, {
 });
 console.warn = () => {};
 
-function builder() {
+function builder(sql = new Sql()) {
   let alarm: number | null = null;
   const ctx = {
     storage: {
-      sql: new Sql(),
+      sql,
       getAlarm: async () => alarm,
       setAlarm: async (at: number) => void (alarm = at),
     },
@@ -362,4 +363,90 @@ test('a published year stays listed while a new match in it waits for its card',
   const { years } = await ask(b, '/years');
   assert.ok(years[3].includes(2026) && years[-1].includes(2026));
   assert.equal((await ask(b, '/year?format=3&year=2026&type=0&page=1')).batting[0].matches, 1);
+});
+
+test('a rivalry lists every meeting with play, newest first, and ranks the players between the sides', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  pages['3:0'][0] = fixture('T1', 'Q', 'S', '12/1/2026', { result: 'Australia won by 28 runs' });
+  pages['3:-1'][1] = fixture('T2', 'S', 'Q', '11/25/2025', { result: 'England won by an innings and 5 runs' });
+  pages['1:-1'].push(fixture('O2', 'Q', 'S', '10/1/2025', { ft: 1, fo: 'ODI', result: 'No result' }));
+  cards.O2 = () => Response.json([{ b: ['A'], c: 'Q' }]);
+  const { b } = builder();
+  await walk(b, t);
+
+  const r = await ask(b, '/rivalry?a=S&b=Q');
+  assert.deepEqual(r.meetings.map((m: { key: string }) => m.key), ['T1', 'T2', 'O1', 'I1'], 'the abandoned ODI and the warm-up are left out');
+  assert.deepEqual([r.meetings[0].result, r.meetings[2].result], ['Australia won by 28 runs', null]);
+  assert.equal(r.meetings[1].t1, 'S');
+  assert.equal(r.results, true);
+  assert.deepEqual(Object.keys(r.leaders).sort(), ['-1', '1', '2', '3']);
+  assert.equal(r.leaders[3].batting[0].player, 'MZH');
+  assert.equal(r.leaders[3].batting[0].matches, 2);
+  // Two Tests at 7 wickets, and 5 in each one-day card's first two innings.
+  assert.deepEqual([r.leaders[-1].bowling[0].player, r.leaders[-1].bowling[0].wickets], ['BCN', 24]);
+  assert.ok(r.leaders[3].batting.length <= 5);
+  assert.deepEqual((await ask(b, '/rivalry?a=Q&b=1MB')).meetings, [], 'only a no-play warm-up between them');
+});
+
+test('a store from before results gets them from one more read of each list, then says so', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  // The v1 store: no result column, no schema mark.
+  const sql = new Sql();
+  sql.exec(`
+    CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);
+    CREATE TABLE matches (
+      year INTEGER, format INTEGER, key TEXT, t INTEGER, t1 TEXT, t2 TEXT,
+      state INTEGER DEFAULT 0, tries INTEGER DEFAULT 0, next_at INTEGER DEFAULT 0, data TEXT,
+      PRIMARY KEY (year, format, key)) WITHOUT ROWID;
+  `);
+  const old = Date.parse('11/25/2025');
+  sql.exec("INSERT INTO matches (year, format, key, t, t1, t2, state, data) VALUES (2025, 3, 'T2', ?, 'Q', 'S', 1, ?)", old, packMatch(readCard(CARD_1950, ['Q', 'S'])!));
+  for (const f of [3, 1, 2]) sql.exec("INSERT INTO meta (k, v) VALUES (?, '1')", `walked:${f}`);
+  sql.exec("INSERT INTO meta (k, v) VALUES ('reach:3', ?), ('upkeep_at:3', ?), ('upkeep_at:1', ?), ('upkeep_at:2', ?)", String(old), String(NOW + DAY), String(NOW + DAY), String(NOW + DAY));
+  pages['3:-1'][1] = fixture('T2', 'Q', 'S', '11/25/2025', { result: 'Australia won by 6 wickets' });
+
+  const { b } = builder(sql);
+  assert.equal(sql.exec("SELECT v FROM meta WHERE k = 'schema'").one().v, '2');
+  assert.equal((await ask(b, '/rivalry?a=Q&b=S')).results, false);
+  assert.equal((await ask(b, '/status')).results.missing, 1);
+
+  await walk(b, t);
+  assert.equal(sql.exec("SELECT result FROM matches WHERE key = 'T2'").one().result, 'Australia won by 6 wickets');
+  assert.ok(calls.includes('page 3 -2'), 'read past the oldest match to the end');
+  const status = await ask(b, '/status');
+  assert.deepEqual(status.results.filling, []);
+  const r = await ask(b, '/rivalry?a=Q&b=S');
+  assert.equal(r.results, true);
+  assert.equal(r.meetings.find((m: { key: string }) => m.key === 'T2').result, 'Australia won by 6 wickets');
+
+  // A second start finds the column and the mark, and reads nothing again.
+  builder(sql);
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM meta WHERE k LIKE 'fill:%'").one().n, 0);
+});
+
+test('a fresh store needs no results pass', () => {
+  const { sql } = builder();
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM meta WHERE k LIKE 'fill:%'").one().n, 0);
+});
+
+test('rivalry leaders: runs then fewer innings, wickets then fewer runs, five at most', () => {
+  const none = { inns: 0, notOuts: 0, runs: 0, balls: 0, ballsRuns: 0, fours: 0, sixes: 0, high: 0, highNotOut: false, hundreds: 0, fifties: 0,
+    bowlInns: 0, bowlBalls: 0, bowlRuns: 0, wickets: 0, maidens: 0, fiveWickets: 0, bestWickets: 0, bestRuns: 0 };
+  const p = (player: string, x: Partial<PlayerMatch>): PlayerMatch => ({ ...none, player, team: 'Q', ...x });
+  const lines = [
+    p('A', { inns: 2, runs: 50, high: 30 }), p('B', { inns: 1, runs: 50, high: 50, fifties: 1 }),
+    ...['C', 'D', 'E', 'F'].map((k, i) => p(k, { inns: 1, runs: 10 + i, high: 10 + i })),
+    p('G', { bowlInns: 1, bowlBalls: 60, bowlRuns: 40, wickets: 3, bestWickets: 3, bestRuns: 40 }),
+    p('H', { bowlInns: 1, bowlBalls: 60, bowlRuns: 20, wickets: 3, bestWickets: 3, bestRuns: 20 }),
+  ];
+  const r = rankRivalry([
+    { key: 'M2', format: 1, t: 2, t1: 'Q', t2: 'S', result: 'x', lines: null },
+    { key: 'M1', format: 3, t: 1, t1: 'Q', t2: 'S', result: null, lines },
+  ]);
+  assert.deepEqual(r.meetings.map((m) => m.key), ['M2', 'M1']);
+  assert.ok(!('lines' in r.meetings[0]));
+  assert.deepEqual(r.leaders[3].batting.map((x) => x.player), ['B', 'A', 'F', 'E', 'D']);
+  assert.deepEqual(r.leaders[3].bowling.map((x) => x.player), ['H', 'G']);
+  assert.equal(r.leaders[1], undefined, 'no card in yet: no leaders for that format');
+  assert.deepEqual(r.leaders[-1], r.leaders[3]);
 });

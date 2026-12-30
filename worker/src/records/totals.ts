@@ -266,3 +266,45 @@ export function bestBowling(matches: YearMatch[], year: number): FiguresRow[] {
     .sort((a, b) => b.wickets - a.wickets || a.runs - b.runs || earlier(a, b))
     .slice(0, LIST_SIZE);
 }
+
+/** One meeting of two sides; `lines` is null until its card is in. */
+export interface RivalryMeeting {
+  key: string;
+  format: number;
+  t: number;
+  t1: string;
+  t2: string;
+  result: string | null;
+  lines: PlayerMatch[] | null;
+}
+
+export const RIVALRY_LEADERS = 5;
+
+/**
+ * The meetings as sent (newest first, without their lines), and the leading run scorers and
+ * wicket takers per format and for all three together (-1).
+ */
+export function rankRivalry(meetings: RivalryMeeting[]) {
+  const leaders: Record<string, { batting: BattingRow[]; bowling: BowlingRow[] }> = {};
+  for (const format of [3, 1, 2, -1]) {
+    const counted = meetings
+      .filter((m) => m.lines && (format === -1 || m.format === format))
+      .sort((a, b) => a.t - b.t)
+      .map((m) => m.lines!);
+    if (!counted.length) continue;
+    const totals = addUp(counted);
+    leaders[format] = {
+      batting: totals
+        .filter((t) => t.runs > 0)
+        .sort((a, b) => b.runs - a.runs || a.inns - b.inns || a.player.localeCompare(b.player))
+        .slice(0, RIVALRY_LEADERS)
+        .map(battingRow),
+      bowling: totals
+        .filter((t) => t.wickets > 0)
+        .sort((a, b) => b.wickets - a.wickets || a.bowlRuns - b.bowlRuns || a.player.localeCompare(b.player))
+        .slice(0, RIVALRY_LEADERS)
+        .map(bowlingRow),
+    };
+  }
+  return { meetings: meetings.map(({ key, format, t, t1, t2, result }) => ({ key, format, t, t1, t2, result })), leaders };
+}
