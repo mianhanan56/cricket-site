@@ -163,6 +163,71 @@ test('readers coming back in a quiet spell do not wake the hub early, and one wi
   assert.ok(Number.isFinite(alarmAt));
 });
 
+test('the list stays on 2s reads between balls while a match is in play, and slows at a break or once no score moves', async () => {
+  let body: object = { M1: row('90/4(18.2') };
+  serveList(() => body);
+  for (const topic of ['list', 'events']) {
+    body = { M1: row('90/4(18.2') };
+    sockets = [socket(topic)];
+    const live = hub();
+    const run = async (reads: number) => {
+      const gaps: number[] = [];
+      for (let i = 0; i < reads; i++) {
+        await live.alarm();
+        gaps.push(alarmAt! - Date.now());
+        mock.timers.tick(gaps[i]);
+      }
+      return gaps;
+    };
+
+    // Four minutes with no ball, a ball, then eight more: the ten minutes run from the last ball.
+    assert.deepEqual(new Set(await run(120)), new Set([2_000]), topic);
+    body = { M1: row('91/4(18.3') };
+    assert.deepEqual(new Set(await run(240)), new Set([2_000]), topic);
+
+    // Left LIVE with nothing bowled.
+    assert.equal((await run(150)).at(-1), 30_000, topic);
+
+    body = { M1: row('92/4(18.4') };
+    assert.equal((await run(60)).at(-1), 2_000, topic);
+    body = { M1: row('92/4(18.4', lunch) };
+    assert.ok((await run(30)).at(-1)! >= 10_000, topic);
+  }
+});
+
+test('a match left LIVE with nothing bowled is not in play again when the hub restarts, or when another match pauses or moves in the list', async () => {
+  const stuck = row('90/4(18.2');
+  let body: object = { M1: stuck, M2: row('10/0(3.0') };
+  serveList(() => body);
+  sockets = [socket('list')];
+  let live = hub();
+  const run = async (reads: number) => {
+    let gap = 0;
+    for (let i = 0; i < reads; i++) {
+      await live.alarm();
+      gap = alarmAt! - Date.now();
+      mock.timers.tick(gap);
+    }
+    return gap;
+  };
+  assert.equal(await run(200), 2_000);
+  // M2 bats on after M1 has stopped, then goes to lunch.
+  for (let i = 1; i < 6; i++) {
+    body = { M1: stuck, M2: row(`1${i}/0(3.${i}`) };
+    await run(60);
+  }
+  body = { M2: row('15/0(3.5', lunch), M1: stuck };
+  assert.ok((await run(20)) >= 10_000);
+  await settle();
+
+  const kept = stored.get('play');
+  live = hub();
+  assert.ok((await run(20)) >= 10_000);
+  assert.equal(stored.get('play'), kept, 'nothing new to store');
+  body = { M1: row('91/4(18.3'), M2: row('15/0(3.5', lunch) };
+  assert.equal(await run(60), 2_000);
+});
+
 test('one alarm refreshes at most the cap; the rest go first on the next', async () => {
   const keys = Array.from({ length: MAX_READS_PER_ALARM + 10 }, (_, i) => `K${i}`);
   sockets = [socket(...keys.slice(0, 30).map((k) => `card:${k}`)), socket(...keys.slice(30).map((k) => `card:${k}`))];

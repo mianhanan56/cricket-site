@@ -135,7 +135,8 @@ commands inside `frontend/` or `worker/`.
   WebSocket. Topics `list` (snapshot, then per-match diffs), `matches` (the same as sent, for older pages; one
   upstream read serves both), `match:<key>` (the view, less finished innings long unchanged), `events` and `balls:<key>` (alert
   moments from the list / from one match's balls); `card:<key>` and `feed:<key>` as sent, for older pages. Topics due together share a read. One upstream poll per topic for all sockets:
-  2s while changing, 10s/30s when quiet (a match that moves on one topic puts its card and feed back to 2s,
+  2s while changing, 10s/30s when quiet (the list and the alerts read off it stay on 2s while a match
+  is in play: live, not on a break, its score moved in the last 10 minutes, `src/matches/play.ts`; a match that moves on one topic puts its card and feed back to 2s,
   `hurry`), stops with no subscribers. Frames carry `epoch` + a
   global rising `seq`; diffs carry `prev`. Origin checked against `ALLOWED_ORIGINS`. Upstream
   fetch shared with the HTTP path via `src/upstream.ts`. Limits (`src/hubRules.ts`): a match's

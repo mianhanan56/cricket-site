@@ -449,7 +449,8 @@ hub    → {"type":"matches:update","topic":"list","epoch":"…","seq":42,"prev"
 `seq` only rises, across all topics; a diff's `prev` is the seq it follows, so a
 client can tell a missed diff from topics interleaving. `epoch` changes when the
 object restarts. A topic polls every 2s while it keeps changing, then 10s and
-30s once quiet, and stops when nothing subscribes. Each read has a 12s ceiling, body
+30s once quiet, and stops when nothing subscribes. The `list` and `events` topics stay on 2s
+while a match is in play: live, not on a break, and its score moved in the last 10 minutes. Each read has a 12s ceiling, body
 included, and one alarm makes at most 40 upstream reads (the free plan's 50 subrequests);
 the rest go first on the next one. After two failed reads in a row the hub sends
 `{"type":"topic:stale","topic":…}`, and the client polls the API for that topic until

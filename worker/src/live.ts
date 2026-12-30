@@ -18,6 +18,7 @@ import { ViewDesk, type ViewReads } from './match/view';
 import { decodeList, rowsOf } from './matches/decode';
 import { nameRows, type ReadNames } from './matches/names';
 import { BreakWatch, type KeptWatch } from './matches/notes';
+import { PlayWatch, type KeptPlay } from './matches/play';
 import {
   admit,
   isIdle,
@@ -66,6 +67,7 @@ const IDLE_MS = 30_000;
 const MAX_RETRY_MS = 60_000;
 const BREAKS_KEY = 'breaks';
 const EVENTS_KEY = 'events';
+const PLAY_KEY = 'play';
 // Topics that need the same body share one upstream read this recent. Under FAST_MS, so a refresh is never handed the last one's.
 const SHARED_READ_MS = 1_500;
 // The free plan allows 50 subrequests an invocation; topics past this wait for the next alarm, oldest due first.
@@ -164,9 +166,10 @@ const readNames: ReadNames = async (keys) => {
   return body as Partial<Mapping>;
 };
 
-function cadence(state: TopicState): number {
+function cadence(state: TopicState, inPlay: boolean): number {
   if (state.failures) return Math.min(FAST_MS * 2 ** state.failures, MAX_RETRY_MS);
-  if (state.unchanged < 15) return FAST_MS;
+  // The list, and the alerts read off it: it is what hurries a match's own topics, so it may not slow between two balls.
+  if (state.unchanged < 15 || (inPlay && !state.key)) return FAST_MS;
   return state.unchanged < 60 ? QUIET_MS : IDLE_MS;
 }
 
@@ -191,6 +194,8 @@ export class LiveHub extends DurableObject<unknown> {
   /** The card and newest feed page last read for each match, by route and key. */
   private readonly reads = new Map<string, { at: number; body: Promise<unknown> }>();
   private judged: { at: number; list: Record<string, Match> } | null = null;
+  private readonly play = new PlayWatch();
+  private playRead: Promise<void> | null = null;
   /** An alarm run is under way, and will set the next one as it ends. */
   private running = false;
   private readonly waiters = new Set<Waiter>();
@@ -275,13 +280,17 @@ export class LiveHub extends DurableObject<unknown> {
     const { rows, names } = await nameRows(rowsOf(body), readNames);
     // Storage failing (the day's allowance used up) costs the watch its memory, never the scores.
     this.breaksRead ??= this.ctx.storage.get<KeptWatch>(BREAKS_KEY).then((kept) => this.breaks.restore(kept)).catch(() => undefined);
-    await this.breaksRead;
+    this.playRead ??= this.ctx.storage.get<KeptPlay>(PLAY_KEY).then((kept) => this.play.restore(kept)).catch(() => undefined);
+    await Promise.all([this.breaksRead, this.playRead]);
     // Held up by its names while a later read went by: the watch would take the older scores for play.
     if (this.judged && at < this.judged.at) return this.judged.list;
     const matches = this.breaks.judge(decodeList(rows, names, at), at);
     const keep = this.breaks.toKeep();
     if (keep) void this.ctx.storage.put(BREAKS_KEY, keep).catch(() => undefined);
     this.judged = { at, list: Object.fromEntries(matches.map((m) => [m.id, m])) };
+    this.play.look(matches, at);
+    const still = this.play.toKeep(Date.now());
+    if (still) void this.ctx.storage.put(PLAY_KEY, still).catch(() => undefined);
     return this.judged.list;
   }
 
@@ -673,7 +682,7 @@ export class LiveHub extends DurableObject<unknown> {
     } catch (err) {
       if (!state.failures) console.warn('live: topic refresh failing', { topic, error: String(err) });
       state.failures += 1;
-      state.due = Date.now() + cadence(state);
+      state.due = Date.now() + cadence(state, this.play.inPlay(Date.now()));
       // Subscribers keep what they have, and go back to polling the API until the next update.
       if (state.failures >= STALE_AFTER_FAILURES && !state.stale) {
         state.stale = true;
@@ -731,7 +740,7 @@ export class LiveHub extends DurableObject<unknown> {
       state.unchanged = same ? state.unchanged + 1 : 0;
     }
 
-    state.due = Date.now() + cadence(state);
+    state.due = Date.now() + cadence(state, this.play.inPlay(Date.now()));
   }
 
   private snapshotOf(topic: string, state: TopicState): Record<string, unknown> {
