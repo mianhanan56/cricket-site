@@ -479,10 +479,10 @@ break or stumps: about one every 20s in each Cloudflare location, plus one each 
 | Route | Does |
 | --- | --- |
 | `GET /push/key` | `{key}`, the public half of `VAPID_KEY`; 503 when it isn't set |
-| `POST /push/subscribe` | `{endpoint, keys, teams, series, moments}`: stores or replaces a browser's sign-up, and answers `{teams, series, moments}` with what it kept: malformed ids and follows past 60 are left out, and with nothing left the sign-up is deleted. `{endpoint, keys, replaces}` swaps its address. 400 bad request, 410 address refused by its push service, 409 full (1,000), 429 or 503 try again later |
+| `POST /push/subscribe` | `{endpoint, keys, wants}`, `wants` being moments (`start`, `wicket`, `result`, `team`, `fifty`, `hundred`) by `*` (any match), `t:<team>`, `s:<series>`, `m:<match>` or `p:<player>` (50s and 100s only): stores or replaces a browser's sign-up, and answers with the `wants` it kept: malformed keys, unknown moments and keys past 100 are left out, and with nothing left the sign-up is deleted. `{endpoint, keys, replaces}` swaps its address. 400 bad request, 410 address refused by its push service, 409 full (1,000), 429 or 503 try again later |
 | `POST /push/unsubscribe` | `{endpoint}`: deletes it |
 
-- **Stored per browser:** push address, its two keys, team and series keys, moments, sign-up time, and counts of
+- **Stored per browser:** push address, its two keys, `wants` (as bits by key), sign-up time, and counts of
   failed sends and of today's changes. Only while the reader's switch is on. An address the push service calls gone
   (404/410), or refuses ten times running, is deleted.
 - **Addresses:** only Google's, Mozilla's, Apple's and Microsoft's push hosts (`src/push/rules.ts`), since the hub
@@ -490,16 +490,20 @@ break or stumps: about one every 20s in each Cloudflare location, plus one each 
 - **Limits:** 30 requests a minute and 100 sign-ups and 400 changes a day an address (kept under an HMAC of the address and the day, keyed with `VAPID_KEY`; deleted the next day, by the hourly cron or the next sign-up), 40
   changes a day a browser, 4,000 changes a day in all (~6 rows each), since
   the free plan's 100k rows written a day are shared with the live hub and the records builder.
-- **Looking:** one alarm reads `/matches/live` every 30s while a followed match is live and moving, 2 then 5 minutes
-  once quiet, from 5 minutes before a start, and at most every 30 minutes otherwise. With no sign-ups it stops.
-- **Detecting** (`src/push/detect.ts`): against what the last look stored. A match met for the first time is only
-  learned. Wickets keep a high-water mark for each score slot, so a corrected score repeats nothing; a result waits up
+- **Looking:** one alarm reads `/matches/live` every 30s while a wanted match is live and moving, 2 then 5 minutes
+  once quiet, from 5 minutes before a start, and at most every 30 minutes otherwise. With no sign-ups it stops. A `*`
+  makes every match wanted, and a `p:` every live one. For batters' 50s and 100s it reads `/match/scorecard` of a
+  live match, or one finished under 15 minutes ago whose card is behind, once its runs have moved past the last card, at most 8 a look, longest
+  since asked first; a milestone waits while `/mapping` fails, and goes unnamed for a batter it doesn't know.
+- **Detecting** (`src/push/detect.ts`): against what the last look stored. A match met for the first time, and a
+  first scorecard, are only learned. Wickets keep a high-water mark for each score slot, and team and batter runs keep
+  the mark reached (0, 50 or 100), so a corrected score repeats nothing and a look writes nothing until one is passed; a result waits up
   to 3 minutes for its text; changes found after a long gap are dropped. Names are kept by team key, because the list
   puts the side batting first in `team1Key` once that is known.
-- **Sending:** 40 a run (50 subrequests on the free plan), a run a second until the queue is empty. The queue is marked
+- **Sending:** 40 a run, fewer after a look that read scorecards (50 subrequests on the free plan), a run a second until the queue is empty. The queue is marked
   before sending: a run cut short loses a few rather than sending twice. Those a busy push service turns away get four
-  more tries, 30s to 4 minutes apart or as `Retry-After` asks. Push services hold a start 1h, a wicket 10m, a result
-  12h for a device that is off.
+  more tries, 30s to 4 minutes apart or as `Retry-After` asks. Push services hold a start 1h, a wicket 10m, a 50 or 100 30m,
+  a result 12h for a device that is off.
 - **Cost while a followed match is live:** up to ~2,900 alarms and ~6,000 rows written a day. How long each
   keeps the object awake isn't measured yet: check the Durable Objects usage graph.
 

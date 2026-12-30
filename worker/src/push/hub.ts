@@ -1,6 +1,6 @@
 // Push alerts for readers who have the site closed. One Durable Object keeps each browser's push
-// address with the teams and series it follows, looks at the live list while one of their matches
-// is on, and sends what changed. Between looks it sleeps, so nothing it needs next time may live
+// address with the moments it wants and where (any match, teams, series, matches, players), looks at
+// the live list while one of those matches is on, and sends what changed. Between looks it sleeps, so nothing it needs next time may live
 // in memory only.
 //
 // An alert is marked sent before it goes: a run cut short loses a few, never repeats them.
@@ -11,13 +11,16 @@ import { bounded, startOf, toMatchStatus, type RawMatch } from '../matches/decod
 import { matchRoute, readParams } from '../routes';
 import { SHAPES } from '../shapes';
 import { readUpstreamJson } from '../upstream';
-import { detect, wording, type MatchNames, type Seen } from './detect';
+import { cardRuns, detect, detectBatters, runsOf, wording, type MatchEvent, type MatchNames, type Seen } from './detect';
 import { encrypt, parseVapid, Vapid, type PushTarget } from './encrypt';
-import { accepted, MOMENTS, readEndpoint, readSignUp, type Moment, type Renewal, type SignUp } from './rules';
+import { accepted, BATTER, MOMENTS, readEndpoint, readSignUp, type Moment, type Renewal, type SignUp } from './rules';
 
 export const MAX_SUBSCRIBERS = 1_000;
-// The free plan allows 50 subrequests an invocation; a look spends up to two of them.
+// The free plan allows 50 subrequests an invocation. A look spends up to 3 + CARDS_PER_LOOK.
+const CALLS_PER_RUN = 50;
 export const SENDS_PER_RUN = 40;
+/** Scorecards read a look, for batters' 50s and 100s; the rest wait their turn. */
+export const CARDS_PER_LOOK = 8;
 const SEND_WIDTH = 6;
 const SEND_TIMEOUT_MS = 10_000;
 /** In a row, before an address the push service keeps refusing is dropped. */
@@ -47,7 +50,7 @@ const MAX_TRIES = 5;
 const FIRED_KEPT_MS = 7 * DAY;
 
 /** How long a push service holds an alert for a phone that is off, in seconds. */
-const TTL_SECONDS: Record<Moment, number> = { start: 60 * 60, wicket: 10 * 60, result: 12 * 60 * 60 };
+const TTL_SECONDS: Record<Moment, number> = { start: 60 * 60, wicket: 10 * 60, result: 12 * 60 * 60, team: 30 * 60, fifty: 30 * 60, hundred: 30 * 60 };
 
 const CONTACT = 'https://pulsecrease.vercel.app';
 const WELCOME = { title: 'Alerts are on', body: 'You’ll hear from PulseCrease even when it’s closed.', href: '/my', tag: 'push:on' };
@@ -65,9 +68,27 @@ interface Run {
   /** The live scores' fingerprint, and when it last changed. */
   scores: string;
   movedAt: number;
+  /**
+   * By match: the runs its last scorecard showed, when one was last asked for, when one was last read
+   * and when the match was last seen live.
+   */
+  cards: Record<string, CardState>;
 }
 
-const NEW_RUN: Run = { lookAt: 0, okAt: 0, failures: 0, scores: '', movedAt: 0 };
+const NEW_RUN: Run = { lookAt: 0, okAt: 0, failures: 0, scores: '', movedAt: 0, cards: {} };
+
+interface CardState {
+  runs: number;
+  at: number;
+  readAt?: number;
+  liveAt?: number;
+}
+
+/** A finished match's card is still read this long, for a 50 or 100 that came with the winning runs. */
+const FINISH_MS = 15 * MINUTE;
+
+/** What anyone wants, as MOMENTS bits by "*", "t:…", "s:…", "m:…" and "p:…". */
+type Wanted = Record<string, number>;
 
 interface Subscriber extends PushTarget {
   id: number;
@@ -102,7 +123,7 @@ function fingerprint(text: string): string {
 export class PushHub extends DurableObject<HubEnv> {
   private readonly sql: SqlStorage;
   private readonly vapid: Vapid | null;
-  /** Someone's follows changed while a look was under way, so the next comes soon. */
+  /** Someone's wants changed while a look was under way, so the next comes soon. */
   private changed = false;
   /** Today's tallies by address code. Sign-ups refused by their push service are counted here only. */
   private tallies = { day: 0, by: new Map<string, Tally>() };
@@ -115,7 +136,7 @@ export class PushHub extends DurableObject<HubEnv> {
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS subs (
         id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT UNIQUE, p256dh TEXT, auth TEXT,
-        moments INTEGER, follows TEXT, at INTEGER, failures INTEGER DEFAULT 0,
+        wants TEXT DEFAULT '{}', at INTEGER, failures INTEGER DEFAULT 0,
         day INTEGER DEFAULT 0, changes INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS matches (id TEXT PRIMARY KEY, seen TEXT, names TEXT);
       CREATE TABLE IF NOT EXISTS fired (key TEXT PRIMARY KEY, at INTEGER);
@@ -127,6 +148,14 @@ export class PushHub extends DurableObject<HubEnv> {
         day INTEGER, code TEXT, joins INTEGER, changes INTEGER, PRIMARY KEY (day, code)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
     `);
+    // Sign-ups stored before `wants` held followed keys and one set of moments, whose bits are the same.
+    try {
+      this.sql.exec('SELECT wants FROM subs LIMIT 0');
+    } catch {
+      // One statement after the column, so it can't stop part way.
+      this.sql.exec(`ALTER TABLE subs ADD COLUMN wants TEXT DEFAULT '{}'`);
+      this.sql.exec(`UPDATE subs SET wants = (SELECT json_group_object(value, subs.moments & 7) FROM json_each(subs.follows)) WHERE json_valid(follows)`);
+    }
   }
 
   private rows(query: string, ...bindings: SqlStorageValue[]): Row[] {
@@ -154,16 +183,19 @@ export class PushHub extends DurableObject<HubEnv> {
     this.setMeta('run', run);
   }
 
-  /** Every key anyone follows. Kept, so a look doesn't read every sign-up. */
-  private wanted(): Set<string> {
-    const held = this.meta<string[]>('wanted');
-    if (held) return new Set(held);
-    const all = new Set(this.rows('SELECT follows FROM subs').flatMap((r) => JSON.parse(String(r.follows)) as string[]));
-    this.setMeta('wanted', [...all]);
+  /** Every sign-up's wants together. Kept, so a look doesn't read every sign-up. */
+  private wanted(): Wanted {
+    const held = this.meta<Wanted>('wanted');
+    if (held && !Array.isArray(held)) return held;
+    const all: Wanted = {};
+    for (const row of this.rows('SELECT wants FROM subs')) {
+      for (const [key, bits] of Object.entries(JSON.parse(String(row.wants)) as Wanted)) all[key] = (all[key] ?? 0) | bits;
+    }
+    this.setMeta('wanted', all);
     return all;
   }
 
-  private followsChanged(): void {
+  private wantsChanged(): void {
     this.rows('DELETE FROM meta WHERE k = ?', 'wanted');
   }
 
@@ -190,12 +222,12 @@ export class PushHub extends DurableObject<HubEnv> {
   }
 
   private async signUp(asked: SignUp, address: string): Promise<Response> {
-    const { endpoint, p256dh, auth, moments } = asked;
-    const follows = JSON.stringify(asked.follows);
+    const { endpoint, p256dh, auth } = asked;
+    const wants = JSON.stringify(asked.wants);
     const known = () => this.rows('SELECT * FROM subs WHERE endpoint = ?', endpoint)[0];
 
     // Nothing left to send. What was held before must not go on being sent.
-    if (!asked.follows.length || !moments) {
+    if (!Object.keys(asked.wants).length) {
       const held = known();
       if (held) this.drop(Number(held.id), endpoint);
       return Response.json(accepted(asked));
@@ -221,7 +253,7 @@ export class PushHub extends DurableObject<HubEnv> {
 
     // Read again: the same browser may have signed up twice during the send.
     const row = known();
-    if (row && row.p256dh === p256dh && row.auth === auth && row.moments === moments && row.follows === follows) {
+    if (row && row.p256dh === p256dh && row.auth === auth && row.wants === wants) {
       return Response.json(accepted(asked));
     }
     const refused = this.overused(row);
@@ -232,13 +264,13 @@ export class PushHub extends DurableObject<HubEnv> {
     tally.changes++;
     this.rows('INSERT INTO tallies (day, code, joins, changes) VALUES (?, ?, ?, ?) ON CONFLICT(day, code) DO UPDATE SET joins = excluded.joins, changes = excluded.changes', day, code, tally.joins, tally.changes);
     if (row) {
-      this.rows('UPDATE subs SET p256dh = ?, auth = ?, moments = ?, follows = ?, failures = 0, day = ?, changes = ? WHERE id = ?', p256dh, auth, moments, follows, ...changesOn(row), Number(row.id));
+      this.rows('UPDATE subs SET p256dh = ?, auth = ?, wants = ?, failures = 0, day = ?, changes = ? WHERE id = ?', p256dh, auth, wants, ...changesOn(row), Number(row.id));
     } else {
-      this.rows('INSERT INTO subs (endpoint, p256dh, auth, moments, follows, at) VALUES (?, ?, ?, ?, ?, ?)', endpoint, p256dh, auth, moments, follows, Date.now());
+      this.rows('INSERT INTO subs (endpoint, p256dh, auth, wants, at) VALUES (?, ?, ?, ?, ?)', endpoint, p256dh, auth, wants, Date.now());
       console.info('push: signed up', { total: this.count() });
     }
-    if (row?.follows !== follows) this.followsChanged();
-    await this.wake(row?.follows !== follows);
+    if (row?.wants !== wants) this.wantsChanged();
+    await this.wake(row?.wants !== wants);
     return Response.json(accepted(asked));
   }
 
@@ -296,10 +328,10 @@ export class PushHub extends DurableObject<HubEnv> {
   /** The address too: a browser may have swapped it while a send to the old one was under way. */
   private drop(id: number, endpoint: string): void {
     this.rows('DELETE FROM subs WHERE id = ? AND endpoint = ?', id, endpoint);
-    this.followsChanged();
+    this.wantsChanged();
   }
 
-  /** Makes sure a run is coming: soon when the follows changed, else only if none is set. */
+  /** Makes sure a run is coming: soon when the wants changed, else only if none is set. */
   private async wake(changed: boolean): Promise<void> {
     if (!this.count()) return;
     const now = Date.now();
@@ -321,8 +353,8 @@ export class PushHub extends DurableObject<HubEnv> {
   async alarm(): Promise<void> {
     this.changed = false;
     try {
-      if (this.count() && this.readRun().lookAt <= Date.now()) await this.look(Date.now());
-      await this.deliver(SENDS_PER_RUN);
+      const calls = this.count() && this.readRun().lookAt <= Date.now() ? await this.look(Date.now()) : 0;
+      await this.deliver(Math.min(SENDS_PER_RUN, CALLS_PER_RUN - calls));
     } catch (err) {
       console.warn('push: run failed', String(err));
       await this.restAfterFailure();
@@ -350,9 +382,10 @@ export class PushHub extends DurableObject<HubEnv> {
     return Math.max(now + NEXT_BATCH_MS, typeof due === 'number' ? Math.min(due, lookAt) : lookAt);
   }
 
-  /** Reads the live list and queues what changed in the followed matches. */
-  private async look(now: number): Promise<void> {
+  /** Reads the live list, and the scorecards batters' milestones need, and queues what changed. Answers the calls made. */
+  private async look(now: number): Promise<number> {
     const run = this.readRun();
+    let calls = 1;
     let list: Array<[string, RawMatch]>;
     try {
       list = readList(await readShaped('/matches/live', new URLSearchParams()));
@@ -361,36 +394,89 @@ export class PushHub extends DurableObject<HubEnv> {
       const failures = run.failures + 1;
       if (failures === 1) console.warn('push: live list failing', String(err));
       this.writeRun({ ...run, failures, lookAt: now + Math.min(LIVE_MS * 2 ** (failures - 1), MAX_RETRY_MS) });
-      return;
+      return calls;
     }
 
     const wanted = this.wanted();
-    const followed = list.filter(([, m]) => keysFor(m).some((k) => wanted.has(k)));
+    // A player can turn up in any match.
+    const players = Object.keys(wanted).some((k) => k.startsWith('p:'));
     const held = new Map(this.rows('SELECT id, seen, names FROM matches').map((r) => [String(r.id), r]));
-    const names = await this.namesFor(followed, held);
+    // Live, or just finished with a card that hasn't caught up: a 50 or 100 can come with the winning runs.
+    const playing = (id: string, m: RawMatch) => {
+      const status = toMatchStatus(m);
+      const card = run.cards[id];
+      return status === 'LIVE' || (status === 'COMPLETED' && Boolean(card?.liveAt && now - card.liveAt < FINISH_MS && card.runs !== runsOf(m)));
+    };
+    const covered = list.filter(([id, m]) => bitsFor(wanted, id, m) || (players && playing(id, m)));
+    const names = await this.namesFor(covered, held);
+    if (names.asked) calls++;
+    const gap = now - run.okAt;
+
+    // Read when the runs have moved past what the last card showed, those asked for longest ago first.
+    const cards = Object.fromEntries(Object.entries(run.cards).filter(([id]) => covered.some(([c]) => c === id)));
+    const due = covered
+      .filter(([id, m]) => playing(id, m) && (players || bitsFor(wanted, id, m) & BATTER) && cards[id]?.runs !== runsOf(m))
+      .sort(([a], [b]) => (cards[a]?.at ?? 0) - (cards[b]?.at ?? 0))
+      .slice(0, CARDS_PER_LOOK);
+    calls += due.length;
+    const read = new Map<string, { found: ReturnType<typeof detectBatters>; runs: number }>();
+    await Promise.all(
+      due.map(async ([id, m]) => {
+        // Asked for, whatever the answer: one that keeps failing goes to the back.
+        cards[id] = { ...cards[id], runs: cards[id]?.runs ?? -1, at: now };
+        try {
+          const card = await readShaped('/match/scorecard', new URLSearchParams({ key: id }));
+          const row = held.get(id);
+          // Since this match's last card, not the last look: after a gap the batters are learned, not news.
+          const since = now - (cards[id].readAt ?? 0);
+          const found = detectBatters(id, card, row ? (JSON.parse(String(row.seen)) as Seen) : { status: 'LIVE', wickets: [] }, since);
+          found.events = found.events.filter((e) => audienceBits(wanted, id, m, e) & MOMENTS[e.moment]);
+          // Only a card behind the list is read again; one that counts differently (a super over) is not.
+          const shown = cardRuns(card);
+          read.set(id, { found, runs: shown !== null && shown < runsOf(m) ? shown : runsOf(m) });
+        } catch (err) {
+          console.warn('push: scorecard failing', { id, err: String(err) });
+        }
+      })
+    );
+    const batters = new Set([...read.values()].flatMap(({ found }) => found.events.map((e) => e.batter!.key)));
+    // Null when the lookup failed: worth another try. A batter it doesn't know goes unnamed.
+    const called = batters.size ? await playerNames([...batters]) : new Map<string, string>();
+    if (batters.size) calls++;
 
     // A finish waiting for its result line, or news waiting for its names.
     let lookSoon = false;
-    for (const [id, m] of followed) {
+    for (const [id, m] of covered) {
       const row = held.get(id);
       const was = row ? (JSON.parse(String(row.seen)) as Seen) : null;
       let found: ReturnType<typeof detect>;
       try {
-        found = detect(id, m, was, now, now - run.okAt);
+        found = detect(id, m, was, now, gap);
       } catch (err) {
         // One odd match must not cost the others their alerts.
         console.warn('push: match unreadable', { id, err: String(err) });
         continue;
       }
-      const { seen, events } = found;
+      let { seen, events } = found;
       if (seen.overAt) lookSoon = true;
-      const kept = names.get(id);
-      const called = kept && namesOf(m, kept);
+      // Read only once its batters have names; until then it is read again next time.
+      const card = read.get(id)?.found;
+      const carded = Boolean(card && called);
+      if (card && carded) {
+        seen = { ...seen, batters: card.seen.batters };
+        events = [...events, ...card.events];
+      } else if (card) lookSoon = true;
+      events = events.filter((e) => audienceBits(wanted, id, m, e) & MOMENTS[e.moment]);
+
+      const kept = names.found.get(id);
+      const named = kept && namesOf(m, kept);
       // With no names to print, the match is left as it was and read again next time.
-      if (events.length && !called) {
+      if (events.length && !named) {
         lookSoon = true;
         continue;
       }
+      if (card && carded) cards[id] = { ...cards[id], runs: read.get(id)!.runs, readAt: now };
+      if (cards[id] && toMatchStatus(m) === 'LIVE') cards[id].liveAt = now;
       const next = JSON.stringify(seen);
       const label = kept ? JSON.stringify(kept) : null;
       if (!row || row.seen !== next || (row.names ?? null) !== label) {
@@ -399,38 +485,40 @@ export class PushHub extends DurableObject<HubEnv> {
       for (const event of events) {
         if (this.rows('SELECT 1 FROM fired WHERE key = ?', event.key).length) continue;
         this.rows('INSERT INTO fired (key, at) VALUES (?, ?)', event.key, now);
-        const payload = { ...wording(event, m, called!), href: `/matches/${id}`, tag: event.key };
-        const topic = `${event.moment}-${id}`;
-        // A late retry of older news must not land on top of this.
+        const who = event.batter ? (called?.get(event.batter.key) ?? '') : '';
+        const payload = { ...wording(event, m, named!, who), href: `/matches/${id}`, tag: event.key };
+        // A late retry of older news must not land on top of this. Up to 32 characters.
+        const topic = [event.moment, id, event.batter?.key].filter(Boolean).join('-').slice(0, 32);
         this.rows('DELETE FROM outbox WHERE topic = ? AND pass > 0', topic);
-        this.rows('INSERT INTO outbox (moment, keys, topic, payload, at) VALUES (?, ?, ?, ?, ?)', event.moment, JSON.stringify(keysFor(m)), topic, JSON.stringify(payload), now);
+        this.rows('INSERT INTO outbox (moment, keys, topic, payload, at) VALUES (?, ?, ?, ?, ?)', event.moment, JSON.stringify(eventKeys(id, m, event)), topic, JSON.stringify(payload), now);
       }
     }
 
-    const listed = new Set(followed.map(([id]) => id));
+    const listed = new Set(covered.map(([id]) => id));
     const left = [...held.keys()].filter((id) => !listed.has(id));
     for (const id of left) this.rows('DELETE FROM matches WHERE id = ?', id);
     if (left.length) this.rows('DELETE FROM fired WHERE at < ?', now - FIRED_KEPT_MS);
 
-    const live = followed.filter(([, m]) => toMatchStatus(m) === 'LIVE').map(([, m]) => m);
+    const live = covered.filter(([, m]) => toMatchStatus(m) === 'LIVE').map(([, m]) => m);
     const scores = fingerprint(JSON.stringify(live));
     const movedAt = scores === run.scores ? run.movedAt : now;
-    const wait = pace(followed.map(([, m]) => m), now, now - movedAt);
+    const wait = pace(covered.map(([, m]) => m), now, now - movedAt);
     const lookAt = now + (this.changed || lookSoon ? Math.min(wait, LIVE_MS) : wait);
-    this.writeRun({ lookAt, okAt: now, failures: 0, scores, movedAt });
+    this.writeRun({ lookAt, okAt: now, failures: 0, scores, movedAt, cards });
+    return calls;
   }
 
-  /** Short names for each followed match, asked for once a side and then kept with the match. */
-  private async namesFor(followed: Array<[string, RawMatch]>, held: Map<string, Row>): Promise<Map<string, HeldNames>> {
+  /** Short names for each match, asked for once a side and then kept with the match. */
+  private async namesFor(covered: Array<[string, RawMatch]>, held: Map<string, Row>): Promise<{ found: Map<string, HeldNames>; asked: boolean }> {
     const out = new Map<string, HeldNames>();
     const missing: Array<[string, RawMatch]> = [];
-    for (const [id, m] of followed) {
+    for (const [id, m] of covered) {
       const names = held.get(id)?.names;
       const kept = typeof names === 'string' ? (JSON.parse(names) as HeldNames) : null;
       if (kept) out.set(id, kept);
       if (!kept || !namesOf(m, kept)) missing.push([id, m]);
     }
-    if (!missing.length) return out;
+    if (!missing.length) return { found: out, asked: false };
 
     const keys = (pick: (m: RawMatch) => Array<string | undefined>) =>
       [...new Set(missing.flatMap(([, m]) => pick(m)).filter((k): k is string => Boolean(k)))].slice(0, 200).join(',');
@@ -447,7 +535,7 @@ export class PushHub extends DurableObject<HubEnv> {
     } catch (err) {
       console.warn('push: names failing', String(err));
     }
-    return out;
+    return { found: out, asked: true };
   }
 
   // ---------------------------------------------------------------- Sending
@@ -504,13 +592,14 @@ export class PushHub extends DurableObject<HubEnv> {
 
   /** The next of those an alert is for. */
   private audience(alert: Row, moment: Moment, limit: number): Subscriber[] {
-    const keys = JSON.parse(String(alert.keys)) as string[];
-    // Keys are letters and digits, so a quoted one can only match itself.
+    // Keys are "*", or a letter, a colon, letters and digits: quoted, a path can only name that key.
+    const keys = (JSON.parse(String(alert.keys)) as string[]).filter((k) => k === '*' || /^[tsmp]:[A-Za-z0-9]{1,12}$/.test(k));
+    if (!keys.length) return [];
     return this.rows(
       `SELECT id, endpoint, p256dh, auth, failures FROM subs
-       WHERE id > ? AND at <= ? AND (moments & ?) != 0 AND (${keys.map(() => 'instr(follows, ?) > 0').join(' OR ')})
+       WHERE id > ? AND at <= ? AND (${keys.map(() => '(COALESCE(json_extract(wants, ?), 0) & ?) != 0').join(' OR ')})
        ORDER BY id LIMIT ?`,
-      Number(alert.cursor), Number(alert.at), MOMENTS[moment], ...keys.map((k) => JSON.stringify(k)), limit
+      Number(alert.cursor), Number(alert.at), ...keys.flatMap((k) => [`$."${k}"`, MOMENTS[moment]]), limit
     ) as unknown as Subscriber[];
   }
 
@@ -594,7 +683,30 @@ function namesOf(m: RawMatch, held: HeldNames): MatchNames | null {
   return team1 && team2 ? { team1, team2, series: held.series } : null;
 }
 
-const keysFor = (m: RawMatch): string[] => [`t:${m.team1Key}`, `t:${m.team2Key}`, `s:${m.seriesKey}`];
+/** The keys a match can be wanted under. */
+// Only keys a sign-up can hold: anything else would also break the JSON path the audience is found by.
+const WANTABLE = /^[A-Za-z0-9]{1,12}$/;
+const keyed = (prefix: string, key: string | undefined) => (key && WANTABLE.test(key) ? [`${prefix}:${key}`] : []);
+const keysFor = (id: string, m: RawMatch): string[] => ['*', ...keyed('t', m.team1Key), ...keyed('t', m.team2Key), ...keyed('s', m.seriesKey), ...keyed('m', id)];
+
+/** And a batter's milestone under the batter too. */
+const eventKeys = (id: string, m: RawMatch, event: MatchEvent): string[] => [...keysFor(id, m), ...keyed('p', event.batter?.key)];
+
+const bitsFor = (wanted: Wanted, id: string, m: RawMatch): number => keysFor(id, m).reduce((bits, k) => bits | (wanted[k] ?? 0), 0);
+
+const audienceBits = (wanted: Wanted, id: string, m: RawMatch, event: MatchEvent): number =>
+  eventKeys(id, m, event).reduce((bits, k) => bits | (wanted[k] ?? 0), 0);
+
+/** Players' names for their alerts, or null when the lookup fails. */
+async function playerNames(keys: string[]): Promise<Map<string, string> | null> {
+  try {
+    const body = (await readShaped('/mapping', new URLSearchParams({ p: keys.slice(0, 200).join(',') }))) as { players?: Array<{ key: string; name?: string }> };
+    return new Map((body.players ?? []).filter((p) => p.name).map((p) => [p.key, p.name!]));
+  } catch (err) {
+    console.warn('push: player names failing', String(err));
+    return null;
+  }
+}
 
 async function readShaped(path: string, search: URLSearchParams): Promise<unknown> {
   const route = matchRoute(path);

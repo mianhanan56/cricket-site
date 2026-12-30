@@ -8,6 +8,7 @@ export const TRIGGER_ICON: Record<TriggerKind, IconName> = {
   FOUR: 'arrowRight',
   FIFTY: 'star',
   HUNDRED: 'trophy',
+  TEAM_MILESTONE: 'teams',
   CLOSE_CHASE: 'signal',
   STOPPAGE: 'cloud',
   RESULT: 'check',
@@ -23,7 +24,7 @@ export const SCOPE_LABEL: Record<ScopeKind, string> = {
   PLAYER: 'Player',
 };
 
-const PRESET_ORDER: TriggerKind[] = ['MATCH_START', 'WICKET', 'FIFTY', 'HUNDRED', 'SIX', 'FOUR', 'CLOSE_CHASE', 'STOPPAGE', 'RESULT'];
+const PRESET_ORDER: TriggerKind[] = ['MATCH_START', 'WICKET', 'FIFTY', 'HUNDRED', 'TEAM_MILESTONE', 'SIX', 'FOUR', 'CLOSE_CHASE', 'STOPPAGE', 'RESULT'];
 
 // Only moments the engine can actually detect today.
 export const PRESETS = PRESET_ORDER.map(triggerSpec)

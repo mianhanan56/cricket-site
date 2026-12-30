@@ -241,6 +241,14 @@ describe('automation triggers', () => {
     assert.deepEqual(listFirings([after], [done]).map((f) => f.trigger), ['RESULT']);
   });
 
+  it('fires on a team’s 50 and 100 with the Worker’s keys, the higher when both pass at once', () => {
+    const team = (f: ReturnType<typeof listFirings>) => f.filter((x) => x.trigger === 'TEAM_MILESTONE').map((x) => [x.key, x.title]);
+    const m = (runs: number) => match({ id: 'M1', scorecard: { innings: [inn('PAK', runs, 2, 10, { phase: 'CURRENT', inningsNumber: 1 })] } });
+    assert.deepEqual(team(listFirings([m(48)], [m(51)])), [['team:M1:PAK:1:50', 'PAK reach 50']]);
+    assert.deepEqual(team(listFirings([m(51)], [m(60)])), []);
+    assert.deepEqual(team(listFirings([m(45)], [m(104)])), [['team:M1:PAK:1:100', 'PAK reach 100']]);
+  });
+
   it('announces a second rain delay, but not one stoppage twice, whatever was reloaded between', () => {
     const rain = { label: 'Rain Delay', kind: 'DELAY' as const, paused: true };
     const drinks = { label: 'Drinks Break', kind: 'BREAK' as const, paused: true };

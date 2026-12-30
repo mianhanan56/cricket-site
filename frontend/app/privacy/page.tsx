@@ -56,12 +56,14 @@ export default function PrivacyPage() {
         </p>
         <p>
           <strong>Alerts when closed</strong> is off until you turn it on. While it is on, our server (hosted by
-          Cloudflare) keeps the notification address your browser gives us, the teams and series you follow,
-          which alerts you want, when you signed up and whether recent alerts could be delivered. It keeps no
-          name, email or IP address with them, and uses them only to send your alerts. Players you follow and alerts you set up yourself stay on your device.
+          Cloudflare) keeps the notification address your browser gives us, the teams, series and players you
+          follow, the teams, series, matches and players your own alerts with browser notifications are for, which
+          moments you want for each, when you signed up and whether recent alerts could be delivered. It keeps no
+          name, email or IP address with them, and uses them only to send your alerts. Alerts with browser
+          notifications off stay on your device.
         </p>
         <p>
-          So that one network can’t use up the places, turning it on, or changing what you follow while it is on,
+          So that one network can’t use up the places, turning it on, or changing what you follow or your alerts while it is on,
           also saves a scrambled code made from your IP address, with how many sign-ups and changes came from it that
           day. The code is kept separately from your sign-up, is different every day, and is deleted the next day.
         </p>

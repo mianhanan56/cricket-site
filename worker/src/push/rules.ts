@@ -1,14 +1,17 @@
 // What a browser may sign up for. Pure, so the rules are tested without a Durable Object.
 
-import { KEY } from '../routes';
 import { fromBase64Url, type PushTarget } from './encrypt';
 
-export const MOMENTS = { start: 1, wicket: 2, result: 4 } as const;
+export const MOMENTS = { start: 1, wicket: 2, result: 4, team: 8, fifty: 16, hundred: 32 } as const;
 export type Moment = keyof typeof MOMENTS;
+/** A batter's 50 and 100, the only moments a player can be followed for. */
+export const BATTER = MOMENTS.fifty | MOMENTS.hundred;
 
 export const MAX_BODY_BYTES = 8_192;
 const MAX_ENDPOINT_CHARS = 1_024;
-export const MAX_FOLLOWS = 60;
+export const MAX_WANTS = 100;
+/** Any match, or a team, series, match or player. */
+const WANT = /^(\*|[tsmp]:[A-Za-z0-9]{1,12})$/;
 
 // The hub posts to whatever address it is given, so only the browsers' own push services are taken.
 const SERVICES = [
@@ -22,13 +25,14 @@ const SERVICES = [
 const WINDOWS_QUERY = /^\?token=(?:[\w.~-]|%(?:2B|2F|3D))+$/i;
 
 export interface SignUp extends PushTarget {
-  /** "t:<team key>" and "s:<series key>", sorted. Empty when nothing asked for can be followed. */
-  follows: string[];
-  /** MOMENTS bits. */
-  moments: number;
+  /**
+   * MOMENTS bits by "*", "t:<team>", "s:<series>", "m:<match>" or "p:<player>", in key order. Empty
+   * when nothing asked for can be sent.
+   */
+  wants: Record<string, number>;
 }
 
-/** A browser swapping its own address: the follows stay as they were. */
+/** A browser swapping its own address: what it wants stays as it was. */
 export interface Renewal extends PushTarget {
   replaces: string;
 }
@@ -58,15 +62,23 @@ function bytes(raw: unknown, length: number): string | null {
   }
 }
 
-const keysOf = (raw: unknown, prefix: string): string[] | null =>
-  Array.isArray(raw) ? raw.filter((k): k is string => typeof k === 'string' && KEY.test(k)).map((k) => `${prefix}:${k}`) : null;
+/** What a browser is told of its sign-up: what was kept, which can be less than it asked for. */
+export const accepted = ({ wants }: SignUp) =>
+  Object.fromEntries(Object.entries(wants).map(([k, bits]) => [k, (Object.keys(MOMENTS) as Moment[]).filter((m) => bits & MOMENTS[m])]));
 
-/** What a browser is told of its sign-up: the follows and moments kept, which can be fewer than it asked for. */
-export const accepted = ({ follows, moments }: SignUp) => ({
-  teams: follows.filter((f) => f.startsWith('t:')).map((f) => f.slice(2)),
-  series: follows.filter((f) => f.startsWith('s:')).map((f) => f.slice(2)),
-  moments: (Object.keys(MOMENTS) as Moment[]).filter((m) => moments & MOMENTS[m]),
-});
+/** Unknown moments and keys are left out, players keep only 50s and 100s, and past MAX_WANTS keys the rest. */
+function readWants(raw: unknown): Record<string, number> | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const kept: Array<[string, number]> = [];
+  for (const [key, moments] of Object.entries(raw)) {
+    if (kept.length >= MAX_WANTS) break;
+    if (!WANT.test(key) || !Array.isArray(moments)) continue;
+    let bits = moments.reduce<number>((b, m) => b | (typeof m === 'string' && Object.hasOwn(MOMENTS, m) ? MOMENTS[m as Moment] : 0), 0);
+    if (key.startsWith('p:')) bits &= BATTER;
+    if (bits) kept.push([key, bits]);
+  }
+  return Object.fromEntries(kept.sort(([a], [b]) => (a < b ? -1 : 1)));
+}
 
 export function readSignUp(body: unknown): SignUp | Renewal | null {
   if (typeof body !== 'object' || body === null) return null;
@@ -82,11 +94,6 @@ export function readSignUp(body: unknown): SignUp | Renewal | null {
     return replaces ? { endpoint, p256dh, auth, replaces } : null;
   }
 
-  const teams = keysOf(b.teams, 't');
-  const series = keysOf(b.series, 's');
-  if (!teams || !series || !Array.isArray(b.moments) || !b.moments.length) return null;
-  if (!(b.teams as unknown[]).length && !(b.series as unknown[]).length) return null;
-  const follows = [...new Set([...teams, ...series])].slice(0, MAX_FOLLOWS).sort();
-  const moments = b.moments.reduce<number>((bits, m) => bits | (Object.hasOwn(MOMENTS, m) ? MOMENTS[m as Moment] : 0), 0);
-  return { endpoint, p256dh, auth, follows, moments };
+  const wants = readWants(b.wants);
+  return wants && { endpoint, p256dh, auth, wants };
 }

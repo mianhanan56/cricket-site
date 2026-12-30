@@ -2,38 +2,78 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Match } from '@/types';
-import type { TriggerKind } from './automations';
-import type { FollowAlerts, FollowMoment } from './followAlerts';
+import type { Automation, AutomationScope, Firing, TriggerKind } from './automations';
+import { followRules, type FollowAlerts } from './followAlerts';
 import type { Follows } from './follows';
 import { systemPermission, type SystemPermission } from './notifications';
 import { createPersisted, isRecord } from './persisted';
 import { withTimeout } from './timeout';
 
 // Alerts with the site closed. The Worker (worker/src/push) holds this browser's push address with
-// the teams and series followed and the moments wanted, and nothing else; it holds them only while
-// the reader has this switched on.
+// the moments wanted and where, from the follows and the alerts with browser notifications on, and
+// nothing else; it holds them only while the reader has this switched on.
 
-/** The follow moments the Worker can send; the others need a ball feed and an open tab. */
-const PUSH_MOMENTS: Partial<Record<FollowMoment, TriggerKind>> = { start: 'MATCH_START', wicket: 'WICKET', result: 'RESULT' };
+/** The moments the Worker can send, by its names for them; the others need a ball feed and an open tab. */
+const PUSH_MOMENTS: Partial<Record<TriggerKind, string>> = {
+  MATCH_START: 'start',
+  WICKET: 'wicket',
+  RESULT: 'result',
+  TEAM_MILESTONE: 'team',
+  FIFTY: 'fifty',
+  HUNDRED: 'hundred',
+};
+const MOMENT_ORDER = Object.values(PUSH_MOMENTS) as string[];
 
-export interface PushWants {
-  teams: string[];
-  series: string[];
-  moments: FollowMoment[];
+/** Moments by where: "*" any match, "t:" a team, "s:" a series, "m:" a match, "p:" a player. */
+export type PushWants = Record<string, string[]>;
+
+function scopeKeys(scope: AutomationScope, follows: Follows): string[] {
+  const picks = (prefix: string) =>
+    // A player alert saved before ids were kept holds the name as its id.
+    (scope.picks ?? []).filter((p) => scope.kind !== 'PLAYER' || p.id !== p.name).map((p) => `${prefix}:${p.id}`);
+  switch (scope.kind) {
+    case 'ANY':
+      return ['*'];
+    case 'FOLLOWED':
+      return [...follows.teams.map((t) => `t:${t.id}`), ...follows.series.map((x) => `s:${x.id}`)];
+    case 'TEAM':
+      return picks('t');
+    case 'SERIES':
+      return picks('s');
+    case 'MATCH':
+      return picks('m');
+    case 'PLAYER':
+      return picks('p');
+  }
 }
 
 /** What the Worker is asked to hold for this browser, or null for nothing at all. It decides what it keeps. */
-export function pushWants(on: boolean, follows: Follows, prefs: FollowAlerts): PushWants | null {
-  const ids = (list: Array<{ id: string }>) => list.map((e) => e.id);
-  const moments = (Object.keys(PUSH_MOMENTS) as FollowMoment[]).filter((m) => !prefs.off.includes(m));
-  const teams = ids(follows.teams);
-  const series = ids(follows.series);
-  return on && prefs.on && moments.length && teams.length + series.length ? { teams, series, moments } : null;
+export function pushWants(on: boolean, follows: Follows, prefs: FollowAlerts, automations: Automation[]): PushWants | null {
+  if (!on) return null;
+  const rules = [...followRules(follows, prefs), ...automations.filter((a) => a.enabled && a.action.system)];
+  const wants = new Map<string, Set<string>>();
+  for (const rule of rules) {
+    const moments = rule.triggers.map((t) => PUSH_MOMENTS[t]).filter((m): m is string => Boolean(m));
+    if (!moments.length) continue;
+    for (const key of scopeKeys(rule.scope, follows)) {
+      const held = wants.get(key) ?? new Set<string>();
+      moments.forEach((m) => held.add(m));
+      wants.set(key, held);
+    }
+  }
+  // Any match covers every other key for its moments: left out, the sign-up stays small.
+  const any = wants.get('*');
+  const out: PushWants = {};
+  for (const [key, held] of wants) {
+    const moments = MOMENT_ORDER.filter((m) => held.has(m) && (key === '*' || !any?.has(m)));
+    if (moments.length) out[key] = moments;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
-/** The order follows were made in decides which are kept when there are too many, but is no change by itself. */
+/** The order wants were made in decides which are kept when there are too many, but is no change by itself. */
 const sameWants = (a: PushWants, b: PushWants) => {
-  const flat = (w: PushWants) => JSON.stringify([[...w.teams].sort(), [...w.series].sort(), w.moments]);
+  const flat = (w: PushWants) => JSON.stringify(Object.entries(w).map(([k, m]) => [k, [...m].sort()]).sort(([x], [y]) => (x < y ? -1 : 1)));
   return flat(a) === flat(b);
 };
 
@@ -59,10 +99,15 @@ function readSent(raw: unknown): PushRecord['sent'] {
   return wants && { endpoint: raw.endpoint, asked: readWants(raw.asked) ?? wants, wants };
 }
 
+/** Null for anything else, such as what was stored before wants were kept by key. */
 function readWants(raw: unknown): PushWants | null {
-  if (!isRecord(raw)) return null;
-  const { teams, series, moments } = raw;
-  return { teams: strings(teams), series: strings(series), moments: strings(moments).filter((m) => m in PUSH_MOMENTS) as FollowMoment[] };
+  if (!isRecord(raw) || Array.isArray(raw.teams)) return null;
+  const out: PushWants = {};
+  for (const [key, moments] of Object.entries(raw)) {
+    const known = strings(moments).filter((m) => MOMENT_ORDER.includes(m));
+    if (known.length) out[key] = known;
+  }
+  return out;
 }
 
 export const pushStore = createPersisted<PushRecord>('pc.push', EMPTY, (raw) =>
@@ -73,12 +118,14 @@ export const pushStore = createPersisted<PushRecord>('pc.push', EMPTY, (raw) =>
 
 /**
  * True when the Worker is sending this event, so an open tab need not raise it as well. Judged by
- * what the Worker kept, not by the follows: those can be ahead of it, or more than it takes.
+ * what the Worker kept, not by the alerts: those can be ahead of it, or more than it takes.
  */
-export function pushSends({ sent }: Pick<PushRecord, 'sent'>, trigger: TriggerKind, m: Match): boolean {
-  if (!sent?.wants.moments.some((k) => PUSH_MOMENTS[k] === trigger)) return false;
-  const { teams, series } = sent.wants;
-  return teams.includes(m.homeTeam.id) || teams.includes(m.awayTeam.id) || series.includes(m.series.id);
+export function pushSends({ sent }: Pick<PushRecord, 'sent'>, firing: Pick<Firing, 'trigger' | 'playerId'>, m: Match): boolean {
+  const moment = PUSH_MOMENTS[firing.trigger];
+  if (!sent || !moment) return false;
+  const keys = ['*', `t:${m.homeTeam.id}`, `t:${m.awayTeam.id}`, `s:${m.series.id}`, `m:${m.id}`];
+  if (firing.playerId) keys.push(`p:${firing.playerId}`);
+  return keys.some((k) => sent.wants[k]?.includes(moment));
 }
 
 // ---------------------------------------------------------------- The Worker
@@ -206,11 +253,9 @@ async function register(wants: PushWants): Promise<boolean> {
     const same = sent?.endpoint === endpoint && sameWants(sent.asked, wants);
     if (same && Date.now() - at < RENEW_MS) return clearDrops();
 
-    const res = await post('subscribe', { ...sub.toJSON(), ...wants });
+    const res = await post('subscribe', { ...sub.toJSON(), wants });
     if (res.ok) {
-      const reply: unknown = await res.json().catch(() => null);
-      // A Worker from before it answered with what it kept takes everything or nothing.
-      const kept = isRecord(reply) && Array.isArray(reply.teams) ? readWants(reply)! : wants;
+      const kept = readWants(await res.json().catch(() => null)) ?? wants;
       pushStore.set((prev) => {
         // The browser can swap its address without the service worker managing to pass it on.
         const drop = [...prev.drop, ...(prev.sent ? [prev.sent.endpoint] : [])].filter((e) => e !== endpoint);
@@ -303,6 +348,7 @@ export async function setPush(
   on: boolean,
   follows: Follows,
   prefs: FollowAlerts,
+  automations: Automation[],
   ask: () => Promise<SystemPermission>
 ): Promise<void> {
   if (status.busy) return;
@@ -310,7 +356,7 @@ export async function setPush(
   try {
     if (on && (await ask()) !== 'granted') return;
     pushStore.set((prev) => ({ ...prev, on }));
-    await syncPush(pushWants(on, follows, prefs));
+    await syncPush(pushWants(on, follows, prefs, automations));
     // PushSync may have queued newer turns, which replace this one.
     let last;
     do await (last = queue);

@@ -500,7 +500,7 @@ Scope `MATCH` (2026-10-27, "Live match"): matches by id, picked from `isLiveNow`
 (`LiveMatchPicker`, each card toggles), stored name "Home vs Away". Match start doesn't apply to it, so the creator
 disables that moment under `MATCH` instead of hiding the tab and saves only the moments that fit.
 Rules are evaluated by `components/automations/AutomationEngine.tsx` against
-consecutive live snapshots (match start, wicket, tight chase, stoppage, result from the list;
+consecutive live snapshots (match start, wicket, team 50/100, tight chase, stoppage, result from the list;
 sixes/fours/50/100 from ball feeds). Nothing fires on the first snapshot; a shared ledger dedupes
 across tabs, keyed per event (`event:<firing key>`), so overlapping rules send one notification.
 Feed watchers also read `feed:<key>` socket frames. Delivered to the notification center and,
@@ -509,17 +509,19 @@ Following is an alert of its own (2026-10-23, user ask): `lib/followAlerts.ts` t
 into rules the engine runs beside the stored ones — a `FOLLOWED` rule (followed teams and series)
 with the chosen moments, and a `PLAYER` 50/100 rule per followed player. They are built per render,
 never stored, ids start `follow:` (no `recordFire`), and deliver to the browser too. Settings
-(`pc.followAlerts`: on/off plus the moments switched off — Match start, Wickets, 50s and 100s, Close
-chase, Results) live in `components/follow/FollowAlertsPanel` on My Cricket and Alerts. The first Follow click asks for browser
+(`pc.followAlerts`: on/off plus the moments switched off — Match start, Wickets, 50s and 100s, Team 50 / 100,
+Close chase, Results) live in `components/follow/FollowAlertsPanel` on My Cricket and Alerts. The first Follow click asks for browser
 permission (`askOnFollow`, the click is the gesture).
 
 **Push (2026-12-28): alerts with the site closed.** "Alerts when closed" (`components/follow/PushSwitch`, in the
 Notifications panel) is off until the reader turns it on. `lib/push.ts` then subscribes the browser and posts its
-address, followed teams and series, and the wanted moments (match start, wickets, results only: 50s, close chases,
-players and the reader's own alerts need a ball feed and stay tab-open). `PushSync` (root layout) re-posts when follows
-change and once a day; muting, unfollowing everything or switching off deletes it on the Worker. `pc.push` holds the
+address and `wants`: moments by key (`*` any match, `t:`/`s:`/`m:` a team, series or match, `p:` a player), built from
+the follow rules and every enabled alert with browser notifications on. Only match start, wicket, result, team 50/100
+and batters' 50/100 go to the Worker; sixes, fours, close chases and stoppages stay tab-open. `PushSync` (root layout)
+re-posts when follows or alerts change and once a day; nothing left to send, or switching off, deletes it on the Worker. `pc.push` holds the
 switch, what was asked of the Worker and what it kept (it applies the rules, the browser only stores its answer), and addresses it hasn't confirmed deleting; whatever failed is retried. The Worker side is worker/README › Push alerts. Event keys are the engine's
-own, used as notification tags, and `pushSends` stops an open tab raising what the Worker has accepted to send.
+own (team marks `team:<match>:<team>:<innings>:<50|100>` on both sides; a batter's is the Worker's own), used as
+notification tags, and `pushSends` stops an open tab raising what the Worker has accepted to send.
 A sign-up needs the service worker, which on a first visit installs only after the whole app is saved: `workerReady`
 waits up to 2 minutes while that is under way, and 10 s when nothing is.
 `frontend/worker/index.ts` is compiled into the service worker by next-pwa (none under `next dev`); it shows the

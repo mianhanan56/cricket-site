@@ -1,10 +1,11 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index';
-import { detect, wording, type ListMatch, type Seen } from '../src/push/detect';
+import { detect, detectBatters, wording, type Seen } from '../src/push/detect';
+import type { RawMatch as ListMatch } from '../src/matches/decode';
 import { encrypt, fromBase64Url, parseVapid, toBase64Url, Vapid } from '../src/push/encrypt';
-import { CHANGES_PER_ADDRESS, CHANGES_PER_BROWSER, CHANGES_PER_DAY, JOINS_PER_ADDRESS, MAX_SUBSCRIBERS, pace, PushHub, SENDS_PER_RUN } from '../src/push/hub';
-import { accepted, MAX_FOLLOWS, readEndpoint, readSignUp, type SignUp } from '../src/push/rules';
+import { CARDS_PER_LOOK, CHANGES_PER_ADDRESS, CHANGES_PER_BROWSER, CHANGES_PER_DAY, JOINS_PER_ADDRESS, MAX_SUBSCRIBERS, pace, PushHub, SENDS_PER_RUN } from '../src/push/hub';
+import { accepted, MAX_WANTS, readEndpoint, readSignUp, type SignUp } from '../src/push/rules';
 import { Sql } from './stubs/sql';
 
 const NOW = Date.UTC(2026, 11, 28, 10);
@@ -72,7 +73,15 @@ test('a missing or malformed key pair reads as none', async () => {
 
 const KEYS = { p256dh: RFC.p256dh, auth: RFC.auth };
 const endpoint = (n: number | string = 1) => `https://fcm.googleapis.com/fcm/send/${n}`;
-const signUp = (over: object = {}) => ({ endpoint: endpoint(), keys: KEYS, teams: ['T1'], series: [], moments: ['start', 'wicket', 'result'], ...over });
+const MOMENTS = ['start', 'wicket', 'result'];
+/** As the site asks: the same moments for each team and series, unless `wants` is given whole. */
+const signUp = ({ teams = ['T1'], series = [] as string[], moments = MOMENTS, ...over }: { teams?: string[]; series?: string[]; moments?: string[]; [k: string]: unknown } = {}) => ({
+  endpoint: endpoint(),
+  keys: KEYS,
+  wants: Object.fromEntries([...teams.map((t) => [`t:${t}`, moments]), ...series.map((x) => [`s:${x}`, moments])]),
+  ...over,
+});
+const stored = (wants: Record<string, number>) => JSON.stringify(wants);
 
 test("only the browsers' own push services are taken as an address", () => {
   for (const ok of [endpoint(), 'https://updates.push.services.mozilla.com/wpush/v2/a', 'https://web.push.apple.com/a', 'https://wns2-by3p.notify.windows.com/w/?token=a']) {
@@ -88,23 +97,25 @@ test("only the browsers' own push services are taken as an address", () => {
   assert.equal(readEndpoint('https://db5p.notify.windows.com/w/?token=a%2fb%3d'), 'https://db5p.notify.windows.com/w/?token=a%2Fb%3D');
 });
 
-test('a sign-up needs real keys, something followed and a moment we send', () => {
-  assert.deepEqual(readSignUp(signUp({ teams: ['Z', 'A', 'A'], series: ['B'], moments: ['wicket', 'constructor', 'chase'] })), {
-    endpoint: endpoint(), ...KEYS, follows: ['s:B', 't:A', 't:Z'], moments: 2,
+test('a sign-up needs real keys and wants the moments we send, where it says', () => {
+  const wants = { 't:Z': ['wicket', 'constructor', 'chase'], '*': ['result'], 'm:M1': ['team'], 's:B': ['fifty', 'hundred'], 'p:P1': ['wicket', 'hundred'] };
+  assert.deepEqual(readSignUp(signUp({ wants })), {
+    endpoint: endpoint(), ...KEYS, wants: { '*': 4, 'm:M1': 8, 'p:P1': 32, 's:B': 48, 't:Z': 2 },
   });
+  assert.deepEqual((readSignUp(signUp({ wants: {} })) as SignUp).wants, {}, 'nothing wanted is a sign-up that ends');
   for (const bad of [
-    null, 'x', {}, signUp({ teams: [] }), signUp({ teams: 'T1' }), signUp({ moments: [] }),
-    signUp({ moments: undefined }), signUp({ keys: { ...KEYS, auth: 'short' } }), signUp({ keys: undefined }), signUp({ endpoint: 'https://evil.test/' }),
+    null, 'x', {}, signUp({ wants: undefined }), signUp({ wants: ['t:T1'] }),
+    signUp({ keys: { ...KEYS, auth: 'short' } }), signUp({ keys: undefined }), signUp({ endpoint: 'https://evil.test/' }),
   ]) assert.equal(readSignUp(bad), null, JSON.stringify(bad)?.slice(0, 80));
 });
 
 test('a sign-up asking for too much keeps what is allowed, and is told what that is', () => {
-  const kept = readSignUp(signUp({ teams: ['T1', "A' OR 1", 7, null, 'x'.repeat(13)], series: ['S1', '../x'], moments: ['result', 'chase', 'start'] })) as SignUp;
-  assert.deepEqual(accepted(kept), { teams: ['T1'], series: ['S1'], moments: ['start', 'result'] });
+  const wants = { 't:T1': ['result', 'chase', 'start'], "t:A' OR 1": ['start'], 'x:T2': ['start'], 't:': ['start'], [`t:${'x'.repeat(13)}`]: ['start'], 's:S1': 'start', 'p:P1': ['start'], '$': ['start'] };
+  assert.deepEqual(accepted(readSignUp(signUp({ wants })) as SignUp), { 't:T1': ['start', 'result'] });
 
-  const many = readSignUp(signUp({ teams: Array.from({ length: 58 }, (_, i) => `T${i}`), series: ['S1', 'S1', 'S2', 'S3'] })) as SignUp;
-  assert.equal(many.follows.length, MAX_FOLLOWS);
-  assert.deepEqual(accepted(many).series, ['S1', 'S2']);
+  const many = readSignUp(signUp({ teams: Array.from({ length: MAX_WANTS + 5 }, (_, i) => `T${i}`) })) as SignUp;
+  assert.equal(Object.keys(many.wants).length, MAX_WANTS);
+  assert.ok(!('t:T100' in many.wants), 'the first asked for are kept');
 });
 
 // ---------------------------------------------------------------- What counts as news
@@ -117,7 +128,7 @@ const learn = (m: ListMatch) => detect('M1', m, null, NOW, 0).seen;
 const keys = (m: ListMatch, was: Seen | null, gap = 30 * SECOND) => detect('M1', m, was, NOW, gap).events.map((e) => e.key);
 
 test('a match met for the first time is learned, not announced', () => {
-  assert.deepEqual(detect('M1', odi({ firstInningsScore: '90/4(18.2' }), null, NOW, 0), { seen: { status: 'LIVE', wickets: [4, null, null, null] }, events: [] });
+  assert.deepEqual(detect('M1', odi({ firstInningsScore: '90/4(18.2' }), null, NOW, 0), { seen: { status: 'LIVE', wickets: [4, null, null, null], marks: [50, null, null, null] }, events: [] });
 });
 
 test('a start, a wicket and a result are each announced once', () => {
@@ -167,9 +178,49 @@ test('the chase after a follow-on is the first side’s, and none of its wickets
     got.push(...found.events.map((e) => `${e.key} ${wording(e, m, NAMES).title}`));
     seen = found.seen;
   }
-  assert.deepEqual(got, ['wkt:M1:T2:2:10 Wicket: AUS 335/10', 'wkt:M1:T1:2:1 Wicket: IND 20/1', 'wkt:M1:T1:2:2 Wicket: IND 50/2']);
+  assert.deepEqual(got, ['wkt:M1:T2:2:10 Wicket: AUS 335/10', 'wkt:M1:T1:2:1 Wicket: IND 20/1', 'wkt:M1:T1:2:2 Wicket: IND 50/2', 'team:M1:T1:2:50 IND reach 50']);
   const over = at(5, '335/10(116.2', '86/3(16.5', { packedState: 10, statusText: 'IND won by 7 wickets' });
   assert.equal(wording({ moment: 'result', key: 'r' }, over, NAMES).body, 'IND 456 & 86/3 · AUS 206 & 335');
+});
+
+test('a team’s 50 and 100 are announced once each, the higher when both pass at once', () => {
+  let seen = learn(odi({ firstInningsScore: '40/1(8.0' }));
+  const got: string[] = [];
+  for (const score of ['52/1(10.0', '48/1(10.1', '55/1(10.3', '99/2(18.0', '101/2(18.2']) {
+    const found = detect('M1', odi({ firstInningsScore: score }), seen, NOW, 30 * SECOND);
+    got.push(...found.events.map((e) => `${e.key} ${wording(e, odi({ firstInningsScore: score }), NAMES).title}`));
+    seen = found.seen;
+  }
+  assert.deepEqual(got, ['team:M1:T1:1:50 IND reach 50', 'wkt:M1:T1:1:2 Wicket: IND 99/2', 'team:M1:T1:1:100 IND reach 100']);
+  assert.deepEqual(keys(odi({ firstInningsScore: '120/3(20' }), learn(odi({ firstInningsScore: '45/1(8' }))), ['wkt:M1:T1:1:3', 'team:M1:T1:1:100']);
+  const [event] = detect('M1', odi({ firstInningsScore: '52/1(10.0' }), learn(odi({ firstInningsScore: '49/1(9.5' })), NOW, 30 * SECOND).events;
+  assert.deepEqual(wording(event, odi({ firstInningsScore: '52/1(10.0' }), NAMES), { title: 'IND reach 50', body: '52/1 in 10 ov · IND vs AUS' });
+});
+
+test('a team mark is not announced for an innings that appears half played, or a match learned before marks were kept', () => {
+  const first = odi({ firstInningsScore: '250/10(50.0', secondInningsScore: '0/0(0.0', currentInnings: 2 });
+  assert.deepEqual(keys({ ...first, secondInningsScore: '60/0(9.0' }, learn(first)), ['team:M1:T2:1:50'], 'a new innings at no wickets down is just going well');
+  assert.deepEqual(keys({ ...first, secondInningsScore: '60/3(9.0' }, learn(first)), []);
+  const old: Seen = { status: 'LIVE', wickets: [1, null, null, null] };
+  const found = detect('M1', odi({ firstInningsScore: '55/1(10.0' }), old, NOW, 30 * SECOND);
+  assert.deepEqual([found.events, found.seen.marks], [[], [50, null, null, null]]);
+});
+
+test('a batter’s 50 and 100 come from the scorecard: the first read learns, then each mark once', () => {
+  const card = (...lines: string[][]) => lines.map((batting) => ({ batting }));
+  const live = learn(odi());
+  const first = detectBatters('M1', card(['^P1.48.40.5.1', 'P2.61.50.6.0.0.0.c.B1.F1/40.2-88.1', 'P3']), live, 30 * SECOND);
+  assert.deepEqual([first.events, first.seen.batters], [[], { '0:P2': 50 }]);
+
+  const next = detectBatters('M1', card(['P1.52.44.5.1/35-80', 'P2.61.50.6.0.0.0.c.B1.F1', 'P3.3.4']), first.seen, 30 * SECOND);
+  assert.deepEqual(next.events.map((e) => [e.key, e.moment, e.batter]), [['ms:M1:P1:0:50', 'fifty', { key: 'P1', runs: 52, balls: 44 }]]);
+  assert.deepEqual(detectBatters('M1', card(['P1.49.45']), next.seen, 30 * SECOND).events, [], 'a corrected card repeats nothing');
+
+  const both = detectBatters('M1', card(['P1.101.80'], ['P1.55.40']), next.seen, 30 * SECOND);
+  assert.deepEqual(both.events.map((e) => e.key), ['ms:M1:P1:0:100', 'ms:M1:P1:1:50'], 'each innings has its own');
+  assert.deepEqual(wording(both.events[0], odi(), NAMES, 'V Kohli'), { title: 'V Kohli reaches 100', body: '101 (80) · IND vs AUS' });
+  assert.deepEqual(detectBatters('M1', card(['P9.70.40']), next.seen, 11 * MINUTE).events, [], 'after a long gap it is history');
+  for (const odd of [null, 'x', [null, { batting: 'P1.60' }, { batting: [7, '', '.60'] }]]) assert.deepEqual(detectBatters('M1', odd, next.seen, 30 * SECOND).events, []);
 });
 
 test('after an outage, old wickets are learned quietly but a result is still news', () => {
@@ -222,6 +273,8 @@ let retryAfter: string | null;
 let upstreamCalls: string[];
 let upstreamDown: boolean;
 let mappingDown: boolean;
+let card: unknown;
+let cardDown: boolean;
 
 Object.assign(globalThis, {
   fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -233,9 +286,14 @@ Object.assign(globalThis, {
     }
     upstreamCalls.push(url);
     if (upstreamDown) return new Response('no', { status: 500 });
+    if (url.includes('getSC4')) return cardDown ? new Response('no', { status: 500 }) : Response.json(card);
     if (!url.includes('/mapping')) return Response.json(list);
     if (mappingDown) return new Response('no', { status: 500 });
-    return Response.json({ t: [{ f_key: 'T1', n: 'India', sn: 'IND' }, { f_key: 'T2', n: 'Australia', sn: 'AUS' }], s: [{ f_key: 'S1', n: 'Trophy' }] });
+    return Response.json({
+      t: [{ f_key: 'T1', n: 'India', sn: 'IND' }, { f_key: 'T2', n: 'Australia', sn: 'AUS' }, { f_key: 'T8', n: 'Eights', sn: 'EIG' }, { f_key: 'T9', n: 'Nines', sn: 'NIN' }],
+      s: [{ f_key: 'S1', n: 'Trophy' }, { f_key: 'S9', n: 'Cup' }],
+      p: [{ f_key: 'P1', n: 'V Kohli' }],
+    });
   },
 });
 
@@ -290,6 +348,8 @@ beforeEach(() => {
   retryAfter = null;
   upstreamDown = false;
   mappingDown = false;
+  card = [{ b: ['P1.40.30', 'P2.10.12'] }];
+  cardDown = false;
 });
 
 test('signing up sends a first alert, and a wicket reaches only those who follow the match', async (t) => {
@@ -337,7 +397,7 @@ test('the same settings again cost nothing, new ones replace the old, and leavin
   assert.equal(sent.length, 1);
   assert.equal(h.subs().length, 1);
   await h.post('/subscribe', signUp({ teams: ['T2'], series: ['S4'] }));
-  assert.deepEqual(h.subs().map((s) => s.follows), ['["s:S4","t:T2"]']);
+  assert.deepEqual(h.subs().map((s) => s.wants), [stored({ 's:S4': 7, 't:T2': 7 })]);
   assert.equal(await h.post('/unsubscribe', { endpoint: endpoint() }), 204);
   assert.equal(h.subs().length, 0);
   assert.equal(await h.post('/unsubscribe', { endpoint: endpoint() }), 204, 'twice is fine');
@@ -361,7 +421,7 @@ test('sign-ups stop at the ceiling, and those already in can still change theirs
   const h = await hub();
   await h.post('/subscribe', signUp());
   for (let i = 2; i <= MAX_SUBSCRIBERS; i++) {
-    h.sql.exec('INSERT INTO subs (endpoint, p256dh, auth, moments, follows, at) VALUES (?, ?, ?, 7, ?, ?)', endpoint(i), KEYS.p256dh, KEYS.auth, '[]', NOW);
+    h.sql.exec('INSERT INTO subs (endpoint, p256dh, auth, wants, at) VALUES (?, ?, ?, ?, ?)', endpoint(i), KEYS.p256dh, KEYS.auth, '{}', NOW);
   }
   assert.equal(await h.post('/subscribe', signUp({ endpoint: endpoint('late') })), 409);
   assert.equal(await h.post('/subscribe', signUp({ teams: ['T2'] })), 200);
@@ -372,7 +432,7 @@ test('a big audience goes out in batches the free plan allows, nobody twice, nob
   const h = await hub();
   await h.post('/subscribe', signUp());
   for (let i = 2; i <= 95; i++) {
-    h.sql.exec('INSERT INTO subs (endpoint, p256dh, auth, moments, follows, at) VALUES (?, ?, ?, 7, ?, ?)', endpoint(i), KEYS.p256dh, KEYS.auth, '["t:T1"]', NOW);
+    h.sql.exec('INSERT INTO subs (endpoint, p256dh, auth, wants, at) VALUES (?, ?, ?, ?, ?)', endpoint(i), KEYS.p256dh, KEYS.auth, stored({ 't:T1': 7 }), NOW);
   }
   await h.run();
   sent = [];
@@ -634,7 +694,7 @@ test('a sign-up left with nothing that can be followed ends the one before it', 
   assert.equal(await h.post('/subscribe', signUp({ teams: [''] })), 200);
   assert.deepEqual([h.subs().length, sent.length], [0, 0], 'nothing stored, no first alert');
   await h.post('/subscribe', signUp());
-  assert.equal(await h.post('/subscribe', signUp({ teams: ['', 'a-b'] })), 200);
+  assert.equal(await h.post('/subscribe', signUp({ teams: ['', 'a-b'], moments: ['six'] })), 200);
   assert.equal(h.subs().length, 0);
 });
 
@@ -704,8 +764,169 @@ test('a browser that swaps its address keeps what it follows', async (t) => {
   const h = await hub();
   await h.post('/subscribe', signUp());
   assert.equal(await h.post('/subscribe', { endpoint: endpoint(9), keys: KEYS, replaces: endpoint(1) }), 204);
-  assert.deepEqual(h.subs().map((s) => [s.endpoint, s.follows]), [[endpoint(9), '["t:T1"]']]);
+  assert.deepEqual(h.subs().map((s) => [s.endpoint, s.wants]), [[endpoint(9), stored({ 't:T1': 7 })]]);
   assert.equal(await h.post('/subscribe', { endpoint: endpoint(8), keys: KEYS, replaces: endpoint(1) }), 404);
+});
+
+test('any match, one match, or one player: each alert reaches only those who want it there', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  list.M2 = raw({ b: 'T8', c: 'T9', q: 'S9', j: '40/4(8.0' });
+  await h.post('/subscribe', signUp({ wants: { '*': ['result'] } }));
+  await h.post('/subscribe', signUp({ endpoint: endpoint(2), wants: { 'm:M2': ['wicket', 'team'] } }));
+  await h.post('/subscribe', signUp({ endpoint: endpoint(3), wants: { 'p:P1': ['fifty'] } }));
+  await h.post('/subscribe', signUp({ endpoint: endpoint(4), wants: { 't:T1': ['hundred', 'wicket'] } }));
+  await h.run();
+  assert.equal(upstreamCalls.filter((u) => u.includes('getSC4')).length, 2, 'a player can be in either match: both cards are learned');
+  sent = [];
+  upstreamCalls = [];
+
+  pass(30 * SECOND);
+  h.sleep();
+  list.M2 = raw({ b: 'T8', c: 'T9', q: 'S9', j: '52/5(9.0' });
+  card = [{ b: ['P1.51.40', 'P2.10.12'] }];
+  await h.run();
+  assert.deepEqual(sent.map((s) => [s.url, s.headers.Topic, s.headers.TTL]).sort(), [
+    [endpoint(2), 'team-M2', '1800'], [endpoint(2), 'wicket-M2', '600'], [endpoint(3), 'fifty-M2-P1', '1800'],
+  ]);
+  assert.deepEqual(h.queued.map((q) => q.title).sort(), ['EIG reach 50', 'V Kohli reaches 50', 'Wicket: EIG 52/5']);
+  assert.equal(upstreamCalls.filter((u) => u.includes('getSC4')).length, 1, 'only the card whose totals moved is read again');
+
+  sent = [];
+  pass(30 * SECOND);
+  list.M1 = raw({ n: 9, res: 'IND won by 20 runs' });
+  await h.run();
+  assert.deepEqual(sent.map((s) => s.url), [endpoint(1)]);
+});
+
+test('scorecards are read a few a look, those waiting longest first, and wait for their batters’ names', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  list = Object.fromEntries(Array.from({ length: CARDS_PER_LOOK + 2 }, (_, i) => [`M${i}`, raw({ q: `S${i}` })]));
+  await h.post('/subscribe', signUp({ wants: { '*': ['fifty'] } }));
+  await h.run();
+  const reads = () => upstreamCalls.filter((u) => u.includes('getSC4')).map((u) => new URL(u).searchParams.toString());
+  assert.equal(reads().length, CARDS_PER_LOOK);
+  const first = reads();
+  upstreamCalls = [];
+  pass(30 * SECOND);
+  await h.run();
+  assert.equal(reads().length, 2, 'the two left over, and nothing whose totals stayed put');
+  assert.ok(reads().every((r) => !first.includes(r)));
+
+  upstreamCalls = [];
+  sent = [];
+  mappingDown = true;
+  list.M0 = raw({ q: 'S0', j: '95/4(19.0' });
+  card = [{ b: ['P1.55.40'] }];
+  pass(30 * SECOND);
+  await h.run();
+  assert.equal(sent.length, 0);
+  mappingDown = false;
+  pass(30 * SECOND);
+  await h.run();
+  assert.deepEqual(h.queued.map((q) => q.title), ['V Kohli reaches 50'], 'read again once the name is known');
+});
+
+test('a hundred with the winning runs is still sent, and a batter with no name goes unnamed', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp({ wants: { 'p:P1': ['hundred'], 'p:P7': ['fifty'] } }));
+  await h.run();
+  pass(30 * SECOND);
+  list.M1 = raw({ n: 9, res: 'IND won by 6 wickets', j: '99/4(19.0' });
+  card = [{ d: '99/4(114', b: ['P1.101.70', 'P7.52.30'] }];
+  await h.run();
+  assert.deepEqual(h.queued.map((q) => q.title).sort(), ['A fifty in IND vs AUS', 'V Kohli reaches 100']);
+});
+
+test('a card that is behind at the finish is read again until it catches up', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp({ wants: { 'p:P1': ['hundred'] } }));
+  await h.run();
+  pass(30 * SECOND);
+  list.M1 = raw({ n: 9, res: 'IND won by 6 wickets', j: '99/4(19.0' });
+  card = [{ d: '95/4(112', b: ['P1.97.68'] }];
+  await h.run();
+  assert.equal(h.queued.length, 0);
+  pass(30 * SECOND);
+  card = [{ d: '99/4(114', b: ['P1.101.70'] }];
+  await h.run();
+  assert.deepEqual(h.queued.map((q) => q.title), ['V Kohli reaches 100']);
+  upstreamCalls = [];
+  pass(30 * SECOND);
+  await h.run();
+  assert.equal(upstreamCalls.filter((u) => u.includes('getSC4')).length, 0, 'caught up: read no more');
+});
+
+test('milestones passed while scorecards were failing are learned, not sent', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp({ wants: { 'p:P1': ['fifty'] } }));
+  await h.run();
+  cardDown = true;
+  for (let i = 0; i < 30; i++) {
+    pass(30 * SECOND);
+    list.M1 = raw({ j: `${100 + i}/4(20.0` });
+    await h.run();
+  }
+  cardDown = false;
+  card = [{ b: ['P1.60.40'] }];
+  pass(30 * SECOND);
+  list.M1 = raw({ j: '140/4(25.0' });
+  await h.run();
+  assert.equal(h.queued.length, 0);
+});
+
+test('a scorecard that keeps failing, or lags the list, is asked for again without holding up the rest', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  list = Object.fromEntries(Array.from({ length: CARDS_PER_LOOK + 1 }, (_, i) => [`M${i}`, raw({ q: `S${i}` })]));
+  await h.post('/subscribe', signUp({ wants: { '*': ['fifty'] } }));
+  const read = () => upstreamCalls.filter((u) => u.includes('getSC4')).map((u) => new URL(u).searchParams.get('key'));
+  upstreamDown = true;
+  await h.run();
+  upstreamDown = false;
+  pass(10 * MINUTE);
+  upstreamCalls = [];
+  await h.run();
+  assert.equal(read().length, CARDS_PER_LOOK, 'the list failed: nothing was read');
+
+  upstreamCalls = [];
+  pass(30 * SECOND);
+  await h.run();
+  assert.deepEqual(read(), [`M${CARDS_PER_LOOK}`], 'the one left over, not those already read');
+
+  card = [{ d: '80/4(100', b: ['P1.40.30'] }];
+  list.M0 = raw({ q: 'S0', j: '95/4(19.0' });
+  for (let i = 0; i < 2; i++) {
+    upstreamCalls = [];
+    pass(30 * SECOND);
+    await h.run();
+    assert.deepEqual(read(), ['M0'], `a card behind the list is read again (${i})`);
+  }
+});
+
+test('a key no sign-up could hold never reaches the audience query', async (t) => {
+  const { pass } = clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp({ wants: { '*': ['wicket'] } }));
+  list.M1 = raw({ q: 'S"1' });
+  await h.run();
+  pass(30 * SECOND);
+  list.M1 = raw({ q: 'S"1', j: '95/5(19.3' });
+  await h.run();
+  assert.equal(sent.length, 2, 'the first alert and the wicket');
+});
+
+test('sign-ups stored before wants are read as what they followed', async () => {
+  VAPID ??= (await newKey()).text;
+  const sql = new Sql();
+  sql.exec(`CREATE TABLE subs (id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT UNIQUE, p256dh TEXT, auth TEXT, moments INTEGER, follows TEXT, at INTEGER, failures INTEGER DEFAULT 0, day INTEGER DEFAULT 0, changes INTEGER DEFAULT 0)`);
+  sql.exec('INSERT INTO subs (endpoint, p256dh, auth, moments, follows, at) VALUES (?, ?, ?, ?, ?, ?)', endpoint(), KEYS.p256dh, KEYS.auth, 6, '["s:S1","t:T1"]', NOW);
+  new PushHub({ storage: { sql, getAlarm: async () => null, setAlarm: async () => {} } } as never, { VAPID_KEY: VAPID });
+  assert.deepEqual(sql.exec('SELECT wants FROM subs').toArray(), [{ wants: stored({ 's:S1': 6, 't:T1': 6 }) }]);
 });
 
 // ---------------------------------------------------------------- The routes

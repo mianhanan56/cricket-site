@@ -19,6 +19,7 @@ export type TriggerKind =
   | 'FOUR'
   | 'FIFTY'
   | 'HUNDRED'
+  | 'TEAM_MILESTONE'
   | 'CLOSE_CHASE'
   | 'STOPPAGE'
   | 'RESULT'
@@ -80,6 +81,7 @@ export const TRIGGERS: TriggerSpec[] = [
   { kind: 'FOUR', label: 'Four', short: 'Four', phrase: 'a four is hit', feed: true, scopes: MATCH_SCOPES, notification: 'moment', available: true },
   { kind: 'FIFTY', label: 'Player scores 50', short: 'Fifty', phrase: 'a batter reaches 50', feed: true, scopes: [...MATCH_SCOPES, 'PLAYER'], notification: 'moment', available: true },
   { kind: 'HUNDRED', label: 'Player scores 100', short: 'Century', phrase: 'a batter reaches 100', feed: true, scopes: [...MATCH_SCOPES, 'PLAYER'], notification: 'moment', available: true },
+  { kind: 'TEAM_MILESTONE', label: 'Team 50 / 100', short: 'Team 50/100', phrase: 'a team reaches 50 or 100', feed: false, scopes: MATCH_SCOPES, notification: 'moment', available: true },
   { kind: 'CLOSE_CHASE', label: 'Close chase', short: 'Close chase', phrase: 'the required rate passes the current rate', feed: false, scopes: MATCH_SCOPES, notification: 'alert', available: true },
   { kind: 'STOPPAGE', label: 'Play stops', short: 'Play stops', phrase: 'play stops for rain, bad light or a break', feed: false, scopes: MATCH_SCOPES, notification: 'alert', available: true },
   { kind: 'RESULT', label: 'Match finishes', short: 'Result', phrase: 'a match finishes', feed: false, scopes: MATCH_SCOPES, notification: 'result', available: true },
@@ -314,6 +316,9 @@ export function stoppedAt(announced: string[]): StoppedAt {
   return out;
 }
 
+// The higher first: passing both between two looks is one alert. Keys match the Worker's (worker/src/push/detect.ts).
+const TEAM_MARKS = [100, 50];
+
 /** Events visible from two consecutive match-list snapshots. */
 export function listFirings(prev: Match[], next: Match[], stopped: StoppedAt = new Map()): Firing[] {
   const before = new Map(prev.map((m) => [m.id, m]));
@@ -345,6 +350,18 @@ export function listFirings(prev: Match[], next: Match[], stopped: StoppedAt = n
           href,
           title: `Wicket — ${now.teamShortName} ${now.runs}/${now.wickets}`,
           body: `${fixture(m)} · ${now.overs} ov`,
+        });
+      }
+
+      const mark = now && then ? TEAM_MARKS.find((n) => then.runs < n && now.runs >= n) : undefined;
+      if (now && mark) {
+        out.push({
+          key: `team:${m.id}:${now.teamId}:${now.inningsNumber}:${mark}`,
+          trigger: 'TEAM_MILESTONE',
+          matchId: m.id,
+          href,
+          title: `${now.teamShortName} reach ${mark}`,
+          body: `${now.runs}/${now.wickets} in ${now.overs} ov · ${fixture(m)}`,
         });
       }
 

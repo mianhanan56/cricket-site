@@ -127,7 +127,7 @@ function Runner({ rules, background }: { rules: Automation[]; background: boolea
       eventKey: firing.key,
       system:
         matched.some((rule) => rule.action.system) &&
-        !pushSends(pushStore.get(), firing.trigger, m),
+        !pushSends(pushStore.get(), firing, m),
     });
   };
 

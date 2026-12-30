@@ -4,12 +4,13 @@ import type { Automation, TriggerKind } from './automations';
 import { followCount, type Follows } from './follows';
 import { createPersisted, isRecord } from './persisted';
 
-export type FollowMoment = 'start' | 'wicket' | 'milestone' | 'chase' | 'result';
+export type FollowMoment = 'start' | 'wicket' | 'milestone' | 'team' | 'chase' | 'result';
 
 export const FOLLOW_MOMENTS: ReadonlyArray<{ key: FollowMoment; label: string; triggers: TriggerKind[] }> = [
   { key: 'start', label: 'Match start', triggers: ['MATCH_START'] },
   { key: 'wicket', label: 'Wickets', triggers: ['WICKET'] },
   { key: 'milestone', label: '50s and 100s', triggers: ['FIFTY', 'HUNDRED'] },
+  { key: 'team', label: 'Team 50 / 100', triggers: ['TEAM_MILESTONE'] },
   { key: 'chase', label: 'Close chase', triggers: ['CLOSE_CHASE'] },
   { key: 'result', label: 'Results', triggers: ['RESULT'] },
 ];

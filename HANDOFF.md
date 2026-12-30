@@ -33,6 +33,8 @@ the data source "the upstream" — never name it (user rule); only `worker/src` 
   until then the averages just don't show.
 - Push alerts (2026-12-28) are built, not deployed: set `VAPID_KEY` once, deploy the Worker (migration `v3`), then the
   site (worker/README › Push alerts). The switch stays hidden until the Worker has the key.
+- Push covers your own alerts too (2026-12-30): sign-ups now send `wants` by key (ARCHITECTURE › Automations), with team
+  and batter 50/100 added. Built, not deployed; the old sign-up format is gone, so the Worker and site go out together.
 - Security pass (2026-12-29) is built, not deployed: `npm install` in `frontend/` first (Next 15.5.31 and patched
   packages), then Worker before site as always.
 - Match list decoded in the Worker (2026-12-29, step 1 of moving match logic to the server) is live, Worker and site.

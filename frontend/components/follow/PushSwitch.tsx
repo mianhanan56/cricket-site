@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useId, useRef } from 'react';
+import { useAutomations } from '@/lib/automations';
 import { useFollowAlerts } from '@/lib/followAlerts';
 import { useFollows } from '@/lib/follows';
-import { setPush, usePush } from '@/lib/push';
+import { pushWants, setPush, usePush } from '@/lib/push';
 import { useNotificationPermission } from '../automations/useNotificationPermission';
 import Icon from '../ui/Icon';
 import styles from './FollowAlertsPanel.module.scss';
@@ -25,6 +26,7 @@ export default function PushSwitch() {
   const { support, on, busy, fault } = usePush();
   const follows = useFollows();
   const prefs = useFollowAlerts();
+  const automations = useAutomations();
   const [permission, requestPermission] = useNotificationPermission();
   const id = useId();
   const active = on && permission === 'granted';
@@ -38,7 +40,7 @@ export default function PushSwitch() {
         <h3 className={styles.pushTitle} id={id}>
           Alerts when closed
         </h3>
-        <p className={styles.sub}>Match start, wickets and results</p>
+        <p className={styles.sub}>Match start, wickets, 50s, 100s and results</p>
       </div>
       <button
         type="button"
@@ -48,8 +50,8 @@ export default function PushSwitch() {
         aria-busy={busy}
         className={styles.switch}
         aria-disabled={busy}
-        disabled={!active && (!prefs.on || permission === 'denied')}
-        onClick={() => void setPush(!active, follows, prefs, requestPermission)}
+        disabled={!active && (permission === 'denied' || !pushWants(true, follows, prefs, automations))}
+        onClick={() => void setPush(!active, follows, prefs, automations, requestPermission)}
       >
         <span className={styles.track} aria-hidden="true" />
         {active ? 'On' : 'Off'}

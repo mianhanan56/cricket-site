@@ -12,7 +12,7 @@ let made: number;
 let held: Map<string, string[]>;
 let reply: (path: string) => number | 'lost' | 'lost-after' | 'offline';
 let posts: string[];
-/** How many teams the Worker keeps, and whether it is one from before it said so. */
+/** How many keys the Worker keeps, and whether its answer can't be read. */
 let room: number;
 let old: boolean;
 let key: string;
@@ -35,17 +35,19 @@ Object.assign(globalThis, {
   fetch: async (url: string, init?: { body: string }) => {
     const path = url.split('/push/')[1];
     if (path === 'key') return Response.json({ key });
-    const body = JSON.parse(init!.body) as { endpoint: string; teams: string[]; series: string[]; moments: string[] };
+    const body = JSON.parse(init!.body) as { endpoint: string; wants?: Record<string, string[]> };
     posts.push(`${path} ${body.endpoint}`);
     const r = reply(path);
     if (r === 'offline') throw new TypeError('network');
-    const kept = (body.teams ?? []).slice(0, room);
+    const wants = Object.fromEntries(Object.entries(body.wants ?? {}).slice(0, room));
+    const kept = teamsOf(wants);
     if (r === 200 || r === 'lost-after') {
       if (path === 'subscribe') held.set(body.endpoint, kept);
       else held.delete(body.endpoint);
     }
     if (r === 'lost' || r === 'lost-after') throw new TypeError('network');
-    return Response.json(r === 200 && path === 'subscribe' && !old ? { teams: kept, series: body.series, moments: body.moments } : {}, { status: r });
+    if (old) return new Response('', { status: r });
+    return Response.json(r === 200 && path === 'subscribe' ? wants : {}, { status: r });
   },
 });
 (window as unknown as { Notification: unknown }).Notification = Notification;
@@ -56,14 +58,15 @@ Object.defineProperty(globalThis, 'navigator', {
 
 Object.assign(globalThis, { document: { visibilityState: 'visible', get readyState() { return loading ? 'interactive' : 'complete'; } } });
 
+const teamsOf = (wants: Record<string, string[]> | undefined) => Object.keys(wants ?? {}).filter((k) => k.startsWith('t:')).map((k) => k.slice(2));
 const follow = (...ids: string[]) => ({ teams: ids.map((id) => ({ id, name: id, shortName: id, logo: null })), players: [], series: [] }) as unknown as Follows;
 const ON = { on: true, off: [] };
 const allow = async () => permission;
 
 describe('signing up for push', async () => {
   const { pushFault, pushStore, pushWants, setPush, syncPush } = await import('../lib/push');
-  const turn = (on: boolean, f = follow('A')) => setPush(on, f, ON, allow);
-  const sync = (f: Follows) => syncPush(pushWants(pushStore.get().on, f, ON));
+  const turn = (on: boolean, f = follow('A')) => setPush(on, f, ON, [], allow);
+  const sync = (f: Follows) => syncPush(pushWants(pushStore.get().on, f, ON, []));
 
   beforeEach(() => {
     permission = 'granted';
@@ -191,7 +194,7 @@ describe('signing up for push', async () => {
     for (const status of [400, 429, 503]) {
       reply = () => status;
       assert.equal(await sync(follow('A', 'B')), false, String(status));
-      assert.deepEqual(pushStore.get().sent?.wants.teams, ['A']);
+      assert.deepEqual(teamsOf(pushStore.get().sent?.wants), ['A']);
       assert.equal(sub?.endpoint, 'e1', 'the working address is kept');
     }
     reply = () => 200;
@@ -202,15 +205,16 @@ describe('signing up for push', async () => {
   it('remembers what the Worker kept, and does not ask again for the rest', async () => {
     room = 1;
     await turn(true, follow('A', 'B'));
-    assert.deepEqual([pushStore.get().sent?.asked.teams, pushStore.get().sent?.wants.teams], [['A', 'B'], ['A']]);
+    assert.deepEqual([teamsOf(pushStore.get().sent?.asked), teamsOf(pushStore.get().sent?.wants)], [['A', 'B'], ['A']]);
     await sync(follow('A', 'B'));
     assert.equal(posts.length, 1);
   });
 
-  it('a Worker that does not say what it kept has kept it all', async () => {
+  it('an answer that cannot be read is taken as all kept', async () => {
     old = true;
     await turn(true, follow('A', 'B'));
-    assert.deepEqual(pushStore.get().sent?.wants, { teams: ['A', 'B'], series: [], moments: ['start', 'wicket', 'result'] });
+    const all = ['start', 'wicket', 'result', 'team', 'fifty', 'hundred'];
+    assert.deepEqual(pushStore.get().sent?.wants, { 't:A': all, 't:B': all });
   });
 
   it('a sign-up stored before the two were told apart is still good', async () => {

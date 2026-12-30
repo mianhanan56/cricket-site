@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { useAutomations } from '@/lib/automations';
 import { useFollows } from '@/lib/follows';
 import { useFollowAlerts } from '@/lib/followAlerts';
 import { pushConcerned, pushStore, pushWants, syncPush } from '@/lib/push';
@@ -11,8 +12,9 @@ const SETTLE_MS = 2_000;
 const RETRY_MS = 60_000;
 const MAX_RETRY_MS = 30 * 60_000;
 
-/** Keeps what the Worker holds in step with the follows, on whatever page they change. */
+/** Keeps what the Worker holds in step with the follows and alerts, on whatever page they change. */
 export default function PushSync() {
+  const automations = useAutomations();
   const follows = useFollows();
   const prefs = useFollowAlerts();
   const { on } = pushStore.use();
@@ -20,7 +22,7 @@ export default function PushSync() {
 
   useEffect(() => {
     if (!permission || !pushConcerned(pushStore.get())) return;
-    const wants = pushWants(on, follows, prefs);
+    const wants = pushWants(on, follows, prefs, automations);
     let timer: ReturnType<typeof setTimeout> | null = null;
     let retry = RETRY_MS;
     let stopped = false;
@@ -47,7 +49,7 @@ export default function PushSync() {
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('online', flush);
     };
-  }, [on, follows, prefs, permission]);
+  }, [on, follows, prefs, automations, permission]);
 
   return null;
 }
