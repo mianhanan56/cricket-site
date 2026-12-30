@@ -7,6 +7,7 @@ import { getApiPlayerVersus, type PlayerVersus, type VersusMatch } from '@/lib/a
 import { meetingsIn, pickedRivalryFormat, recordTitle, rivalryFormats, scopeOf } from '@/lib/rivalry';
 import { formatSlug } from '@/lib/matchup';
 import { SERVER_ZONE, formatInZone } from '@/lib/datetime';
+import { oversFrom } from '@/lib/overs';
 import Segmented from '../../ui/Segmented';
 import EmptyState from '../../ui/EmptyState';
 import { FormRow, MoreToggle, StatTiles, type Tier } from '../FormCard';
@@ -233,6 +234,7 @@ function Matches({
           const { fig, tier } = figure(m, role);
           // A Test's figure is both innings together.
           const inns = role === 'batter' ? m.innings : m.bowlInnings;
+          const overs = role === 'bowler' && m.bowlBalls > 0 ? `${oversFrom(m.bowlBalls)} ov` : '';
           return (
             <FormRow
               key={m.key}
@@ -241,6 +243,7 @@ function Matches({
               tier={tier}
               title={m.result ?? fixture}
               sub={[fmtDate(m.date), m.format, inns > 1 ? `${inns} innings` : ''].filter(Boolean).join(' · ')}
+              figSub={overs}
             />
           );
         })}

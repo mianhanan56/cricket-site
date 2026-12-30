@@ -168,6 +168,7 @@ export interface VersusMatch {
   runs: number;
   balls: number;
   bowlInnings: number;
+  bowlBalls: number;
   bowlRuns: number;
   wickets: number;
 }
@@ -244,6 +245,7 @@ export async function getApiPlayerVersus(
         runs: count(m.runs),
         balls: count(m.balls),
         bowlInnings: count(m.bowlInnings),
+        bowlBalls: count(m.bowlBalls),
         bowlRuns: count(m.bowlRuns),
         wickets: count(m.wickets),
       },

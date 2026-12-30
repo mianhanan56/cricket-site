@@ -133,6 +133,7 @@ export function FormRow({
   tier,
   title,
   sub,
+  figSub,
   aside,
 }: {
   href: string | null;
@@ -140,11 +141,21 @@ export function FormRow({
   tier: Tier;
   title: string;
   sub: string;
+  /** Under the figure, e.g. a bowler's overs. */
+  figSub?: string;
   aside?: ReactNode;
 }) {
+  const figure = <span className={`${styles.fig} ${styles[tier]}`}>{fig}</span>;
   const body = (
     <>
-      <span className={`${styles.fig} ${styles[tier]}`}>{fig}</span>
+      {figSub ? (
+        <span className={styles.figBox}>
+          {figure}
+          <span className={styles.figSub}>{figSub}</span>
+        </span>
+      ) : (
+        figure
+      )}
       <span className={styles.match}>
         <span className={styles.fixture}>{title}</span>
         {sub && <span className={styles.date}>{sub}</span>}

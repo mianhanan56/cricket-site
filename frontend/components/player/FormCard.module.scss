@@ -272,6 +272,18 @@
   color: $text;
 }
 
+.figBox {
+  display: grid;
+  min-width: 0;
+}
+
+.figSub {
+  @include data-num;
+  font-size: $fs-xs;
+  color: $text-3;
+  @include truncate;
+}
+
 .match {
   display: grid;
   min-width: 0;

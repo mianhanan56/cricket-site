@@ -181,6 +181,8 @@ describe('getApiPlayerVersus', () => {
             result: 'Versus Two won by 4 wickets',
             innings: 2,
             runs: 140,
+            bowlInnings: 1,
+            bowlBalls: 27,
           },
         ],
       },
@@ -191,5 +193,6 @@ describe('getApiPlayerVersus', () => {
     assert.equal(v.totals.test?.batting?.runs, 140);
     assert.equal(v.totals.test?.bowling, null);
     assert.deepEqual([v.meetings[0].format, v.meetings[0].runs, v.meetings[0].winnerKey], ['Test', 140, 'PV2']);
+    assert.equal(v.meetings[0].bowlBalls, 27);
   });
 });
