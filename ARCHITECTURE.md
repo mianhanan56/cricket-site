@@ -310,6 +310,15 @@ exchanges them. URL `?bat=&bowl=&format=`; static page, ~10–15s for a pair the
 10 min. Reached only from the nav: Compare in the top
 bar and in the phone dock's More sheet (user, 2026-12-21).
 
+Batters / Bowlers modes (`?mode=batters|bowlers&a=&b=&format=`, rules in `lib/compare.ts`, table in
+`CareerCompare`): two international careers (Test, ODI, T20I; leagues and slices like WC ODI left out)
+from the profiles alone, so no feed reads. The better figure is bold; matches, innings and ducks are
+never compared, and rates only when both have 10 innings / 10 wickets. No `format` opens on the
+format both played most; `all` stacks the formats rather than adding them. Last innings are the
+profile's recent form filtered to the format, practice matches dropped (`getApiPlayerPage`). Switching
+mode carries the batter to Batters, the bowler to Bowlers, and the format; each mode's last pair is
+kept for the visit.
+
 News was removed from the site (user, 2026-11-19): no `/news` pages, nav/footer links, home Top stories, team/player/series news, news alerts or `NewsArticle` JSON-LD. Old `/news` URLs 404. The Worker's `/news/*` routes, the `news` host and the `{param}` path placeholders (only news used them) are gone too.
 
 ## Records

@@ -6,7 +6,16 @@ import type { PlayerProfile } from '@/types';
 import { getApiPlayerProfile, isRejectedRequest, teamLogoUrl } from '@/lib/api';
 import { useQueryTabs } from '@/hooks/useQueryTabs';
 import { useMatchup, type MatchupState } from '@/hooks/useMatchup';
-import { MATCHUP_QUERY_DEFAULTS, formatSlug, readMatchupQuery, summarise, type Meeting } from '@/lib/matchup';
+import { formatSlug, summarise, type Meeting } from '@/lib/matchup';
+import {
+  COMPARE_QUERY_DEFAULTS,
+  careerMode,
+  carriedPair,
+  modeQuery,
+  readCompareQuery,
+  type CompareMode,
+  type Pair,
+} from '@/lib/compare';
 import { SERVER_ZONE, formatInZone } from '@/lib/datetime';
 import { plural } from '@/lib/text';
 import Segmented from '../../ui/Segmented';
@@ -18,6 +27,7 @@ import PlayerPortrait from '../PlayerPortrait';
 import { FormRow, MoreToggle, StatTiles } from '../FormCard';
 import formStyles from '../FormCard.module.scss';
 import PlayerPicker from './PlayerPicker';
+import CareerCompare, { CareerCompareSkeleton } from './CareerCompare';
 import styles from './PlayerCompare.module.scss';
 
 type Slot =
@@ -85,31 +95,59 @@ const formatsOf = (meetings: Array<{ format: string }>) => [...new Set(meetings.
 
 const LIST_OPEN = 8;
 
+const MODES: Array<{ value: CompareMode; label: string }> = [
+  { value: '', label: 'Batter vs bowler' },
+  { value: 'batters', label: 'Batters' },
+  { value: 'bowlers', label: 'Bowlers' },
+];
+
+type SlotKey = 'bat' | 'bowl' | 'a' | 'b';
+
+const keysOf = (mode: CompareMode): [SlotKey, SlotKey] => (mode ? ['a', 'b'] : ['bat', 'bowl']);
+
 export default function PlayerCompare() {
-  const [query, setQuery] = useQueryTabs(MATCHUP_QUERY_DEFAULTS, MATCHUP_QUERY_DEFAULTS, readMatchupQuery);
+  const [query, setQuery] = useQueryTabs(COMPARE_QUERY_DEFAULTS, COMPARE_QUERY_DEFAULTS, readCompareQuery);
   // The URL is read after mount; until then a shared link would flash the empty board.
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
-  const ids = useMemo(() => [query.bat, query.bowl].filter(Boolean), [query.bat, query.bowl]);
+  const mode = careerMode(query.mode);
+  const [k1, k2] = keysOf(query.mode as CompareMode);
+  const first = query[k1];
+  const second = query[k2];
+  const ids = useMemo(() => [first, second].filter(Boolean), [first, second]);
   const [slots, forget] = useProfiles(ids);
   const [attempt, setAttempt] = useState(0);
   const slotOf = (id: string) => (id ? (slots.find((s) => s.id === id) ?? null) : null);
-  const batter = slotOf(query.bat);
-  const bowler = slotOf(query.bowl);
+  const one = slotOf(first);
+  const two = slotOf(second);
 
   const faceoffRef = useRef<HTMLElement>(null);
-  const batInput = useRef<HTMLInputElement>(null);
-  const bowlInput = useRef<HTMLInputElement>(null);
+  const firstInput = useRef<HTMLInputElement>(null);
+  const secondInput = useRef<HTMLInputElement>(null);
+  // Each mode's last pair, so going back to a mode finds its players where they were left.
+  const held = useRef<Partial<Record<CompareMode, Pair>>>({});
 
   // A player who doesn't exist has no matches to read.
-  const ready = batter && bowler && batter.state !== 'missing' && bowler.state !== 'missing';
-  const matchup = useMatchup(ready ? query.bat : null, ready ? query.bowl : null, attempt);
+  const ready = one && two && one.state !== 'missing' && two.state !== 'missing';
+  const matchup = useMatchup(ready && !mode ? first : null, ready && !mode ? second : null, attempt);
 
-  const pick = (role: 'bat' | 'bowl', id: string) => {
-    setQuery({ [role]: id, format: '' });
+  const switchMode = (next: CompareMode) => {
+    const from = query.mode as CompareMode;
+    if (next === from) return;
+    held.current[from] = [first, second];
+    const kept = held.current[next];
+    // The format comes along too: a Test matchup opens the Test careers.
+    setQuery(
+      modeQuery(next, kept && (kept[0] || kept[1]) ? kept : carriedPair(from, next, [first, second]), query.format)
+    );
+  };
+
+  const pick = (side: 0 | 1, id: string) => {
+    // A career keeps its format across players; a matchup's formats are the pair's own.
+    setQuery({ [side ? k2 : k1]: id, ...(mode ? {} : { format: '' }) });
     // The picked slot's box goes away; move on to the empty one, or to the pair.
-    const next = role === 'bat' ? (query.bowl ? null : bowlInput) : query.bat ? null : batInput;
+    const next = side === 0 ? (second ? null : secondInput) : first ? null : firstInput;
     requestAnimationFrame(() => (next?.current ?? faceoffRef.current)?.focus());
   };
 
@@ -119,57 +157,96 @@ export default function PlayerCompare() {
     faceoffRef.current?.focus({ preventScroll: true });
   };
 
-  const remove = (role: 'bat' | 'bowl', id: string) => {
+  const remove = (side: 0 | 1, id: string) => {
     forget(id);
-    setQuery({ [role]: '', format: '' });
-    requestAnimationFrame(() => (role === 'bat' ? batInput : bowlInput).current?.focus());
+    setQuery({ [side ? k2 : k1]: '', ...(mode ? {} : { format: '' }) });
+    requestAnimationFrame(() => (side ? secondInput : firstInput).current?.focus());
   };
 
   if (!mounted) return <CompareSkeleton />;
 
+  const roles: ['Batter' | 'Bowler', 'Batter' | 'Bowler'] =
+    mode === 'batters' ? ['Batter', 'Batter'] : mode === 'bowlers' ? ['Bowler', 'Bowler'] : ['Batter', 'Bowler'];
+  const both = one?.state === 'ready' && two?.state === 'ready' ? ([one.profile, two.profile] as const) : null;
+
   return (
     <div className={styles.root}>
-      <section className={styles.faceoff} aria-label="Batter and bowler" ref={faceoffRef} tabIndex={-1}>
+      <Segmented
+        className={styles.modes}
+        label="Compare"
+        value={mode ?? ''}
+        options={MODES}
+        onChange={switchMode}
+        fill
+      />
+
+      <section
+        className={styles.faceoff}
+        aria-label={mode === 'batters' ? 'Batters' : mode === 'bowlers' ? 'Bowlers' : 'Batter and bowler'}
+        ref={faceoffRef}
+        tabIndex={-1}
+      >
         <Side
-          slot={batter}
-          role="Batter"
-          exclude={query.bowl}
-          inputRef={batInput}
-          onPick={(id) => pick('bat', id)}
-          onRemove={(id) => remove('bat', id)}
+          slot={one}
+          role={roles[0]}
+          search={`Search ${roles[0].toLowerCase()}`}
+          exclude={second}
+          inputRef={firstInput}
+          onPick={(id) => pick(0, id)}
+          onRemove={(id) => remove(0, id)}
           onRetry={(id) => retry(() => forget(id))}
         />
         <button
           type="button"
           className={styles.swap}
-          aria-label="Swap batter and bowler"
-          disabled={!query.bat && !query.bowl}
-          onClick={() => setQuery({ bat: query.bowl, bowl: query.bat, format: '' })}
+          aria-label={mode ? 'Swap players' : 'Swap batter and bowler'}
+          disabled={!first && !second}
+          onClick={() =>
+            setQuery({
+              [k1]: second,
+              [k2]: first,
+              ...(mode ? {} : { format: '' }),
+            })
+          }
         >
           <Icon name="compare" size={20} />
         </button>
         <Side
-          slot={bowler}
-          role="Bowler"
-          exclude={query.bat}
-          inputRef={bowlInput}
-          onPick={(id) => pick('bowl', id)}
-          onRemove={(id) => remove('bowl', id)}
+          slot={two}
+          role={roles[1]}
+          search={mode ? `Search another ${roles[1].toLowerCase()}` : `Search ${roles[1].toLowerCase()}`}
+          exclude={first}
+          inputRef={secondInput}
+          onPick={(id) => pick(1, id)}
+          onRemove={(id) => remove(1, id)}
           onRetry={(id) => retry(() => forget(id))}
         />
       </section>
 
-      {ready && (
-        <MatchupResult
-          key={`${query.bat}|${query.bowl}`}
-          state={matchup}
-          batter={nameOf(batter)}
-          bowler={nameOf(bowler)}
-          format={query.format}
-          onFormat={(format) => setQuery({ format })}
-          onRetry={() => retry(() => setAttempt((n) => n + 1))}
-        />
-      )}
+      {mode
+        ? ready &&
+          (both ? (
+            <CareerCompare
+              key={`${first}|${second}`}
+              mode={mode}
+              players={[both[0], both[1]]}
+              format={query.format}
+              onFormat={(format) => setQuery({ format })}
+            />
+          ) : (
+            one.state !== 'error' && two.state !== 'error' && <CareerCompareSkeleton />
+          ))
+        : ready && (
+            <MatchupResult
+              key={`${first}|${second}`}
+              state={matchup}
+              batter={nameOf(one)}
+              bowler={nameOf(two)}
+              format={query.format}
+              onFormat={(format) => setQuery({ format })}
+              onRetry={() => retry(() => setAttempt((n) => n + 1))}
+            />
+          )}
     </div>
   );
 }
@@ -342,6 +419,7 @@ function MeetingRow({ meeting: m }: { meeting: Meeting }) {
 function Side({
   slot,
   role,
+  search,
   exclude,
   inputRef,
   onPick,
@@ -350,6 +428,8 @@ function Side({
 }: {
   slot: Slot | null;
   role: 'Batter' | 'Bowler';
+  /** The search box's placeholder and name: unique on the page, so two batter boxes differ. */
+  search: string;
   /** The other side's player, left out of this side's results. */
   exclude: string;
   inputRef: React.RefObject<HTMLInputElement | null>;
@@ -364,12 +444,7 @@ function Side({
         <span className={styles.well} aria-hidden="true">
           <Icon name="player" size={24} />
         </span>
-        <PlayerPicker
-          label={`Search ${role.toLowerCase()}`}
-          exclude={exclude ? [exclude] : []}
-          onPick={onPick}
-          inputRef={inputRef}
-        />
+        <PlayerPicker label={search} exclude={exclude ? [exclude] : []} onPick={onPick} inputRef={inputRef} />
       </div>
     );
   }

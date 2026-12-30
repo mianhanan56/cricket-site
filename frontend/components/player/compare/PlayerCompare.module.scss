@@ -1,4 +1,5 @@
 @use 'component' as *;
+@use 'compare' as *;
 
 .root {
   display: grid;
@@ -11,6 +12,12 @@
 }
 
 // ---------------------------------------------------------------- Face-off
+
+.modes {
+  @include sm {
+    justify-self: start;
+  }
+}
 
 .faceoff {
   @include panel;
@@ -29,6 +36,7 @@
   }
 
   @include tablet {
+    grid-template-columns: minmax(0, 1fr) $compare-middle minmax(0, 1fr);
     gap: $space-6;
     padding: $space-6 $space-8;
   }
@@ -224,8 +232,8 @@
 
 .skPicker {
   width: 100%;
-  height: 44px;
-  border-radius: $r-sm;
+  height: 40px;
+  border-radius: $r-pill;
 
   @include sm {
     max-width: 360px;

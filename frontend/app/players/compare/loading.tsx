@@ -5,7 +5,7 @@ import styles from '../players.module.scss';
 export default function Loading() {
   return (
     <div className={styles.page}>
-      <PageHeader eyebrow="Compare" title="Batter vs bowler" titleAs="p" />
+      <PageHeader eyebrow="Compare" title="Compare players" titleAs="p" />
       <CompareSkeleton />
     </div>
   );

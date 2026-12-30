@@ -1,0 +1,224 @@
+@use 'component' as *;
+@use 'compare' as *;
+
+.root {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: $space-4;
+}
+
+.filter {
+  justify-self: start;
+}
+
+.card {
+  @include panel;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: $space-3;
+  padding: $space-4;
+
+  // The face-off's padding, so the columns below line up with it.
+  @include tablet {
+    padding: $space-6 $space-8;
+  }
+}
+
+.heading {
+  @include heading;
+  font-size: $fs-lg;
+  color: $text;
+}
+
+// ---------------------------------------------------------------- Head to head
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+
+  // Phones: the figures at the outer edges, the label between them. Wider: each player's figures
+  // centred in their half, under their portrait in the face-off above.
+  th:first-child,
+  td:first-child {
+    text-align: left;
+  }
+
+  th:last-child,
+  td:last-child {
+    text-align: right;
+  }
+
+  @include tablet {
+    th,
+    td,
+    th:first-child,
+    td:first-child,
+    th:last-child,
+    td:last-child {
+      text-align: center;
+    }
+  }
+
+  thead th {
+    padding-bottom: $space-2;
+    vertical-align: bottom;
+  }
+
+  tbody tr + tr {
+    border-top: 1px solid $line;
+  }
+
+  // The label column takes what the longest label needs; the players share the rest. Wider, it
+  // spans the face-off's middle column and its gaps, so each half sits under its portrait.
+  thead th:nth-child(2) {
+    width: 9.5em;
+
+    @include tablet {
+      width: calc(#{$compare-middle} + #{$space-6} * 2);
+    }
+  }
+}
+
+.name {
+  font-size: $fs-sm;
+  font-weight: 700;
+  line-height: $leading-snug;
+  color: $text;
+  overflow-wrap: anywhere;
+
+  @include tablet {
+    font-size: $fs-base;
+  }
+}
+
+.label {
+  padding: $space-2-5 $space-2;
+  font-size: $fs-sm;
+  font-weight: 500;
+  text-align: center;
+  color: $text-2;
+}
+
+.value {
+  padding-block: $space-2-5;
+  @include data-num;
+  font-size: $fs-base;
+  font-weight: 500;
+  color: $text-2;
+  white-space: nowrap;
+
+  @include tablet {
+    font-size: $fs-lg;
+  }
+}
+
+.better {
+  font-weight: 800;
+  color: $text;
+}
+
+.note {
+  font-size: $fs-sm;
+  color: $text-2;
+}
+
+// ---------------------------------------------------------------- Last innings
+
+.recent {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: $space-4;
+
+  // The table's columns, so each player's innings sit under their portrait too.
+  @include tablet {
+    grid-template-columns: minmax(0, 1fr) calc(#{$compare-middle} + #{$space-6} * 2) minmax(0, 1fr);
+    gap: 0;
+
+    > :last-child {
+      grid-column: 3;
+    }
+  }
+}
+
+.side {
+  display: grid;
+  align-content: start;
+  gap: $space-2;
+  min-width: 0;
+
+  @include tablet {
+    justify-items: center;
+    text-align: center;
+  }
+}
+
+.innings {
+  display: grid;
+}
+
+.inn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 $space-2;
+  min-height: 32px;
+  padding: $space-1-5 $space-2;
+  margin-inline: -$space-2;
+  border-radius: $r-sm;
+  @include focus-ring;
+
+  @include motion {
+    transition: background-color $dur-2 $ease-out;
+  }
+
+  &:is(a):hover {
+    background: $surface-2;
+  }
+
+  &:is(a):active {
+    background: $surface-3;
+  }
+}
+
+.fig {
+  @include data-num;
+  font-size: $fs-md;
+  font-weight: 700;
+  color: $text;
+}
+
+.fig.notable {
+  color: $data;
+}
+
+.fig.landmark {
+  color: $signal-text;
+}
+
+.against {
+  font-size: $fs-xs;
+  color: $text-3;
+}
+
+.none {
+  font-size: $fs-sm;
+  color: $text-3;
+}
+
+.srOnly {
+  @include visually-hidden;
+}
+
+// ---------------------------------------------------------------- Skeleton
+
+.skRows {
+  display: grid;
+  gap: $space-2;
+}
+
+.skRow {
+  width: 100%;
+  height: 36px;
+  border-radius: $r-sm;
+}
