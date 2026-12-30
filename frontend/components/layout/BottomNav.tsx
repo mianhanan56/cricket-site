@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef } from 'react';
+import { ON_INTENT } from '@/lib/intentPrefetch';
 import { lockScroll } from '@/lib/scrollLock';
 import Icon from '../ui/Icon';
 import { trapTab } from '../ui/focusTrap';
@@ -28,7 +29,7 @@ const MORE: NavLink[] = [
 
 function DockLink({ link, active }: { link: NavLink; active: boolean }) {
   return (
-    <Link href={link.href} className={`${styles.item} ${active ? styles.active : ''}`} aria-current={active ? 'page' : undefined}>
+    <Link {...ON_INTENT} href={link.href} className={`${styles.item} ${active ? styles.active : ''}`} aria-current={active ? 'page' : undefined}>
       <Icon name={link.icon} size={21} strokeWidth={active ? 2.1 : 1.7} />
       <span>{link.label}</span>
     </Link>
@@ -85,6 +86,7 @@ export default function BottomNav() {
               {MORE.map((link) => (
                 <li key={link.href}>
                   <Link
+                    {...ON_INTENT}
                     href={link.href}
                     className={`${styles.sheetLink} ${isActive(pathname, link) ? styles.sheetActive : ''}`}
                     onClick={() => {

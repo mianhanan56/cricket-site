@@ -6,6 +6,7 @@ import type { PlayerProfile, TeamCrest } from '@/types';
 import { getApiPlayerProfile, isRejectedRequest, teamLogoUrl } from '@/lib/api';
 import { useQueryTabs } from '@/hooks/useQueryTabs';
 import { useMatchup, type MatchupState } from '@/hooks/useMatchup';
+import { ON_INTENT } from '@/lib/intentPrefetch';
 import { formatSlug, summarise, type Meeting } from '@/lib/matchup';
 import {
   COMPARE_QUERY_DEFAULTS,
@@ -506,7 +507,7 @@ function Side({
       {slot.state === 'ready' ? (
         <>
           <PlayerPortrait name={slot.profile.name} src={slot.profile.image} size="md" />
-          <Link href={`/players/${slot.profile.id}`} className={styles.name}>
+          <Link {...ON_INTENT} href={`/players/${slot.profile.id}`} className={styles.name}>
             {slot.profile.name}
           </Link>
           {slot.profile.countryShortName && (

@@ -7,6 +7,7 @@ import Logo from '../brand/Logo';
 import Icon from '../ui/Icon';
 import ThemeToggle from './ThemeToggle';
 import { PRIMARY_NAV, isActive } from './nav';
+import { ON_INTENT } from '@/lib/intentPrefetch';
 import { toggleOverlay, openOverlay, useOverlay } from '@/lib/uiState';
 import { unreadCount, useNotifications } from '@/lib/notifications';
 import { followCount, useFollows } from '@/lib/follows';
@@ -44,7 +45,7 @@ export default function Navbar() {
   return (
     <header className={styles.navbar}>
       <div className={styles.inner}>
-        <Link href="/" className={styles.brand} aria-label="PulseCrease home">
+        <Link {...ON_INTENT} href="/" className={styles.brand} aria-label="PulseCrease home">
           <Logo />
         </Link>
 
@@ -54,6 +55,7 @@ export default function Navbar() {
             return (
               <Link
                 key={link.href}
+                {...ON_INTENT}
                 href={link.href}
                 className={`${styles.link} ${active ? styles.active : ''}`}
                 aria-current={active ? 'page' : undefined}
@@ -104,12 +106,12 @@ export default function Navbar() {
             </button>
             {profileOpen && (
               <div className={styles.menu} id="profile-menu">
-                <Link href="/my" className={styles.menuItem}>
+                <Link {...ON_INTENT} href="/my" className={styles.menuItem}>
                   <Icon name="star" size={17} />
                   <span>My Cricket</span>
                   {following > 0 && <span className={styles.menuCount}>{following}</span>}
                 </Link>
-                <Link href="/automations" className={styles.menuItem}>
+                <Link {...ON_INTENT} href="/automations" className={styles.menuItem}>
                   <Icon name="bolt" size={17} />
                   <span>Alerts</span>
                 </Link>

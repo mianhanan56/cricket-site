@@ -14,6 +14,7 @@ import {
   rivalryFormats,
   scopeOf,
 } from '@/lib/rivalry';
+import { ON_INTENT } from '@/lib/intentPrefetch';
 import { formatSlug } from '@/lib/matchup';
 import type { Pair } from '@/lib/compare';
 import type { SearchEntity } from '@/lib/searchIndex';
@@ -141,7 +142,7 @@ export function TeamSide({
       {team ? (
         <>
           <TeamBadge name={team.name} shortName={team.shortName} logo={team.logo} size="lg" />
-          <Link href={`/teams/${team.id}`} className={compareStyles.name}>
+          <Link {...ON_INTENT} href={`/teams/${team.id}`} className={compareStyles.name}>
             {team.name}
           </Link>
           <button type="button" className={compareStyles.remove} aria-label={`Remove ${team.name}`} onClick={onRemove}>

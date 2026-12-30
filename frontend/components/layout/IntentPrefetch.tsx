@@ -16,13 +16,11 @@ export default function IntentPrefetch() {
 
   useEffect(() => {
     let timer = 0;
-    let warmed = '';
     const hrefOf = (e: Event) =>
       (e.target as Element | null)?.closest?.('a[data-prefetch="intent"]')?.getAttribute('href') ?? null;
+    // Asked every time: the router answers a repeat from its cache until that copy goes stale.
     const warm = (href: string | null) => {
-      if (!href || href === warmed) return;
-      warmed = href;
-      router.prefetch(href);
+      if (href) router.prefetch(href);
     };
 
     const onOver = (e: Event) => {

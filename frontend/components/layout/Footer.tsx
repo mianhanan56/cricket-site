@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { ON_INTENT } from '@/lib/intentPrefetch';
 import Logo from '../brand/Logo';
 import styles from './Footer.module.scss';
 
@@ -45,7 +46,7 @@ export default function Footer() {
     <footer className={styles.footer}>
       <div className={styles.inner}>
         <div className={styles.brand}>
-          <Link href="/" className={styles.logo} aria-label="PulseCrease home">
+          <Link {...ON_INTENT} href="/" className={styles.logo} aria-label="PulseCrease home">
             <Logo />
           </Link>
           <p className={styles.tagline}>Live cricket scores, scorecards, fixtures and ICC rankings — every ball, as it happens.</p>
@@ -59,7 +60,12 @@ export default function Footer() {
             >
               <h2 className={styles.colTitle}>{col.title}</h2>
               {col.links.map((l) => (
-                <Link key={l.href} href={l.href} className={`${styles.link} ${l.docked ? styles.docked : ''}`}>
+                <Link
+                  key={l.href}
+                  {...ON_INTENT}
+                  href={l.href}
+                  className={`${styles.link} ${l.docked ? styles.docked : ''}`}
+                >
                   {l.label}
                 </Link>
               ))}

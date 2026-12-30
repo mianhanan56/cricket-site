@@ -481,13 +481,13 @@ New pages must keep this: no `searchParams`/`headers()`/`cookies()` in a page, e
 
 Link prefetch: Next prefetches every `<Link>` in view, and each prefetch of a dynamic route is a
 server render (a Vercel invocation). List links — match tiles/rows, scorecard player names, rankings,
-squads, directories, leader boards, points table — spread `ON_INTENT` (`lib/intentPrefetch.ts`):
-`prefetch={false}` plus `data-prefetch="intent"`. In Next 14.2 `prefetch={false}` also disables
+squads, directories, leader boards, points table — and the nav, dock, footer and Compare's name links, spread `ON_INTENT` (`lib/intentPrefetch.ts`):
+`prefetch={false}` plus `data-prefetch="intent"`. In Next 15 `prefetch={false}` also disables
 Link's own hover/touch prefetch, so `components/layout/IntentPrefetch` (root layout, one delegated
 listener) calls `router.prefetch` on hover (80ms intent delay), touchstart and focus. That is a full
-prefetch, reused by the click within `staleTimes.static` (30s). Nav links and single prominent links
-(score header teams/venue, hero "open match") keep default prefetch. Measured 2026-10-27: the team page
-14 → 7 prefetches on load, home 11 → 8; the scorecard's 37 player names no longer prefetch on sight;
+prefetch, reused by the click within `staleTimes.static` (30s). Single prominent links
+(score header teams/venue, hero "open match") keep default prefetch. Measured with the nav and
+footer included: home 14 → 1 prefetches on load, Compare 16 → 0; the scorecard's 37 player names no longer prefetch on sight;
 hovered links warm and clicks land in 60–150ms. New list links should use `ON_INTENT`.
 
 Render dedupe: React and Next skip their per-render fetch dedupe for any fetch with a signal, and
