@@ -12,7 +12,16 @@ import { DurableObject } from 'cloudflare:workers';
 import type { ParamValue, RouteDef } from '../routes';
 import { fetchUpstream, READ_DEADLINE_MS } from '../upstream';
 import { isCard, readCard, type PlayerMatch } from './card';
-import { bestBowling, highScores, packMatch, rankRivalry, rankYear, unpackMatch, type YearMatch } from './totals';
+import {
+  bestBowling,
+  highScores,
+  packMatch,
+  playerInRivalry,
+  rankRivalry,
+  rankYear,
+  unpackMatch,
+  type YearMatch,
+} from './totals';
 
 export const BUILDER_EPOCH = 1;
 
@@ -189,7 +198,11 @@ export class RecordsBuilder extends DurableObject<unknown> {
     } catch (err) {
       if (!/duplicate column/i.test(describe(err))) throw err;
     }
-    this.sql.exec('CREATE INDEX IF NOT EXISTS pair ON matches(t1, t2)');
+    // Indexing every stored match is real rows written: they go on today's tally like a tick's.
+    const index = this.sql.exec('CREATE INDEX IF NOT EXISTS pair ON matches(t1, t2)');
+    index.toArray();
+    const now = Date.now();
+    this.setMeta('writes', `${dayOf(now)}:${this.writesToday(now) + index.rowsWritten}`);
     // Matches listed before v2 have no result: each format's list is read once more for them.
     if (this.sql.exec('SELECT 1 FROM matches LIMIT 1').toArray().length) for (const f of FORMATS) this.setMeta(`fill:${f}`, 0);
     this.setMeta('schema', 2);
@@ -240,7 +253,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
       case '/years':
         return Response.json(this.years());
       case '/rivalry':
-        return this.rivalry(q.get('a') ?? '', q.get('b') ?? '');
+        return this.rivalry(q.get('a') ?? '', q.get('b') ?? '', q.get('p'));
       case '/status':
         return Response.json(this.status());
       default:
@@ -436,6 +449,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
       if (stopped.has(format)) return;
       if (!r || !r.ok || !Array.isArray(r.value)) {
         if (r && !r.ok && !stops(r.reason)) this.failures.push(`fill ${format}: ${describe(r.reason)}`);
+        if (r?.ok) this.failures.push(`fill ${format}: not a list`);
         stopped.add(format);
         return;
       }
@@ -462,6 +476,11 @@ export class RecordsBuilder extends DurableObject<unknown> {
     }
     const { earliest } = this.take(rows, format, touched);
     if (earliest < (this.num(`fill_at:${format}`) ?? Infinity)) this.setMeta(`fill_at:${format}`, earliest);
+    // Each tick reads its last full page again; only a new one shows the earlier empties were faults.
+    if (page < (this.num(`fill:${format}`) ?? 0) && this.meta(`fill_empties:${format}`) !== null) {
+      this.setMeta(`fill_empties:${format}`, null);
+      this.setMeta(`fill_empty_at:${format}`, null);
+    }
     this.setMeta(`fill:${format}`, page);
     return true;
   }
@@ -705,7 +724,8 @@ export class RecordsBuilder extends DurableObject<unknown> {
    * between them. A match with no play is no meeting. `results` is false while the once-over
    * for results still runs, when older meetings can lack theirs.
    */
-  private rivalry(a: string, b: string): Response {
+  /** With `p`, that player's part instead of the leaders: Compare's player v team. */
+  private rivalry(a: string, b: string, p: string | null): Response {
     const rows = this.sql
       .exec(
         `SELECT key, format, t, t1, t2, state, result, data FROM matches
@@ -722,8 +742,10 @@ export class RecordsBuilder extends DurableObject<unknown> {
       result: typeof r.result === 'string' ? r.result : null,
       lines: r.state === 1 && typeof r.data === 'string' ? unpackMatch(r.data) : null,
     }));
+    const ranked = rankRivalry(meetings);
     return Response.json({
-      ...rankRivalry(meetings),
+      meetings: ranked.meetings,
+      ...(p ? { player: playerInRivalry(meetings, p) } : { leaders: ranked.leaders }),
       results: !FORMATS.some((f) => this.filling(f)),
       building: this.years().building,
     });

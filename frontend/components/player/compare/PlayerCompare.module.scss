@@ -13,12 +13,6 @@
 
 // ---------------------------------------------------------------- Face-off
 
-.modes {
-  @include sm {
-    justify-self: start;
-  }
-}
-
 .faceoff {
   @include panel;
   outline: none;
@@ -50,11 +44,6 @@
   gap: $space-2;
   min-width: 0;
   text-align: center;
-}
-
-.role {
-  @include eyebrow;
-  color: $signal-text;
 }
 
 .name {
@@ -227,16 +216,6 @@
   @include tablet {
     width: 80px;
     height: 80px;
-  }
-}
-
-.skPicker {
-  width: 100%;
-  height: 40px;
-  border-radius: $r-pill;
-
-  @include sm {
-    max-width: 360px;
   }
 }
 

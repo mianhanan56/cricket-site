@@ -26,6 +26,7 @@ export default function FilterMenu<T extends string>({
   onIntent,
   align = 'start',
   highlight = true,
+  hideLabel = false,
 }: {
   label: string;
   value: T;
@@ -37,6 +38,8 @@ export default function FilterMenu<T extends string>({
   align?: 'start' | 'end';
   /** Off where no option is "everything" — every pick is just a pick. */
   highlight?: boolean;
+  /** Where the value names itself (a side's "Batter"): the label is for screen readers only. */
+  hideLabel?: boolean;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -45,7 +48,10 @@ export default function FilterMenu<T extends string>({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
-  const index = Math.max(0, options.findIndex((o) => o.value === value));
+  const index = Math.max(
+    0,
+    options.findIndex((o) => o.value === value)
+  );
   const selected = options[index];
 
   useEffect(() => {
@@ -125,7 +131,7 @@ export default function FilterMenu<T extends string>({
           }
         }}
       >
-        <span className={styles.label}>{label}</span>
+        {!hideLabel && <span className={styles.label}>{label}</span>}
         <span className={styles.value}>{selected?.label}</span>
         <Icon name="chevronDown" size={15} className={styles.caret} />
       </button>

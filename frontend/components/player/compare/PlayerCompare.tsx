@@ -9,16 +9,23 @@ import { useMatchup, type MatchupState } from '@/hooks/useMatchup';
 import { formatSlug, summarise, type Meeting } from '@/lib/matchup';
 import {
   COMPARE_QUERY_DEFAULTS,
+  COMPARE_TITLE,
   careerMode,
-  carriedPair,
-  modeQuery,
+  compareTitle,
+  kindOf,
   readCompareQuery,
+  roleChange,
+  rolesOf,
+  slotKeys,
+  swapQuery,
   type CompareMode,
-  type Pair,
+  type SideRole,
 } from '@/lib/compare';
 import { SERVER_ZONE, formatInZone } from '@/lib/datetime';
 import { plural } from '@/lib/text';
 import Segmented from '../../ui/Segmented';
+import FilterMenu from '../../ui/FilterMenu';
+import { PageHeader } from '../../ui/Section';
 import EmptyState from '../../ui/EmptyState';
 import Icon from '../../ui/Icon';
 import Skeleton, { stagger } from '../../ui/Skeleton';
@@ -28,7 +35,8 @@ import { FormRow, MoreToggle, StatTiles } from '../FormCard';
 import formStyles from '../FormCard.module.scss';
 import PlayerPicker from './PlayerPicker';
 import CareerCompare, { CareerCompareSkeleton } from './CareerCompare';
-import TeamCompare from './TeamCompare';
+import { RivalrySkeleton, TeamRivalry, TeamSide, crestFor, teamOptions } from './TeamCompare';
+import PlayerTeamCompare from './PlayerTeamCompare';
 import styles from './PlayerCompare.module.scss';
 
 type Slot =
@@ -96,16 +104,13 @@ const formatsOf = (meetings: Array<{ format: string }>) => [...new Set(meetings.
 
 const LIST_OPEN = 8;
 
-const MODES: Array<{ value: CompareMode; label: string }> = [
-  { value: '', label: 'Batter vs bowler' },
-  { value: 'batters', label: 'Batters' },
-  { value: 'bowlers', label: 'Bowlers' },
-  { value: 'teams', label: 'Teams' },
+const ROLE_OPTIONS: Array<{ value: SideRole; label: string }> = [
+  { value: 'batter', label: 'Batter' },
+  { value: 'bowler', label: 'Bowler' },
+  { value: 'team', label: 'Team' },
 ];
 
-type SlotKey = 'bat' | 'bowl' | 'a' | 'b';
-
-const keysOf = (mode: CompareMode): [SlotKey, SlotKey] => (mode ? ['a', 'b'] : ['bat', 'bowl']);
+const capital = (r: SideRole) => r[0].toUpperCase() + r.slice(1);
 
 export default function PlayerCompare({ teams }: { teams: TeamCrest[] }) {
   const [query, setQuery] = useQueryTabs(COMPARE_QUERY_DEFAULTS, COMPARE_QUERY_DEFAULTS, readCompareQuery);
@@ -113,143 +118,166 @@ export default function PlayerCompare({ teams }: { teams: TeamCrest[] }) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
-  const mode = careerMode(query.mode);
-  const teamsMode = query.mode === 'teams';
-  const [k1, k2] = keysOf(query.mode as CompareMode);
+  const current = query.mode as CompareMode;
+  const roles = rolesOf(current);
+  const kind = kindOf(current);
+  const mode = careerMode(current);
+  const [k1, k2] = slotKeys(current);
   const first = query[k1];
   const second = query[k2];
-  const ids = useMemo(() => (teamsMode ? [] : [first, second].filter(Boolean)), [teamsMode, first, second]);
-  const [slots, forget] = useProfiles(ids);
+  const playerIds = useMemo(
+    () => [first, second].filter((id, i) => id && rolesOf(current)[i] !== 'team'),
+    [first, second, current]
+  );
+  const [slots, forget] = useProfiles(playerIds);
   const [attempt, setAttempt] = useState(0);
-  const slotOf = (id: string) => (id ? (slots.find((s) => s.id === id) ?? null) : null);
-  const one = slotOf(first);
-  const two = slotOf(second);
+  const slotOf = (id: string, i: 0 | 1) =>
+    id && roles[i] !== 'team' ? (slots.find((s) => s.id === id) ?? null) : null;
+  const one = slotOf(first, 0);
+  const two = slotOf(second, 1);
+  const options = useMemo(() => teamOptions(teams), [teams]);
 
   const faceoffRef = useRef<HTMLElement>(null);
   const firstInput = useRef<HTMLInputElement>(null);
   const secondInput = useRef<HTMLInputElement>(null);
-  // Each mode's last pair, so going back to a mode finds its players where they were left.
-  const held = useRef<Partial<Record<CompareMode, Pair>>>({});
 
   // A player who doesn't exist has no matches to read.
   const ready = one && two && one.state !== 'missing' && two.state !== 'missing';
-  const matchupOn = ready && !mode && !teamsMode;
-  const matchup = useMatchup(matchupOn ? first : null, matchupOn ? second : null, attempt);
-
-  const switchMode = (next: CompareMode) => {
-    const from = query.mode as CompareMode;
-    if (next === from) return;
-    held.current[from] = [first, second];
-    const kept = held.current[next];
-    // The format comes along too: a Test matchup opens the Test careers.
-    setQuery(
-      modeQuery(next, kept && (kept[0] || kept[1]) ? kept : carriedPair(from, next, [first, second]), query.format)
-    );
-  };
+  const matchupOn = ready && kind === 'matchup';
+  const [batId, bowlId] = roles[0] === 'batter' ? [first, second] : [second, first];
+  const matchup = useMatchup(matchupOn ? batId : null, matchupOn ? bowlId : null, attempt);
 
   const pick = (side: 0 | 1, id: string) => {
     // A career keeps its format across players; a matchup's formats are the pair's own.
-    setQuery({ [side ? k2 : k1]: id, ...(mode ? {} : { format: '' }) });
+    setQuery({ [side ? k2 : k1]: id, ...(kind === 'matchup' ? { format: '' } : {}) });
     // The picked slot's box goes away; move on to the empty one, or to the pair.
     const next = side === 0 ? (second ? null : secondInput) : first ? null : firstInput;
     requestAnimationFrame(() => (next?.current ?? faceoffRef.current)?.focus());
   };
 
   // The Try again button goes away while it reloads; keep focus on the pair, not the page body.
+  const backToPair = () => faceoffRef.current?.focus({ preventScroll: true });
   const retry = (again: () => void) => {
     again();
-    faceoffRef.current?.focus({ preventScroll: true });
+    backToPair();
   };
 
   const remove = (side: 0 | 1, id: string) => {
-    forget(id);
-    setQuery({ [side ? k2 : k1]: '', ...(mode ? {} : { format: '' }) });
+    if (roles[side] !== 'team') forget(id);
+    setQuery({ [side ? k2 : k1]: '', ...(kind === 'matchup' ? { format: '' } : {}) });
     requestAnimationFrame(() => (side ? secondInput : firstInput).current?.focus());
   };
 
-  if (!mounted) return <CompareSkeleton />;
+  const header = <PageHeader eyebrow="Compare" title={mounted ? compareTitle(current) : COMPARE_TITLE} />;
 
-  const modeSwitch = (
-    <Segmented
-      className={styles.modes}
-      label="Compare"
-      value={query.mode as CompareMode}
-      options={MODES}
-      onChange={switchMode}
-      fill
-    />
-  );
-
-  if (teamsMode) {
+  if (!mounted) {
     return (
-      <div className={styles.root}>
-        {modeSwitch}
-        <TeamCompare
-          teams={teams}
-          pair={[first, second]}
-          format={query.format}
-          onPick={(side, id) => setQuery({ [side ? k2 : k1]: id })}
-          onRemove={(side) => setQuery({ [side ? k2 : k1]: '' })}
-          onSwap={() => setQuery({ [k1]: second, [k2]: first })}
-          onFormat={(format) => setQuery({ format })}
-        />
-      </div>
+      <>
+        {header}
+        <CompareSkeleton />
+      </>
     );
   }
 
-  const roles: ['Batter' | 'Bowler', 'Batter' | 'Bowler'] =
-    mode === 'batters' ? ['Batter', 'Batter'] : mode === 'bowlers' ? ['Bowler', 'Bowler'] : ['Batter', 'Bowler'];
+  const roleMenu = (side: 0 | 1) => (
+    <FilterMenu
+      label={side ? 'Second side' : 'First side'}
+      value={roles[side]}
+      options={ROLE_OPTIONS}
+      onChange={(role) => setQuery(roleChange(query, side, role))}
+      highlight={false}
+      hideLabel
+    />
+  );
+
+  const sideOf = (side: 0 | 1) => {
+    const id = side ? second : first;
+    const other = side ? first : second;
+    const role = roles[side];
+    const sameKind = (role === 'team') === (roles[side ? 0 : 1] === 'team');
+    // Two boxes for the same role need different names.
+    const search = `Search ${side && role === roles[0] ? 'another ' : ''}${role}`;
+    const inputRef = side ? secondInput : firstInput;
+    // One wrapper whatever the role, so the menu stays mounted (and focused) when a side turns into a team.
+    return (
+      <div className={styles.side}>
+        {roleMenu(side)}
+        {role === 'team' ? (
+          <TeamSide
+            team={crestFor(teams, id)}
+            search={search}
+            options={options}
+            exclude={sameKind ? other : ''}
+            inputRef={inputRef}
+            onPick={(picked) => pick(side, picked)}
+            onRemove={() => remove(side, id)}
+          />
+        ) : (
+          <Side
+            slot={side ? two : one}
+            search={search}
+            exclude={sameKind ? other : ''}
+            inputRef={inputRef}
+            onPick={(picked) => pick(side, picked)}
+            onRemove={(picked) => remove(side, picked)}
+            onRetry={(picked) => retry(() => forget(picked))}
+          />
+        )}
+      </div>
+    );
+  };
+
   const both = one?.state === 'ready' && two?.state === 'ready' ? ([one.profile, two.profile] as const) : null;
+  const playerSide: 0 | 1 = roles[0] === 'team' ? 1 : 0;
+  const versusSlot = playerSide ? two : one;
+  const versusTeam = crestFor(teams, playerSide ? first : second);
 
   return (
-    <div className={styles.root}>
-      {modeSwitch}
-
-      <section
-        className={styles.faceoff}
-        aria-label={mode === 'batters' ? 'Batters' : mode === 'bowlers' ? 'Bowlers' : 'Batter and bowler'}
-        ref={faceoffRef}
-        tabIndex={-1}
-      >
-        <Side
-          slot={one}
-          role={roles[0]}
-          search={`Search ${roles[0].toLowerCase()}`}
-          exclude={second}
-          inputRef={firstInput}
-          onPick={(id) => pick(0, id)}
-          onRemove={(id) => remove(0, id)}
-          onRetry={(id) => retry(() => forget(id))}
-        />
-        <button
-          type="button"
-          className={styles.swap}
-          aria-label={mode ? 'Swap players' : 'Swap batter and bowler'}
-          disabled={!first && !second}
-          onClick={() =>
-            setQuery({
-              [k1]: second,
-              [k2]: first,
-              ...(mode ? {} : { format: '' }),
-            })
-          }
+    <>
+      {header}
+      <div className={styles.root}>
+        <section
+          className={styles.faceoff}
+          aria-label={`${capital(roles[0])} and ${roles[1]}`}
+          ref={faceoffRef}
+          tabIndex={-1}
         >
-          <Icon name="compare" size={20} />
-        </button>
-        <Side
-          slot={two}
-          role={roles[1]}
-          search={mode ? `Search another ${roles[1].toLowerCase()}` : `Search ${roles[1].toLowerCase()}`}
-          exclude={first}
-          inputRef={secondInput}
-          onPick={(id) => pick(1, id)}
-          onRemove={(id) => remove(1, id)}
-          onRetry={(id) => retry(() => forget(id))}
-        />
-      </section>
+          {sideOf(0)}
+          <button
+            type="button"
+            className={styles.swap}
+            aria-label="Swap sides"
+            disabled={!first && !second}
+            onClick={() => setQuery(swapQuery(query))}
+          >
+            <Icon name="compare" size={20} />
+          </button>
+          {sideOf(1)}
+        </section>
 
-      {mode
-        ? ready &&
+        {kind === 'teams' && first && second && (
+          <TeamRivalry
+            pair={[first, second]}
+            format={query.format}
+            onFormat={(format) => setQuery({ format })}
+            onRetried={backToPair}
+          />
+        )}
+        {kind === 'player-team' && versusTeam && versusSlot?.state === 'loading' && <RivalrySkeleton />}
+        {kind === 'player-team' && versusTeam && versusSlot?.state === 'ready' && (
+          <PlayerTeamCompare
+            key={`${versusSlot.id}|${versusTeam.id}`}
+            profile={versusSlot.profile}
+            role={roles[playerSide] as 'batter' | 'bowler'}
+            team={versusTeam}
+            format={query.format}
+            onFormat={(format) => setQuery({ format })}
+            onRetried={backToPair}
+          />
+        )}
+        {kind === 'careers' &&
+          mode &&
+          ready &&
           (both ? (
             <CareerCompare
               key={`${first}|${second}`}
@@ -260,19 +288,20 @@ export default function PlayerCompare({ teams }: { teams: TeamCrest[] }) {
             />
           ) : (
             one.state !== 'error' && two.state !== 'error' && <CareerCompareSkeleton />
-          ))
-        : ready && (
-            <MatchupResult
-              key={`${first}|${second}`}
-              state={matchup}
-              batter={nameOf(one)}
-              bowler={nameOf(two)}
-              format={query.format}
-              onFormat={(format) => setQuery({ format })}
-              onRetry={() => retry(() => setAttempt((n) => n + 1))}
-            />
-          )}
-    </div>
+          ))}
+        {matchupOn && (
+          <MatchupResult
+            key={`${batId}|${bowlId}`}
+            state={matchup}
+            batter={nameOf(roles[0] === 'batter' ? one : two)}
+            bowler={nameOf(roles[0] === 'batter' ? two : one)}
+            format={query.format}
+            onFormat={(format) => setQuery({ format })}
+            onRetry={() => retry(() => setAttempt((n) => n + 1))}
+          />
+        )}
+      </div>
+    </>
   );
 }
 
@@ -443,7 +472,6 @@ function MeetingRow({ meeting: m }: { meeting: Meeting }) {
 
 function Side({
   slot,
-  role,
   search,
   exclude,
   inputRef,
@@ -452,7 +480,6 @@ function Side({
   onRetry,
 }: {
   slot: Slot | null;
-  role: 'Batter' | 'Bowler';
   /** The search box's placeholder and name: unique on the page, so two batter boxes differ. */
   search: string;
   /** The other side's player, left out of this side's results. */
@@ -464,20 +491,18 @@ function Side({
 }) {
   if (!slot) {
     return (
-      <div className={styles.side}>
-        <span className={styles.role}>{role}</span>
+      <>
         <span className={styles.well} aria-hidden="true">
           <Icon name="player" size={24} />
         </span>
         <PlayerPicker label={search} exclude={exclude ? [exclude] : []} onPick={onPick} inputRef={inputRef} />
-      </div>
+      </>
     );
   }
 
   const name = slot.state === 'ready' ? slot.profile.name : 'player';
   return (
-    <div className={styles.side}>
-      <span className={styles.role}>{role}</span>
+    <>
       {slot.state === 'ready' ? (
         <>
           <PlayerPortrait name={slot.profile.name} src={slot.profile.image} size="md" />
@@ -514,14 +539,13 @@ function Side({
       <button type="button" className={styles.remove} aria-label={`Remove ${name}`} onClick={() => onRemove(slot.id)}>
         <Icon name="close" size={16} />
       </button>
-    </div>
+    </>
   );
 }
 
 export function CompareSkeleton() {
   return (
     <div className={styles.root} role="status" aria-label="Loading">
-      <Skeleton className={styles.skPicker} />
       <Skeleton className={styles.skFaceoff} />
     </div>
   );

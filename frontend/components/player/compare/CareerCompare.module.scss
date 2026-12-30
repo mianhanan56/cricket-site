@@ -25,9 +25,7 @@
 }
 
 .heading {
-  @include heading;
-  font-size: $fs-lg;
-  color: $text;
+  @include compare-heading;
 }
 
 // ---------------------------------------------------------------- Head to head

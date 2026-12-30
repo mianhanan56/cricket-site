@@ -1,2 +1,10 @@
+@use 'component' as *;
+
 // Shared by the face-off and the table under it, so their columns line up.
 $compare-middle: 12rem;
+
+@mixin compare-heading {
+  @include heading;
+  font-size: $fs-lg;
+  color: $text;
+}

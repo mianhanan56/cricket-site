@@ -243,7 +243,11 @@ const BUILT: Record<string, { params: Record<string, ParamSpec>; ttl: (p: Record
   },
   '/records/years': { params: {}, ttl: () => 600 },
   '/records/rivalry': {
-    params: { a: { type: 'string', required: true, pattern: KEY }, b: { type: 'string', required: true, pattern: KEY } },
+    params: {
+      a: { type: 'string', required: true, pattern: KEY },
+      b: { type: 'string', required: true, pattern: KEY },
+      p: { type: 'string', pattern: KEY },
+    },
     ttl: () => 3600,
   },
   '/records/status': { params: {}, ttl: () => 60 },

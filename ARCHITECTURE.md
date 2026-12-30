@@ -325,9 +325,28 @@ Batters / Bowlers modes (`?mode=batters|bowlers&a=&b=&format=`, rules in `lib/co
 from the profiles alone, so no feed reads. The better figure is bold; matches, innings and ducks are
 never compared, and rates only when both have 10 innings / 10 wickets. No `format` opens on the
 format both played most; `all` stacks the formats rather than adding them. Last innings are the
-profile's recent form filtered to the format, practice matches dropped (`getApiPlayerPage`). Switching
-mode carries the batter to Batters, the bowler to Bowlers, and the format; each mode's last pair is
-kept for the visit.
+profile's recent form filtered to the format, practice matches dropped (`getApiPlayerPage`).
+
+Each side of the board has its own role menu, Batter · Bowler · Team (user, 2026-12-30), and the pair
+is the comparison: batter v bowler, two batters, two bowlers, two teams, or a player v a team. `mode`
+is the pair in order (`lib/compare.ts` `rolesOf`/`modeOf`); the four older pairs keep their names
+(`''`, `batters`, `bowlers`, `teams`) so shared links open, the rest are `role-role` (`batter-team`,
+`bowler-batter`…) with `a`, `b` in the order shown. Changing a role keeps each side's pick unless it
+turns from a player to a team or back; Swap trades players within their roles, and a player and a
+side together with theirs. The title names the pair ("Batter vs Team").
+
+Teams mode (`?mode=teams&a=&b=&format=`, `TeamCompare`, rules in `lib/rivalry.ts`): two men's sides
+from the rankings directory, read from the Worker's `/records/rivalry` (the records builder's
+matches, so Tests only from Dec 1949: "Tests since 1950"). Winners are read off the result sentence
+with the sides' names (`attributeResult`); a sentence naming neither counts as played, not won, and a
+failed name read is an error, never a 0–0. No `format` opens on the format they met in most (Test on
+a tie). A 404 reads as "not available yet" (a Worker without the route).
+
+Player v team (`PlayerTeamCompare`): `/records/rivalry?a=<player's country>&b=<team>&p=<player>`, the
+same meetings with that player's totals per format and their figure in each match instead of the
+leaders. Only matches whose card is read count. A reply without `player` is a Worker that predates
+`p` (it drops unknown params) and reads as "not available yet"; picking the player's own side asks
+for another.
 
 News was removed from the site (user, 2026-11-19): no `/news` pages, nav/footer links, home Top stories, team/player/series news, news alerts or `NewsArticle` JSON-LD. Old `/news` URLs 404. The Worker's `/news/*` routes, the `news` host and the `{param}` path placeholders (only news used them) are gone too.
 

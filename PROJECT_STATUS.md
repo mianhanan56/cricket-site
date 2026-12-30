@@ -19,8 +19,9 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 - **Players / teams / venues**: profiles; player Form (Recent / By series, live figures every 30s),
   Career (International / Domestic); directories; rankings (Gender · Format · Ranking); batter v
   bowler matchups (`/players/compare`, derived from ball-by-ball feeds), and two batters or two bowlers
-  side by side (international careers by format, the better figure in bold, last innings), or two teams
-  (record, meetings, leaders; needs the Worker's `/records/rivalry`).
+  side by side (international careers by format, the better figure in bold, last innings), two teams
+  (record, meetings, leaders) or a player against a team (their record and each match); each side picks
+  Batter, Bowler or Team. Teams and player v team need the Worker's `/records/rivalry`.
 - **Records**: international leaders (`/records/[format]/[type]/[period]`, one team's players
   at `…/all-time/[team]`): runs, wickets, 100s, 50s, 6s, 4s by format, top 100 with "Load more";
   all-time, or a calendar year from the Worker's records builder (years being built and checked,
@@ -37,7 +38,7 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 
 ## Health
 
-- Tests: frontend 354 pass, worker 239 pass (2026-12-30). tsc and lint clean.
+- Tests: frontend 361 pass, worker 242 pass (2026-12-30). tsc and lint clean.
 - Build: production `next build` passes from an isolated copy on Next 15.5.31.
 - Deploy: frontend on Vercel (team paused 2026-11-21, lifts 2026-12-21); Worker on Cloudflare,
   deployed 2026-12-22 (records builder included); `WORKER_PROXY_SECRET` set 2026-12-23.

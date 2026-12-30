@@ -3,7 +3,7 @@
 import type { Team } from '@/types';
 import { attributeResult } from './attribution';
 import { apiGet, type FetchOpts } from './client';
-import { playerImageUrl, resolveKeys, teamLogoUrl, toTeam, type NameCache } from './names';
+import { cleanKey, playerImageUrl, resolveKeys, toTeam, type NameCache } from './names';
 
 export const RIVALRY_FORMATS = ['Test', 'ODI', 'T20I'] as const;
 export type RivalryFormat = (typeof RIVALRY_FORMATS)[number];
@@ -83,6 +83,18 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const count = (v: unknown): number => num(v) ?? 0;
 const lines = (list: ApiLine[] | undefined) => (list ?? []).filter((l) => typeof l.player === 'string' && l.player);
 
+/** The two sides' names, which winners are read off. */
+async function sideNames(a: string, b: string, players: string[], opts: FetchOpts): Promise<NameCache> {
+  // Without them the record would show 0–0: an error, never a rejected request, which the page takes for a
+  // Worker without the route.
+  const names: NameCache = await resolveKeys({ t: [a, b], p: players }, opts).catch((err) => {
+    throw new Error(`rivalry names: ${err instanceof Error ? err.message : String(err)}`);
+  });
+  // A read shared with another caller can settle without a side, which would read as 0–0 just the same.
+  if (!names.t.has(cleanKey(a)) || !names.t.has(cleanKey(b))) throw new Error('rivalry names: a side is missing');
+  return names;
+}
+
 /** Throws when the Worker can't answer; a 404 (`isRejectedRequest`) is a Worker without the route. */
 export async function getApiRivalry(a: string, b: string, opts: FetchOpts = {}): Promise<Rivalry> {
   const body = await apiGet<ApiRivalry>(`/records/rivalry?${new URLSearchParams({ a, b })}`, {
@@ -91,15 +103,12 @@ export async function getApiRivalry(a: string, b: string, opts: FetchOpts = {}):
   });
   const leaders = Object.entries(body.leaders ?? {});
   const players = leaders.flatMap(([, l]) => [...lines(l.batting), ...lines(l.bowling)].map((x) => x.player!));
-  // In the browser a failed name read leaves keys standing in, as on the records pages.
-  const names: NameCache | null = await resolveKeys({ t: [a, b], p: players }, opts).catch(() => null);
-  const teamOf = (key: string): Team =>
-    names ? toTeam(key, names) : { id: key, name: key, shortName: key, country: '', logo: teamLogoUrl(key) };
-  const teams: [Team, Team] = [teamOf(a), teamOf(b)];
+  const names = await sideNames(a, b, players, opts);
+  const teams: [Team, Team] = [toTeam(a, names), toTeam(b, names)];
 
   const player = (l: ApiLine): RivalryPlayer => ({
     key: l.player!,
-    name: names?.p.get(l.player!)?.name ?? l.player!,
+    name: names.p.get(l.player!)?.name ?? l.player!,
     image: playerImageUrl(l.player!),
     teamKey: l.team ?? '',
     matches: count(l.matches),
@@ -145,4 +154,135 @@ export async function getApiRivalry(a: string, b: string, opts: FetchOpts = {}):
   }
 
   return { teams, meetings, leaders: out, resultsReady: body.results !== false };
+}
+
+export interface VersusMatch {
+  key: string;
+  format: RivalryFormat;
+  /** Start, ISO. */
+  date: string;
+  result: string | null;
+  winnerKey: string | null;
+  innings: number;
+  notOuts: number;
+  runs: number;
+  balls: number;
+  bowlInnings: number;
+  bowlRuns: number;
+  wickets: number;
+}
+
+export interface VersusBatting {
+  matches: number;
+  innings: number;
+  runs: number;
+  highScore: number;
+  highScoreNotOut: boolean;
+  average: number | null;
+  strikeRate: number | null;
+  hundreds: number;
+  fifties: number;
+}
+
+export interface VersusBowling {
+  matches: number;
+  wickets: number;
+  average: number | null;
+  economy: number | null;
+  strikeRate: number | null;
+  best: string;
+  fiveWickets: number;
+}
+
+/** One player against one side, from the meetings between that side and the player's own. */
+export interface PlayerVersus {
+  /** The player's side, then the other. */
+  teams: [Team, Team];
+  /** Their matches against the side, newest first. */
+  meetings: VersusMatch[];
+  totals: Partial<Record<RivalryScope, { batting: VersusBatting | null; bowling: VersusBowling | null }>>;
+  resultsReady: boolean;
+}
+
+interface ApiVersus {
+  meetings?: unknown;
+  player?: {
+    totals?: Record<string, { batting?: Record<string, unknown> | null; bowling?: Record<string, unknown> | null }>;
+    matches?: Array<Record<string, unknown>>;
+  };
+  results?: boolean;
+}
+
+/** Null from a Worker that predates `p`: it drops the parameter and answers with the leaders. */
+export async function getApiPlayerVersus(
+  side: string,
+  team: string,
+  player: string,
+  opts: FetchOpts = {}
+): Promise<PlayerVersus | null> {
+  const body = await apiGet<ApiVersus>(`/records/rivalry?${new URLSearchParams({ a: side, b: team, p: player })}`, {
+    revalidate: 3600,
+    ...opts,
+  });
+  if (!body.player) return null;
+  const names = await sideNames(side, team, [], opts);
+  const teams: [Team, Team] = [toTeam(side, names), toTeam(team, names)];
+
+  const meetings = (body.player.matches ?? []).flatMap((m): VersusMatch[] => {
+    const format = FORMAT_OF[count(m.format)];
+    if (typeof m.key !== 'string' || !format || num(m.t) === null) return [];
+    const result = typeof m.result === 'string' && m.result ? m.result : null;
+    return [
+      {
+        key: m.key,
+        format,
+        date: new Date(m.t as number).toISOString(),
+        result,
+        winnerKey: attributeResult(result, teams[0], teams[1]).winnerKey,
+        innings: count(m.innings),
+        notOuts: count(m.notOuts),
+        runs: count(m.runs),
+        balls: count(m.balls),
+        bowlInnings: count(m.bowlInnings),
+        bowlRuns: count(m.bowlRuns),
+        wickets: count(m.wickets),
+      },
+    ];
+  });
+
+  const totals: PlayerVersus['totals'] = {};
+  for (const [code, t] of Object.entries(body.player.totals ?? {})) {
+    const scope = SCOPE_OF[code];
+    if (!scope) continue;
+    const bat = t.batting;
+    const bowl = t.bowling;
+    totals[scope] = {
+      batting: bat
+        ? {
+            matches: count(bat.matches),
+            innings: count(bat.innings),
+            runs: count(bat.runs),
+            highScore: count(bat.highScore),
+            highScoreNotOut: bat.highScoreNotOut === true,
+            average: num(bat.average),
+            strikeRate: num(bat.strikeRate),
+            hundreds: count(bat.hundreds),
+            fifties: count(bat.fifties),
+          }
+        : null,
+      bowling: bowl
+        ? {
+            matches: count(bowl.matches),
+            wickets: count(bowl.wickets),
+            average: num(bowl.average),
+            economy: num(bowl.economy),
+            strikeRate: num(bowl.strikeRate),
+            best: typeof bowl.bestBowling === 'string' ? bowl.bestBowling : '',
+            fiveWickets: count(bowl.fiveWickets),
+          }
+        : null,
+    };
+  }
+
+  return { teams, meetings, totals, resultsReady: body.results !== false };
 }

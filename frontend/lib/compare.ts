@@ -3,11 +3,57 @@ import type { PlayerBattingCareer, PlayerBowlingCareer, PlayerFormEntry, PlayerP
 import { isKey } from './api';
 import { formatSlug, readMatchupQuery } from './matchup';
 
-export type CompareMode = '' | 'batters' | 'bowlers' | 'teams';
+export const COMPARE_TITLE = 'Compare players and teams';
+
+/** What one side of the board is. The pair decides the comparison. */
+export type SideRole = 'batter' | 'bowler' | 'team';
+export type CompareMode =
+  | ''
+  | 'batters'
+  | 'bowlers'
+  | 'teams'
+  | 'bowler-batter'
+  | 'batter-team'
+  | 'team-batter'
+  | 'bowler-team'
+  | 'team-bowler';
 export type CareerMode = 'batters' | 'bowlers';
 
 export const COMPARE_FORMATS = ['Test', 'ODI', 'T20I'] as const;
 export type CompareFormat = (typeof COMPARE_FORMATS)[number];
+export type CompareKind = 'matchup' | 'careers' | 'teams' | 'player-team';
+
+// The four modes from before the sides had roles keep their names, so shared links still open.
+const NAMED: Array<[CompareMode, SideRole, SideRole]> = [
+  ['', 'batter', 'bowler'],
+  ['batters', 'batter', 'batter'],
+  ['bowlers', 'bowler', 'bowler'],
+  ['teams', 'team', 'team'],
+];
+const ROLES: SideRole[] = ['batter', 'bowler', 'team'];
+
+export function rolesOf(mode: CompareMode): [SideRole, SideRole] {
+  const named = NAMED.find(([m]) => m === mode);
+  if (named) return [named[1], named[2]];
+  const [one, two] = mode.split('-') as [SideRole, SideRole];
+  return [one, two];
+}
+
+export function modeOf([one, two]: [SideRole, SideRole]): CompareMode {
+  return NAMED.find(([, a, b]) => a === one && b === two)?.[0] ?? (`${one}-${two}` as CompareMode);
+}
+
+const MODES = new Set<string>(ROLES.flatMap((one) => ROLES.map((two) => modeOf([one, two]))));
+
+export function kindOf(mode: CompareMode): CompareKind {
+  const [one, two] = rolesOf(mode);
+  if (one === 'team' && two === 'team') return 'teams';
+  if (one === 'team' || two === 'team') return 'player-team';
+  return one === two ? 'careers' : 'matchup';
+}
+
+/** Batter v bowler keeps its old `bat` and `bowl`; every other pair is `a` and `b`, in the order shown. */
+export const slotKeys = (mode: CompareMode): ['bat', 'bowl'] | ['a', 'b'] => (mode ? ['a', 'b'] : ['bat', 'bowl']);
 
 /** `mode` empty is batter v bowler (`bat`, `bowl`), so links shared before the modes keep working. */
 export const COMPARE_QUERY_DEFAULTS = {
@@ -23,44 +69,59 @@ export type CompareQuery = typeof COMPARE_QUERY_DEFAULTS;
 const CAREER_FORMAT_SLUGS = new Set(['all', ...COMPARE_FORMATS.map(formatSlug)]);
 const keyParam = (raw: string | null) => (raw && isKey(raw) ? raw : '');
 
+/** A matchup's formats are the pair's own; every other comparison reads Test, ODI, T20I or all. */
+const keptFormat = (mode: CompareMode, format: string) =>
+  kindOf(mode) === 'matchup'
+    ? format === 'all' || !/^[a-z0-9-]{1,24}$/.test(format)
+      ? ''
+      : format
+    : CAREER_FORMAT_SLUGS.has(format)
+      ? format
+      : '';
+
 export function readCompareQuery(q: URLSearchParams): CompareQuery {
-  const mode = q.get('mode');
-  if (mode !== 'batters' && mode !== 'bowlers' && mode !== 'teams') return { ...COMPARE_QUERY_DEFAULTS, ...readMatchupQuery(q) };
-  const a = keyParam(q.get('a'));
-  const b = keyParam(q.get('b'));
-  const format = q.get('format') ?? '';
-  return {
-    ...COMPARE_QUERY_DEFAULTS,
-    mode,
-    a,
-    b: b === a ? '' : b,
-    format: CAREER_FORMAT_SLUGS.has(format) ? format : '',
-  };
+  const mode = q.get('mode') ?? '';
+  if (!mode || !MODES.has(mode)) return { ...COMPARE_QUERY_DEFAULTS, ...readMatchupQuery(q) };
+  return modeQuery(mode as CompareMode, [keyParam(q.get('a')), keyParam(q.get('b'))], q.get('format') ?? '');
 }
 
 export const careerMode = (mode: string): CareerMode | null => (mode === 'batters' || mode === 'bowlers' ? mode : null);
 
 export type Pair = [string, string];
 
-/** Who comes along to a mode not visited yet: the batter to Batters, the bowler to Bowlers. No one to or from Teams. */
-export function carriedPair(from: CompareMode, to: CompareMode, [first, second]: Pair): Pair {
-  if (from === 'teams' || to === 'teams') return ['', ''];
-  if (from && to) return [first, second];
-  if (!from) return [to === 'bowlers' ? second : first, ''];
-  // A lone player in either slot comes along.
-  const one = first || second;
-  return from === 'bowlers' ? ['', one] : [one, ''];
+/** The whole query for a mode: the other keys cleared, and only a format it can read kept. */
+export function modeQuery(mode: CompareMode, [first, second]: Pair, format: string): CompareQuery {
+  const [k1, k2] = slotKeys(mode);
+  // One player can't face themselves, nor a side itself; a player and a side are different keys.
+  const same = kindOf(mode) !== 'player-team' && second === first;
+  return { ...COMPARE_QUERY_DEFAULTS, mode, format: keptFormat(mode, format), [k1]: first, [k2]: same ? '' : second };
 }
 
-/** The whole query for a mode: the other mode's keys cleared, and only a format it can read kept. */
-export function modeQuery(mode: CompareMode, [first, second]: Pair, format: string): CompareQuery {
-  const kept = mode ? (CAREER_FORMAT_SLUGS.has(format) ? format : '') : format === 'all' ? '' : format;
-  const pair = {
-    [mode ? 'a' : 'bat']: first,
-    [mode ? 'b' : 'bowl']: second === first ? '' : second,
-  };
-  return { ...COMPARE_QUERY_DEFAULTS, mode, format: kept, ...pair };
+/** One side's role changed: each side keeps its pick unless it turned from a player to a team or back. */
+export function roleChange(q: CompareQuery, side: 0 | 1, role: SideRole): CompareQuery {
+  const from = q.mode as CompareMode;
+  const roles = rolesOf(from);
+  if (roles[side] === role) return q;
+  const [k1, k2] = slotKeys(from);
+  const pair: Pair = [q[k1], q[k2]];
+  if ((roles[side] === 'team') !== (role === 'team')) pair[side] = '';
+  const next: [SideRole, SideRole] = side ? [roles[0], role] : [role, roles[1]];
+  return modeQuery(modeOf(next), pair, q.format);
 }
+
+/** Swap: two players or two sides trade places in their roles; a player and a side swap roles too. */
+export function swapQuery(q: CompareQuery): CompareQuery {
+  const mode = q.mode as CompareMode;
+  const [k1, k2] = slotKeys(mode);
+  const [one, two] = rolesOf(mode);
+  const next = kindOf(mode) === 'player-team' ? modeOf([two, one]) : mode;
+  // A matchup's formats belong to the pair, which a swap changes.
+  return modeQuery(next, [q[k2], q[k1]], kindOf(mode) === 'matchup' ? '' : q.format);
+}
+
+const capital = (r: SideRole) => r[0].toUpperCase() + r.slice(1);
+/** "Batter vs Team". */
+export const compareTitle = (mode: CompareMode) => rolesOf(mode).map(capital).join(' vs ');
 
 const battingIn = (p: PlayerProfile, format: CompareFormat): PlayerBattingCareer | null => {
   const row = p.batting.find((r) => r.international && !r.partOf && r.format === format);

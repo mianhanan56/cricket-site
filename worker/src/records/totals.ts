@@ -308,3 +308,45 @@ export function rankRivalry(meetings: RivalryMeeting[]) {
   }
   return { meetings: meetings.map(({ key, format, t, t1, t2, result }) => ({ key, format, t, t1, t2, result })), leaders };
 }
+
+/**
+ * One player's part in the meetings: their totals per format and for all three (-1), and each
+ * match they played, newest first. A match whose card isn't read yet can't say, so it is left out.
+ */
+export function playerInRivalry(meetings: RivalryMeeting[], player: string) {
+  const played = meetings.flatMap((m) => {
+    const line = m.lines?.find((l) => l.player === player);
+    return line ? [{ m, line }] : [];
+  });
+  const totals: Record<string, { batting: BattingRow | null; bowling: BowlingRow | null }> = {};
+  for (const format of [3, 1, 2, -1]) {
+    const lines = played
+      .filter(({ m }) => format === -1 || m.format === format)
+      .sort((a, b) => a.m.t - b.m.t)
+      .map(({ line }) => [line]);
+    if (!lines.length) continue;
+    const [t] = addUp(lines);
+    totals[format] = {
+      batting: t.inns ? battingRow(t) : null,
+      bowling: t.bowlInns || t.wickets ? bowlingRow(t) : null,
+    };
+  }
+  return {
+    key: player,
+    totals,
+    matches: played.map(({ m, line: l }) => ({
+      key: m.key,
+      format: m.format,
+      t: m.t,
+      result: m.result,
+      innings: l.inns,
+      notOuts: l.notOuts,
+      runs: l.runs,
+      balls: l.balls,
+      bowlInnings: l.bowlInns,
+      bowlBalls: l.bowlBalls,
+      bowlRuns: l.bowlRuns,
+      wickets: l.wickets,
+    })),
+  };
+}

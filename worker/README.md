@@ -537,7 +537,7 @@ The upstream has no per-year records, so a Durable Object (`src/records/builder.
 | Route | TTL | Answers |
 | --- | --- | --- |
 | `/records/year` | 1d past years, 10m this year | `year`, `format` (-1 all, 1 ODI, 2 T20I, 3 Test), `type` (as `/records/top`), `page` 1–10 → `{batting}` or `{bowling}` in `/records/top`'s row shape, plus `notOuts`, `highScoreNotOut`, `innings`, `balls`, `runs`, `bestBowling`. 404 until the year is finished (held 60s). Years only: `type` 7 highest scores → `{innings}`, 8 best bowling → `{figures}`, a row an innings with `opponent`, `match`, `nth`, `format`, `date` |
-| `/records/rivalry` | 1h | `a`, `b` — team keys → the two sides' meetings and their leading batters and bowlers, for Compare |
+| `/records/rivalry` | 1h | `a`, `b` — team keys → the two sides' meetings and their leading batters and bowlers, for Compare; with `p` (a player of `a`), that player's totals per format and figure in each match instead of the leaders |
 | `/records/years` | 10m | `{years: {"-1": [...], "1": [...], "2": [...], "3": [...]}, building}` — the finished years per format, newest first |
 | `/records/status` | 1m | progress: walk and upkeep per format, matches counted/waiting/stuck/no play, team checks, writes today, halt reason, last error |
 
@@ -571,6 +571,11 @@ A year is finished for a format when the walk has passed its 1 January and none 
 is still waiting. After the walk, an hourly upkeep per format reads back from today until it is a
 week behind the newest result it had already listed, over as many ticks as that takes, so a gap
 of any length (an outage, a halt) is caught up.
+
+Each match keeps its list row's result sentence (`/rivalry`, for Compare's Teams mode). A store
+from before that column reads every list once more from today to its end, 4 pages a format a
+tick; until it is done `/rivalry` says `results: false` and the site hides the wins. Three empty
+pages in a row, 30 min apart, end it early; a page with rows resets that count.
 
 Limits it keeps to: a full build is ~570 pages, ~145 team checks and ~10.6k cards: about a day and a half (28 cards a tick while the walk runs, 40 after).
 Rows written are the tightest free-plan limit (100k a day, account-wide, and every LiveHub

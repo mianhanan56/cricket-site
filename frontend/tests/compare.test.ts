@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { PlayerBattingCareer, PlayerBowlingCareer, PlayerFormEntry, PlayerProfile } from '../types';
 import {
-  carriedPair,
   compareFormats,
+  compareTitle,
   compareRows,
   defaultFormat,
   formFigure,
@@ -13,6 +13,12 @@ import {
   pickedFormats,
   readCompareQuery,
   recentIn,
+  roleChange,
+  rolesOf,
+  swapQuery,
+  kindOf,
+  modeOf,
+  type CompareQuery,
 } from '../lib/compare';
 
 const bat = (format: string, extra: Partial<PlayerBattingCareer> = {}): PlayerBattingCareer => ({
@@ -268,18 +274,50 @@ describe('recent innings', () => {
   });
 });
 
-describe('switching mode', () => {
-  it('takes the batter to Batters and the bowler to Bowlers', () => {
-    assert.deepEqual(carriedPair('', 'batters', ['BAT', 'BOWL']), ['BAT', '']);
-    assert.deepEqual(carriedPair('', 'bowlers', ['BAT', 'BOWL']), ['BOWL', '']);
-    assert.deepEqual(carriedPair('batters', 'bowlers', ['A', 'B']), ['A', 'B']);
+const q = (mode: string, a: string, b: string, format = ''): CompareQuery => modeQuery(mode as never, [a, b], format);
+
+describe('each side’s role', () => {
+  it('names every pair of roles, the four old modes by their old names', () => {
+    assert.deepEqual(rolesOf(''), ['batter', 'bowler']);
+    assert.deepEqual(rolesOf('team-bowler'), ['team', 'bowler']);
+    assert.equal(modeOf(['batter', 'batter']), 'batters');
+    assert.equal(modeOf(['batter', 'team']), 'batter-team');
+    assert.deepEqual(
+      ['', 'batters', 'teams', 'bowler-batter', 'team-batter'].map((m) => kindOf(m as never)),
+      ['matchup', 'careers', 'teams', 'matchup', 'player-team']
+    );
+    assert.equal(compareTitle('team-bowler'), 'Team vs Bowler');
   });
 
-  it('brings a lone player back to the matching side of the matchup', () => {
-    assert.deepEqual(carriedPair('batters', '', ['A', 'B']), ['A', '']);
-    assert.deepEqual(carriedPair('batters', '', ['', 'B']), ['B', '']);
-    assert.deepEqual(carriedPair('bowlers', '', ['', 'B']), ['', 'B']);
-    assert.deepEqual(carriedPair('bowlers', '', ['A', '']), ['', 'A']);
+  it('keeps each side’s pick unless it turns from a player to a team or back', () => {
+    // Bowler to batter: the same player, now compared as a batter.
+    assert.deepEqual(roleChange(q('', 'BAT', 'BOWL', 'test'), 1, 'batter'), q('batters', 'BAT', 'BOWL', 'test'));
+    assert.deepEqual(roleChange(q('', 'BAT', 'BOWL'), 1, 'team'), q('batter-team', 'BAT', ''));
+    assert.deepEqual(roleChange(q('batter-team', 'BAT', 'Q'), 0, 'team'), q('teams', '', 'Q'));
+    assert.deepEqual(roleChange(q('teams', 'Q', 'S'), 0, 'bowler'), q('bowler-team', '', 'S'));
+    const same = q('batters', 'A', 'B');
+    assert.equal(roleChange(same, 0, 'batter'), same);
+  });
+
+  it('swaps two players within their roles, and a player and a side with theirs', () => {
+    assert.deepEqual(
+      swapQuery(q('', 'BAT', 'BOWL', 'test')),
+      q('', 'BOWL', 'BAT'),
+      'a matchup’s format goes with the pair'
+    );
+    assert.deepEqual(swapQuery(q('batter-team', 'P', 'Q', 'odi')), q('team-batter', 'Q', 'P', 'odi'));
+  });
+
+  it('reads every pair from the URL, and a mode it doesn’t know as batter v bowler', () => {
+    const r = readCompareQuery(new URLSearchParams('mode=team-bowler&a=Q&b=P&format=t20i'));
+    assert.deepEqual([r.mode, r.a, r.b, r.format], ['team-bowler', 'Q', 'P', 't20i']);
+    assert.equal(
+      readCompareQuery(new URLSearchParams('mode=batter-team&a=O&b=O')).b,
+      'O',
+      'a player and a side may share a key'
+    );
+    assert.equal(readCompareQuery(new URLSearchParams('mode=team-team&bat=A')).bat, 'A');
+    assert.equal(readCompareQuery(new URLSearchParams('mode=bowler-batter&a=A&b=B&format=ipl')).format, 'ipl');
   });
 
   it('writes only the new mode’s keys, and only a format it can read', () => {
@@ -340,10 +378,14 @@ describe('Teams mode', () => {
     assert.equal(readCompareQuery(new URLSearchParams('mode=teams&a=Q&format=nope')).format, '');
   });
 
-  it('takes no player into Teams and no team out of it', () => {
-    assert.deepEqual(carriedPair('batters', 'teams', ['A', 'B']), ['', '']);
-    assert.deepEqual(carriedPair('', 'teams', ['BAT', 'BOWL']), ['', '']);
-    assert.deepEqual(carriedPair('teams', 'bowlers', ['Q', 'S']), ['', '']);
-    assert.deepEqual(modeQuery('teams', ['Q', 'S'], 'all'), { mode: 'teams', bat: '', bowl: '', a: 'Q', b: 'S', format: 'all' });
+  it('keeps both sides and the format', () => {
+    assert.deepEqual(modeQuery('teams', ['Q', 'S'], 'all'), {
+      mode: 'teams',
+      bat: '',
+      bowl: '',
+      a: 'Q',
+      b: 'S',
+      format: 'all',
+    });
   });
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import Link from 'next/link';
 import type { Team, TeamCrest } from '@/types';
 import { isRejectedRequest, teamLogoUrl } from '@/lib/api';
@@ -31,10 +31,7 @@ import compareStyles from './PlayerCompare.module.scss';
 import styles from './TeamCompare.module.scss';
 
 type RivalryState =
-  | { status: 'loading' }
-  | { status: 'ready'; rivalry: Rivalry }
-  | { status: 'error' }
-  | { status: 'unavailable' };
+  { status: 'loading' } | { status: 'ready'; rivalry: Rivalry } | { status: 'error' } | { status: 'unavailable' };
 
 const READ_TTL_MS = 10 * 60_000;
 const reads = new Map<string, { at: number; read: Promise<Rivalry | null> }>();
@@ -54,7 +51,8 @@ function readRivalry(a: string, b: string) {
 
 function useRivalry(a: string, b: string, attempt: number): RivalryState {
   const [state, setState] = useState<{ id: string; state: RivalryState } | null>(null);
-  const id = a && b ? `${a}|${b}` : '';
+  // The attempt is part of the id, so Try again shows loading rather than the error it replaces.
+  const id = a && b ? `${a}|${b}|${attempt}` : '';
   useEffect(() => {
     if (!id) return;
     let live = true;
@@ -66,7 +64,7 @@ function useRivalry(a: string, b: string, attempt: number): RivalryState {
     return () => {
       live = false;
     };
-  }, [id, a, b, attempt]);
+  }, [id, a, b]);
   return state?.id === id ? state.state : { status: 'loading' };
 }
 
@@ -74,117 +72,54 @@ const fmtDate = (iso: string) => formatInZone(iso, 'date', SERVER_ZONE);
 const rate = (n: number | null) => (n === null ? '—' : n.toFixed(2));
 const MEETINGS_OPEN = 5;
 
-export default function TeamCompare({
-  teams,
+/** The men's international sides, as the team search boxes list them. */
+export const teamOptions = (teams: TeamCrest[]): SearchEntity[] =>
+  teams.map((t) => ({
+    type: 'team',
+    id: t.id,
+    label: t.name,
+    sub: t.shortName,
+    href: `/teams/${t.id}`,
+    hay: `${t.name} ${t.shortName}`.toLowerCase(),
+    logo: t.logo,
+  }));
+
+export function crestFor(teams: TeamCrest[], id: string): TeamCrest | null {
+  if (!id) return null;
+  return teams.find((t) => t.id === id) ?? { id, name: id, shortName: id, logo: teamLogoUrl(id) };
+}
+
+/** Two sides' record, meetings and leaders, under the board. */
+export function TeamRivalry({
   pair: [a, b],
   format,
-  onPick,
-  onRemove,
-  onSwap,
   onFormat,
+  onRetried,
 }: {
-  /** The men's international sides offered in the search boxes. */
-  teams: TeamCrest[];
   pair: Pair;
   format: string;
-  onPick: (side: 0 | 1, id: string) => void;
-  onRemove: (side: 0 | 1) => void;
-  onSwap: () => void;
   onFormat: (format: string) => void;
+  /** Try again's button goes while it reloads: where focus goes instead. */
+  onRetried: () => void;
 }) {
   const [attempt, setAttempt] = useState(0);
   const state = useRivalry(a, b, attempt);
-  const faceoffRef = useRef<HTMLElement>(null);
-  const firstInput = useRef<HTMLInputElement>(null);
-  const secondInput = useRef<HTMLInputElement>(null);
-
-  const options = useMemo(
-    () =>
-      teams.map(
-        (t): SearchEntity => ({
-          type: 'team',
-          id: t.id,
-          label: t.name,
-          sub: t.shortName,
-          href: `/teams/${t.id}`,
-          hay: `${t.name} ${t.shortName}`.toLowerCase(),
-          logo: t.logo,
-        })
-      ),
-    [teams]
-  );
-
-  const crestOf = (id: string): TeamCrest | null => {
-    if (!id) return null;
-    const listed = teams.find((t) => t.id === id);
-    if (listed) return listed;
-    const named = state.status === 'ready' ? state.rivalry.teams.find((t) => t.id === id) : undefined;
-    return named
-      ? { id, name: named.name, shortName: named.shortName, logo: named.logo ?? null }
-      : { id, name: id, shortName: id, logo: teamLogoUrl(id) };
-  };
-
-  const pick = (side: 0 | 1, id: string) => {
-    onPick(side, id);
-    const next = side === 0 ? (b ? null : secondInput) : a ? null : firstInput;
-    requestAnimationFrame(() => (next?.current ?? faceoffRef.current)?.focus());
-  };
-
-  const remove = (side: 0 | 1) => {
-    onRemove(side);
-    requestAnimationFrame(() => (side ? secondInput : firstInput).current?.focus());
-  };
-
   return (
-    <>
-      <section className={compareStyles.faceoff} aria-label="Teams" ref={faceoffRef} tabIndex={-1}>
-        <TeamSide
-          team={crestOf(a)}
-          search="Search team"
-          options={options}
-          exclude={b}
-          inputRef={firstInput}
-          onPick={(id) => pick(0, id)}
-          onRemove={() => remove(0)}
-        />
-        <button
-          type="button"
-          className={compareStyles.swap}
-          aria-label="Swap teams"
-          disabled={!a && !b}
-          onClick={onSwap}
-        >
-          <Icon name="compare" size={20} />
-        </button>
-        <TeamSide
-          team={crestOf(b)}
-          search="Search another team"
-          options={options}
-          exclude={a}
-          inputRef={secondInput}
-          onPick={(id) => pick(1, id)}
-          onRemove={() => remove(1)}
-        />
-      </section>
-
-      {a && b && (
-        <RivalryResult
-          key={`${a}|${b}`}
-          state={state}
-          format={format}
-          onFormat={onFormat}
-          onRetry={() => {
-            reads.delete(`${a}|${b}`);
-            setAttempt((n) => n + 1);
-            faceoffRef.current?.focus({ preventScroll: true });
-          }}
-        />
-      )}
-    </>
+    <RivalryResult
+      key={`${a}|${b}`}
+      state={state}
+      format={format}
+      onFormat={onFormat}
+      onRetry={() => {
+        reads.delete(`${a}|${b}`);
+        setAttempt((n) => n + 1);
+        onRetried();
+      }}
+    />
   );
 }
 
-function TeamSide({
+export function TeamSide({
   team,
   search,
   options,
@@ -202,20 +137,14 @@ function TeamSide({
   onRemove: () => void;
 }) {
   return (
-    <div className={compareStyles.side}>
-      <span className={compareStyles.role}>Team</span>
+    <>
       {team ? (
         <>
           <TeamBadge name={team.name} shortName={team.shortName} logo={team.logo} size="lg" />
           <Link href={`/teams/${team.id}`} className={compareStyles.name}>
             {team.name}
           </Link>
-          <button
-            type="button"
-            className={compareStyles.remove}
-            aria-label={`Remove ${team.name}`}
-            onClick={onRemove}
-          >
+          <button type="button" className={compareStyles.remove} aria-label={`Remove ${team.name}`} onClick={onRemove}>
             <Icon name="close" size={16} />
           </button>
         </>
@@ -234,7 +163,7 @@ function TeamSide({
           />
         </>
       )}
-    </div>
+    </>
   );
 }
 
@@ -280,6 +209,10 @@ function RivalryResult({
   const picked = pickedRivalryFormat(r, format);
   const meetings = meetingsIn(r, picked);
   const leaders = r.leaders[scopeOf(picked)];
+  const lists = [
+    { title: 'Most runs', rows: leaders?.batting ?? [] },
+    { title: 'Most wickets', rows: leaders?.bowling ?? [] },
+  ].filter((l) => l.rows.length);
 
   return (
     <div className={compareStyles.result}>
@@ -294,10 +227,11 @@ function RivalryResult({
       )}
       <RecordCard rivalry={r} meetings={meetings} title={recordTitle(picked, meetings)} />
       <Meetings key={picked ?? 'all'} rivalry={r} meetings={meetings} />
-      {leaders && (
+      {lists.length > 0 && (
         <div className={styles.leaders}>
-          <Leaders title="Most runs" teams={r.teams} rows={leaders.batting} />
-          <Leaders title="Most wickets" teams={r.teams} rows={leaders.bowling} />
+          {lists.map((l) => (
+            <Leaders key={l.title} title={l.title} teams={r.teams} rows={l.rows} />
+          ))}
         </div>
       )}
     </div>
@@ -318,6 +252,7 @@ function RecordCard({
   const rec = recordOf(meetings, [one.id, two.id]);
   const decided = rec.wins[0] + rec.wins[1];
   const share = decided ? Math.round((rec.wins[0] / decided) * 100) : 50;
+  const gap = share > 0 && share < 100 ? 1 : 0;
   const others = [
     rec.drawn > 0 && `${rec.drawn} drawn, tied or no result`,
     rec.unresolved > 0 && `${plural(rec.unresolved, 'result', 'results')} not on record`,
@@ -329,17 +264,28 @@ function RecordCard({
         {title}
       </h2>
       <div className={styles.record}>
-        <Score team={one} wins={r.resultsReady ? rec.wins[0] : null} leading={rec.wins[0] > rec.wins[1]} />
+        <Score
+          team={one}
+          wins={r.resultsReady ? rec.wins[0] : null}
+          leading={r.resultsReady && rec.wins[0] > rec.wins[1]}
+        />
         <p className={styles.played}>
           <span className={styles.playedNum}>{rec.played}</span>
           <span className={styles.playedLabel}>{rec.played === 1 ? 'match' : 'matches'}</span>
         </p>
-        <Score team={two} wins={r.resultsReady ? rec.wins[1] : null} leading={rec.wins[1] > rec.wins[0]} end />
+        <Score
+          team={two}
+          wins={r.resultsReady ? rec.wins[1] : null}
+          leading={r.resultsReady && rec.wins[1] > rec.wins[0]}
+          end
+        />
       </div>
       {r.resultsReady && decided > 0 && (
         <svg className={styles.bar} viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
-          <rect className={styles.barOne} x="0" y="0" width={share} height="6" />
-          <rect className={styles.barTwo} x={share} y="0" width={100 - share} height="6" />
+          {share > 0 && <rect className={styles.barOne} x="0" y="0" width={share - gap / 2} height="6" />}
+          {share < 100 && (
+            <rect className={styles.barTwo} x={share + gap / 2} y="0" width={100 - share - gap / 2} height="6" />
+          )}
         </svg>
       )}
       {r.resultsReady && others.length > 0 && <p className={styles.others}>{others.join(' · ')}</p>}
@@ -373,7 +319,7 @@ function Meetings({ rivalry: r, meetings }: { rivalry: Rivalry; meetings: Rivalr
       <h2 id={headingId} className={styles.heading}>
         {meetings.length > MEETINGS_OPEN ? 'Last meetings' : 'Meetings'}
       </h2>
-      <ol className={styles.rows}>
+      <ol className={formStyles.list}>
         {shown.map((m) => (
           <FormRow
             key={m.key}
@@ -408,7 +354,6 @@ function Leaders({
 }) {
   const headingId = useId();
   const short = (key: string) => teams.find((t) => t.id === key)?.shortName ?? '';
-  if (!rows.length) return null;
   return (
     <section className={formStyles.card} aria-labelledby={headingId}>
       <h2 id={headingId} className={styles.heading}>
@@ -442,17 +387,24 @@ const bowlingLine = (p: RivalryBowler) => [
   p.best ? `best ${p.best}` : null,
 ];
 
-function RivalrySkeleton() {
+export function RivalrySkeleton() {
   return (
-    <div className={`${formStyles.card} ${stagger}`} aria-busy="true">
+    <div className={`${compareStyles.result} ${stagger}`} aria-busy="true">
       <span className={styles.srOnly} role="status">
         Loading their meetings
       </span>
-      <Skeleton variant="text" width="40" />
-      <Skeleton className={styles.skRecord} />
-      {[0, 1, 2].map((i) => (
-        <Skeleton key={i} className={styles.skRow} />
-      ))}
+      <div className={formStyles.card}>
+        <Skeleton variant="text" width="40" />
+        <Skeleton className={styles.skBlock} />
+      </div>
+      <div className={formStyles.card}>
+        <Skeleton variant="text" width="30" />
+        <div className={formStyles.list}>
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className={styles.skBlock} />
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

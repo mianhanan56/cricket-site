@@ -386,6 +386,17 @@ test('a rivalry lists every meeting with play, newest first, and ranks the playe
   assert.deepEqual([r.leaders[-1].bowling[0].player, r.leaders[-1].bowling[0].wickets], ['BCN', 24]);
   assert.ok(r.leaders[3].batting.length <= 5);
   assert.deepEqual((await ask(b, '/rivalry?a=Q&b=1MB')).meetings, [], 'only a no-play warm-up between them');
+
+  const one = await ask(b, '/rivalry?a=S&b=Q&p=BCN');
+  assert.equal(one.leaders, undefined, 'one player asked for: their part, not the leaders');
+  assert.equal(one.player.key, 'BCN');
+  assert.equal(one.player.totals[-1].bowling.wickets, 24);
+  assert.equal(one.player.totals[3].bowling.matches, 2);
+  const ts = one.player.matches.map((m: { t: number }) => m.t);
+  assert.deepEqual(ts, [...ts].sort((x, y) => y - x), 'newest first');
+  assert.equal(one.player.matches.reduce((n: number, m: { wickets: number }) => n + m.wickets, 0), 24);
+  const none = await ask(b, '/rivalry?a=S&b=Q&p=ZZZ');
+  assert.deepEqual([none.player.totals, none.player.matches], [{}, []], 'never played them');
 });
 
 test('a store from before results gets them from one more read of each list, then says so', async (t) => {
@@ -422,6 +433,26 @@ test('a store from before results gets them from one more read of each list, the
   // A second start finds the column and the mark, and reads nothing again.
   builder(sql);
   assert.equal(sql.exec("SELECT COUNT(*) AS n FROM meta WHERE k LIKE 'fill:%'").one().n, 0);
+});
+
+test('a page with rows clears the results pass’s count of empty pages', () => {
+  const { b, sql } = builder();
+  const f = b as unknown as { filled: (format: number, page: number, rows: unknown[], now: number, touched: Set<string>) => boolean };
+  sql.exec("INSERT INTO meta (k, v) VALUES ('fill:3', '-5'), ('reach:3', '0')");
+  const empty = (at: number) => f.filled(3, -5, [], at, new Set());
+  const filling = () => sql.exec("SELECT COUNT(*) AS n FROM meta WHERE k = 'fill:3'").one().n === 1;
+  const gap = 31 * 60_000;
+  empty(NOW);
+  empty(NOW + gap);
+  const full = (page: number, at: number) => f.filled(3, page, [fixture('T9', 'Q', 'S', '11/25/2025')], at, new Set());
+  full(-5, NOW + gap + 1);
+  assert.equal(sql.exec("SELECT v FROM meta WHERE k = 'fill_empties:3'").one().v, '2', 'the same page again is no progress');
+  full(-6, NOW + 2 * gap);
+  empty(NOW + 3 * gap);
+  empty(NOW + 4 * gap);
+  assert.ok(filling(), 'two empties since the last full page are not the end');
+  empty(NOW + 5 * gap);
+  assert.ok(!filling(), 'three in a row are');
 });
 
 test('a fresh store needs no results pass', () => {

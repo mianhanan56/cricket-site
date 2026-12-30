@@ -1,7 +1,6 @@
 import { pageMeta } from '@/lib/seo';
 import { getRankings } from '@/lib/rankings';
 import { rankedDirectory } from '@/lib/directory';
-import { PageHeader } from '@/components/ui/Section';
 import PlayerCompare from '@/components/player/compare/PlayerCompare';
 import styles from '../players.module.scss';
 
@@ -23,7 +22,6 @@ export default async function ComparePlayersPage() {
     .map(({ id, name, shortName, logo }) => ({ id, name, shortName, logo }));
   return (
     <div className={styles.page}>
-      <PageHeader eyebrow="Compare" title="Compare players and teams" />
       <PlayerCompare teams={men} />
     </div>
   );
