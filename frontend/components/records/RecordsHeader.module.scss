@@ -12,10 +12,25 @@
   }
 }
 
-.mobileTools {
+// The format pills, the most-switched choice, sit under the heading at every width.
+.formats {
   display: flex;
   align-items: center;
-  gap: $space-2;
+  justify-content: space-between;
+  gap: $space-3;
+  margin-bottom: $space-5;
+}
+
+.formatPills {
+  flex: 1;
+  min-width: 0;
+
+  @include tablet {
+    flex: 0 1 auto;
+  }
+}
+
+.mobileTools {
   margin-bottom: $space-5;
 
   @include tablet {

@@ -36,7 +36,7 @@ export {
 } from './statTables';
 export type { SeriesStatSource } from './statTables';
 export { getApiRecords, getRecordYears, RECORD_MAX_PAGE } from './records';
-export type { RecordFormat, RecordKind, RecordPage, RecordPeriod, RecordRow } from './records';
+export type { RecordFormat, RecordKind, RecordPage, RecordPeriod, RecordRow, RecordYears } from './records';
 export { getApiMatchSeriesSquads, getApiPlayerCatalogue, getApiSeriesSquadTeams, getApiTeamSquad } from './squads';
 export type { PlayerCatalogueRow } from './squads';
 export { attributeResult } from './attribution';

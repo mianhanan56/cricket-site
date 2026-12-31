@@ -239,7 +239,7 @@ const BUILT: Record<string, { params: Record<string, ParamSpec>; ttl: (p: Record
   '/records/year': {
     params: {
       year: { type: 'int', required: true, min: 1877, max: 2100 },
-      format: { type: 'int', enum: [-1, 1, 2, 3], default: -1 },
+      format: { type: 'int', enum: [-1, 1, 2, 3, 20], default: -1 },
       type: { type: 'int', enum: [0, 1, 2, 3, 4, 6, 7, 8], default: 0 },
       page: { type: 'int', default: 1, min: 1, max: 10 },
     },
@@ -247,6 +247,14 @@ const BUILT: Record<string, { params: Record<string, ParamSpec>; ttl: (p: Record
     ttl: (p) => (Number(p.year) < new Date().getUTCFullYear() ? 86_400 : 600),
   },
   '/records/years': { params: {}, ttl: () => 600 },
+  // All-time T20 (T20Is with the leagues): ranked here, as the upstream has no list across competitions.
+  '/records/t20': {
+    params: {
+      type: { type: 'int', enum: [0, 1, 2, 3, 4, 6], default: 0 },
+      page: { type: 'int', default: 1, min: 1, max: 10 },
+    },
+    ttl: () => 3600,
+  },
   '/records/rivalry': {
     params: {
       a: { type: 'string', required: true, pattern: KEY },

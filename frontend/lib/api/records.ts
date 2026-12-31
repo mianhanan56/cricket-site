@@ -4,12 +4,15 @@ import type { Team } from '@/types';
 import { apiGet, type FetchOpts } from './client';
 import { playerImageUrl, resolveKeys, toTeam, type NameCache } from './names';
 
-export type RecordFormat = 'all' | 'test' | 'odi' | 't20i';
+/** `t20` is every T20 with official status: T20Is and the main leagues together. */
+export type RecordFormat = 'all' | 'test' | 'odi' | 't20i' | 't20';
 /** 'all-time' or a calendar year. */
 export type RecordPeriod = 'all-time' | number;
 export type RecordKind = 'RUNS' | 'WICKETS' | 'HUNDREDS' | 'FIFTIES' | 'SIXES' | 'FOURS' | 'HIGH_SCORES' | 'BEST_BOWLING';
 
-const FORMAT_CODES: Record<RecordFormat, number> = { all: -1, test: 3, odi: 1, t20i: 2 };
+const FORMAT_CODES: Record<RecordFormat, number> = { all: -1, test: 3, odi: 1, t20i: 2, t20: 20 };
+/** The Worker's code for a league match inside a T20 list's single innings. */
+const LEAGUE_MATCH = 6;
 const KIND_CODES: Record<RecordKind, number> = { RUNS: 0, WICKETS: 1, FIFTIES: 2, SIXES: 3, FOURS: 4, HUNDREDS: 6, HIGH_SCORES: 7, BEST_BOWLING: 8 };
 
 export const RECORD_PAGE_SIZE = 10;
@@ -160,7 +163,10 @@ const LISTS: Record<RecordKind, keyof ApiRecords> = {
   BEST_BOWLING: 'figures',
 };
 
-const formatOf = (code: number) => (Object.keys(FORMAT_CODES) as RecordFormat[]).find((f) => FORMAT_CODES[f] === code) ?? 'all';
+const formatOf = (code: number): RecordFormat =>
+  code === LEAGUE_MATCH
+    ? 't20'
+    : ((Object.keys(FORMAT_CODES) as RecordFormat[]).find((f) => FORMAT_CODES[f] === code) ?? 'all');
 
 function toInnings(r: ApiRecordInnings, names: NameCache | null): RecordInnings {
   return {
@@ -223,7 +229,10 @@ export async function getApiRecords(
   const qs = new URLSearchParams({ type: String(KIND_CODES[kind]), format: String(FORMAT_CODES[format]), page: String(page) });
   if (period !== 'all-time') qs.set('year', String(period));
   else if (teamKey) qs.set('team', teamKey);
-  const route = period !== 'all-time' ? 'year' : teamKey ? 'team' : 'top';
+  // All-time T20 is ranked by the Worker: the upstream has no list across competitions.
+  const t20 = period === 'all-time' && format === 't20';
+  if (t20) qs.delete('format');
+  const route = period !== 'all-time' ? 'year' : t20 ? 't20' : teamKey ? 'team' : 'top';
   // A finished year only moves when a late card lands; the current one moves with every result.
   const revalidate = period === 'all-time' ? 3600 : period < thisYear() ? 86_400 : 600;
   const body = await apiGet<ApiRecords>(`/records/${route}?${qs}`, { revalidate, ...opts });
@@ -271,13 +280,27 @@ export async function getApiRecords(
   return { rows, hasMore: source.length === RECORD_PAGE_SIZE && page < RECORD_MAX_PAGE };
 }
 
-/** The calendar years with a finished list, newest first, per format. */
-export async function getRecordYears(opts: FetchOpts = {}): Promise<Record<RecordFormat, number[]>> {
+/** Per format the calendar years with a finished list, newest first; `allTime` the formats with an all-time list. */
+export type RecordYears = Record<RecordFormat, number[]> & { allTime: RecordFormat[] };
+
+export async function getRecordYears(opts: FetchOpts = {}): Promise<RecordYears> {
   // Hourly: a page's lowest fetch revalidate becomes the page's, and a year only appears once.
-  const body = await apiGet<{ years?: Record<string, unknown> }>('/records/years', { revalidate: 3600, ...opts });
+  const body = await apiGet<{ years?: Record<string, unknown>; allTime?: unknown }>('/records/years', {
+    revalidate: 3600,
+    ...opts,
+  });
   const years = (code: number) => {
     const list = body.years?.[String(code)];
     return Array.isArray(list) ? list.filter((y): y is number => Number.isInteger(y)).sort((a, b) => b - a) : [];
   };
-  return { all: years(-1), test: years(3), odi: years(1), t20i: years(2) };
+  // The internationals' all-time lists come from the upstream; T20's only once the Worker has built it.
+  const t20AllTime = Array.isArray(body.allTime) && body.allTime.includes(FORMAT_CODES.t20);
+  return {
+    all: years(-1),
+    test: years(3),
+    odi: years(1),
+    t20i: years(2),
+    t20: years(20),
+    allTime: ['all', 'test', 'odi', 't20i', ...(t20AllTime ? (['t20'] as const) : [])],
+  };
 }

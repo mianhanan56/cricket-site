@@ -7,18 +7,20 @@
 // A match counts when its fixture row is a finished Test, ODI or T20I (`fo` is blank on most
 // older rows) and both sides are international teams by the upstream's own records, which
 // leaves out A sides, XIs, U19 and the women's sides that appear in the men's list.
+// "T20" adds the main franchise and domestic T20 competitions to the T20Is (T20_COMPETITIONS).
 
 import { DurableObject } from 'cloudflare:workers';
 import type { ParamValue, RouteDef } from '../routes';
 import { fetchUpstream, READ_DEADLINE_MS } from '../upstream';
-import { isCard, readCard, type PlayerMatch } from './card';
+import { isCard, readCard } from './card';
 import {
   bestBowling,
   highScores,
   packMatch,
   playerInRivalry,
   rankRivalry,
-  rankYear,
+  rankTally,
+  Tally,
   unpackMatch,
   type YearMatch,
 } from './totals';
@@ -27,11 +29,23 @@ export const BUILDER_EPOCH = 1;
 
 /** The upstream's `ft` codes: 3 Test, 1 ODI, 2 T20I. */
 export const FORMATS = [3, 1, 2] as const;
+/** Stored code of the league and domestic T20 matches, which are only ever published inside T20. */
+export const LEAGUES = 6;
+/** Published code of T20Is and those matches together. */
+export const T20 = 20;
+const T20_PARTS = [2, LEAGUES];
+const WALKED = [...FORMATS, LEAGUES];
+// Fixture `st` codes with official T20 status: IPL 5, BBL 6, CPL 7, BPL 9, PSL 11, T20 Blast 20,
+// SA20 24, ILT20 25, MLC 28, Super Smash 29, LPL 31, Syed Mushtaq Ali 39. Left out: 27 (warm-ups,
+// legends and minor leagues mixed in), 4, 16 and 17 (Indian state leagues), 8, 30.
+const T20_COMPETITIONS = new Set([5, 6, 7, 9, 11, 20, 24, 25, 28, 29, 31, 39]);
 const LABELS = new Set(['', 'null', 'Test', 'ODI', 'T20I']);
 const FIRST_YEAR = 1877;
 // Where each format's list runs out (Tests from Dec 1949, ODIs 1971, T20Is 2005): an empty page
 // before then is a hiccup, not the end, unless it keeps coming back.
-const WALK_ENDS: Record<number, number> = { 3: Date.UTC(1953, 0, 1), 1: Date.UTC(1975, 0, 1), 2: Date.UTC(2006, 0, 1) };
+const WALK_ENDS: Record<number, number> = {
+  3: Date.UTC(1953, 0, 1), 1: Date.UTC(1975, 0, 1), 2: Date.UTC(2006, 0, 1), [LEAGUES]: Date.UTC(2004, 0, 1),
+};
 const EMPTY_PAGES_TO_END = 3;
 /** Empty pages count towards the end of a walk at most this often, so a brief outage of `[]` can't end it. */
 const EMPTY_PAGE_GAP_MS = 30 * 60_000;
@@ -39,6 +53,10 @@ const EMPTY_PAGE_GAP_MS = 30 * 60_000;
 // The free plan allows 50 subrequests an invocation.
 const CALLS_PER_TICK = 40;
 const PAGES_PER_FORMAT = 4;
+// The leagues' list is the longest by far (every level of T20 in one), so its walk reads more a tick.
+const LEAGUE_WALK_PAGES = 8;
+/** The all-time T20 lists are ranked from every stored match: at most this often while cards land. */
+const ALL_TIME_MS = 60 * 60_000;
 const WIDTH = 4;
 const TICK_MS = 5 * 60_000;
 const UPKEEP_MS = 60 * 60_000;
@@ -50,6 +68,8 @@ const UPKEEP_OVERLAP_MS = 7 * DAY_MS;
 // Rows written are the free plan's tightest daily limit (100k, account-wide), and LiveHub's
 // alarms spend them too. Past this many in a UTC day the builder waits for the next one.
 const WRITES_PER_DAY = 40_000;
+// The leagues' first walk alone is tens of thousands of rows: it stops for the day here, leaving the rest for the internationals.
+const LEAGUE_WRITES_PER_DAY = 25_000;
 /** Rows read for requests, of the 5M a day the account shares: past it requests are refused, never the live scores. */
 export const READS_PER_DAY = 1_500_000;
 // Idle, this object is dropped from memory within seconds: a tally is saved once it is worth a write.
@@ -58,7 +78,9 @@ const READS_SAVED_AT = 100;
 const EMPTY_AFTER_MS = 3 * DAY_MS;
 
 const FIXTURES: RouteDef = { match: 'records:fixtures', base: 'stats', path: '/fixture/getFixture', method: 'POST', ttl: 0,
-  buildBody: (p) => ({ tl: [5, p.format, 7], page: p.page, wise: '1', type: '0', lang: 'en', formatType: '' }) };
+  buildBody: (p) => ({
+    tl: p.format === LEAGUES ? [5, 2, 0] : [5, p.format, 7], page: p.page, wise: '1', type: '0', lang: 'en', formatType: '',
+  }) };
 const CARD: RouteDef = { match: 'records:card', base: 'php', path: '/getSC4', method: 'GET', ttl: 0 };
 const TEAM_QUERY =
   'query getFinalData($team: String) { getFinalData(ty: 0, sea: "-1", stid: 1, is_t: 0, v: "-1", tf: $team, ' +
@@ -151,12 +173,17 @@ export interface FixtureRow {
   date?: unknown;
   t?: unknown;
   result?: unknown;
+  st?: unknown;
 }
 
 /** A finished international-format match from a fixture row, or null. Year is the local start date's. */
 export function fixtureMatch(row: FixtureRow, format: number) {
-  if (typeof row.mf !== 'string' || !row.mf || row.status !== 2 || row.ft !== format) return null;
-  if (!LABELS.has(row.fo === undefined || row.fo === null ? '' : String(row.fo))) return null;
+  if (typeof row.mf !== 'string' || !row.mf || row.status !== 2) return null;
+  if (format === LEAGUES) {
+    if (row.ft !== 2 || row.fo !== 'T20' || !T20_COMPETITIONS.has(Number(row.st))) return null;
+  } else if (row.ft !== format || !LABELS.has(row.fo === undefined || row.fo === null ? '' : String(row.fo))) {
+    return null;
+  }
   if (typeof row.t1f !== 'string' || typeof row.t2f !== 'string' || !row.t1f || !row.t2f) return null;
   if (typeof row.t !== 'number' || !Number.isFinite(row.t)) return null;
   const year = Number(String(row.date ?? '').split('/')[2]) || new Date(row.t).getUTCFullYear();
@@ -167,6 +194,8 @@ export function fixtureMatch(row: FixtureRow, format: number) {
 
 type Row = Record<string, SqlStorageValue>;
 type Budget = { left: number };
+/** Per format the years built; `allTime` the formats whose all-time lists are built here (T20). */
+type Years = { years: Record<string, number[]>; building: boolean; allTime: number[] };
 
 export class RecordsBuilder extends DurableObject<unknown> {
   private sql: SqlStorage;
@@ -176,8 +205,10 @@ export class RecordsBuilder extends DurableObject<unknown> {
   private read = 0;
   /** What went wrong this tick, for /status. */
   private failures: string[] = [];
+  /** Whether the leagues' walk and cards may still write today. */
+  private leagueRoom = true;
   /** What requests have read since the last run. Rows read are a daily allowance the whole account shares. */
-  private yearsRead: { years: Record<string, number[]>; building: boolean } | null = null;
+  private yearsRead: Years | null = null;
   private readonly pairsRead = new Map<string, Row[]>();
 
   constructor(ctx: DurableObjectState, env: unknown) {
@@ -291,6 +322,8 @@ export class RecordsBuilder extends DurableObject<unknown> {
         return this.year(Number(q.get('format')), Number(q.get('year')), Number(q.get('type')), Number(q.get('page')));
       case '/years':
         return Response.json(this.years());
+      case '/t20':
+        return this.year(T20, 0, Number(q.get('type')), Number(q.get('page')));
       case '/rivalry':
         return this.rivalry(q.get('a') ?? '', q.get('b') ?? '', q.get('p'));
       case '/status':
@@ -326,6 +359,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
       }
       this.written = 0;
       this.failures = [];
+      this.leagueRoom = this.writesToday(now) < LEAGUE_WRITES_PER_DAY;
       const touched = new Set<string>();
       const budget = { left: CALLS_PER_TICK };
       try {
@@ -344,7 +378,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
         }
       }
       try {
-        this.rebuild(touched);
+        this.rebuild(touched, now);
         this.publish();
       } catch (err) {
         this.failures.push(`rebuild: ${describe(err)}`);
@@ -366,11 +400,11 @@ export class RecordsBuilder extends DurableObject<unknown> {
   private nextTick(now: number): number {
     const paused = this.num('paused_until') ?? 0;
     if (paused > now) return paused;
-    const listing = FORMATS.some((f) => !this.meta(`walked:${f}`) || this.meta(`up:${f}`) !== null || this.filling(f));
+    const listing = WALKED.some((f) => !this.meta(`walked:${f}`) || this.meta(`up:${f}`) !== null || this.filling(f));
     const due = this.sql.exec('SELECT 1 FROM matches WHERE state = 0 AND next_at <= ? LIMIT 1', now).toArray().length > 0;
     const unknown = this.sql.exec('SELECT 1 FROM teams WHERE intl IS NULL LIMIT 1').toArray().length > 0;
     if (listing || due || unknown) return now + TICK_MS;
-    const upkeep = Math.min(...FORMATS.map((f) => this.num(`upkeep_at:${f}`) ?? now));
+    const upkeep = Math.min(...WALKED.map((f) => this.num(`upkeep_at:${f}`) ?? now));
     const retry = Number(this.sql.exec('SELECT MIN(next_at) AS at FROM matches WHERE state = 0').one().at ?? Infinity);
     return Math.max(now + TICK_MS, Math.min(upkeep, retry));
   }
@@ -383,12 +417,13 @@ export class RecordsBuilder extends DurableObject<unknown> {
    */
   private async list(now: number, budget: Budget, touched: Set<string>): Promise<void> {
     const jobs: Array<{ format: number; page: number; walking: boolean }> = [];
-    for (const f of FORMATS) {
+    for (const f of WALKED) {
       const walking = !this.meta(`walked:${f}`);
       const upkeepDue = (this.num(`upkeep_at:${f}`) ?? 0) <= now;
       const from = walking ? this.num(`walk:${f}`) ?? 0 : this.num(`up:${f}`) ?? (upkeepDue ? 0 : null);
-      if (from === null) continue;
-      for (let i = 0; i < PAGES_PER_FORMAT && jobs.length < budget.left; i++) jobs.push({ format: f, page: from - i, walking });
+      if (from === null || (f === LEAGUES && walking && !this.leagueRoom)) continue;
+      const pages = walking && f === LEAGUES ? LEAGUE_WALK_PAGES : PAGES_PER_FORMAT;
+      for (let i = 0; i < pages && jobs.length < budget.left; i++) jobs.push({ format: f, page: from - i, walking });
     }
     if (!jobs.length) return;
     budget.left -= jobs.length;
@@ -554,7 +589,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
       return false;
     }
     touched.add(`${m.format}:${m.year}`);
-    this.run('INSERT OR IGNORE INTO teams (key, intl) VALUES (?, NULL), (?, NULL)', m.t1, m.t2);
+    if (m.format !== LEAGUES) this.run('INSERT OR IGNORE INTO teams (key, intl) VALUES (?, NULL), (?, NULL)', m.t1, m.t2);
     return true;
   }
 
@@ -588,14 +623,15 @@ export class RecordsBuilder extends DurableObject<unknown> {
       this.sql.exec('SELECT key, intl FROM teams WHERE intl IS NOT NULL').toArray().map((r) => [String(r.key), r.intl === 1])
     );
     const due = this.sql
-      .exec('SELECT key, format, year, t, t1, t2, tries FROM matches WHERE state = 0 AND next_at <= ? ORDER BY t DESC LIMIT ?',
-        now, budget.left * 3)
+      .exec(`SELECT key, format, year, t, t1, t2, tries FROM matches WHERE state = 0 AND next_at <= ?${this.leagueRoom ? '' : ` AND format <> ${LEAGUES}`}
+        ORDER BY t DESC LIMIT ?`, now, budget.left * 3)
       .toArray();
 
     const fetchable: Row[] = [];
     for (const m of due) {
-      const a = intl.get(String(m.t1));
-      const b = intl.get(String(m.t2));
+      const league = Number(m.format) === LEAGUES;
+      const a = league || intl.get(String(m.t1));
+      const b = league || intl.get(String(m.t2));
       if (a === undefined || b === undefined) continue;
       if (!a || !b) {
         this.setMatch(m, 'state = 2');
@@ -638,37 +674,63 @@ export class RecordsBuilder extends DurableObject<unknown> {
     this.run(`UPDATE matches SET ${set} WHERE year = ? AND format = ? AND key = ?`, ...values, m.year, m.format, m.key);
   }
 
-  /** Recomputes the lists of every year that changed, per format and for all three together. */
-  private rebuild(touched: Set<string>): void {
-    const years = new Set<number>();
+  /**
+   * Recomputes the lists of every year that changed: per format, the three international formats
+   * together (-1), T20Is with the leagues (T20), and now and then T20's all-time lists (year 0).
+   */
+  private rebuild(touched: Set<string>, now: number): void {
+    const intl = new Set<number>();
+    const t20 = new Set<number>();
     for (const t of touched) {
       const [format, year] = t.split(':').map(Number);
-      years.add(year);
-      this.store(format, year, this.sql.exec('SELECT state, tries, data FROM matches WHERE year = ? AND format = ? ORDER BY t', year, format).toArray());
+      (format === LEAGUES ? t20 : intl).add(year);
+      if (format === 2) t20.add(year);
+      if (format === LEAGUES) continue;
+      this.store(format, year, this.sql.exec('SELECT state, tries, t, data FROM matches WHERE year = ? AND format = ?', year, format));
     }
-    for (const year of years) {
-      this.store(-1, year, this.sql.exec('SELECT state, tries, data FROM matches WHERE year = ? AND state = 1 ORDER BY t', year).toArray());
+    const counted = (year: number, formats: readonly number[], state = '') =>
+      this.sql.exec(`SELECT state, tries, t, data FROM matches WHERE year = ? AND format IN (${formats.join(',')})${state}`, year);
+    for (const year of intl) this.store(-1, year, counted(year, FORMATS, ' AND state = 1'));
+    for (const year of t20) this.store(T20, year, counted(year, T20_PARTS));
+    // A change inside the hour since the last all-time build is owed until the hour is up.
+    if (t20.size && this.meta('t20_all_at') !== null && this.meta('t20_all_due') === null) this.setMeta('t20_all_due', now);
+    const at = this.num('t20_all_at');
+    if (at === null ? this.t20Complete() : this.meta('t20_all_due') !== null && at + ALL_TIME_MS <= now) {
+      this.store(T20, 0, this.sql.exec(`SELECT state, tries, t, data FROM matches WHERE format IN (${T20_PARTS.join(',')}) AND state = 1`));
+      this.setMeta('t20_all_at', now);
+      this.setMeta('t20_all_due', null);
     }
   }
 
-  private store(format: number, year: number, rows: Row[]): void {
-    const counted: PlayerMatch[][] = [];
+  /** Both of T20's lists read back to their start and no card still to come: all-time can't miss a season. */
+  private t20Complete(): boolean {
+    if (!T20_PARTS.every((f) => this.meta(`walked:${f}`))) return false;
+    const waiting = this.sql.exec(
+      `SELECT 1 FROM matches WHERE state = 0 AND format IN (${T20_PARTS.join(',')}) AND tries < ? LIMIT 1`, RETRY_MS.length
+    ).toArray();
+    return !waiting.length;
+  }
+
+  // Rows are folded in as they are read: all of T20's matches at once are more than an isolate holds.
+  private store(format: number, year: number, rows: Iterable<Row>): void {
+    const tally = new Tally();
     let waiting = 0;
     let stuck = 0;
     let noplay = 0;
     for (const r of rows) {
-      if (r.state === 1 && typeof r.data === 'string') counted.push(unpackMatch(r.data));
+      if (r.state === 1 && typeof r.data === 'string') tally.add(unpackMatch(r.data), Number(r.t));
       else if (r.state === 2) noplay++;
       else if (r.state === 0) Number(r.tries) >= RETRY_MS.length ? stuck++ : waiting++;
     }
-    const body = JSON.stringify(rankYear(counted));
+    const matches = tally.matches;
+    const body = JSON.stringify(rankTally(tally));
     const was = this.sql.exec('SELECT matches, waiting, stuck, noplay, body FROM lists WHERE format = ? AND year = ?', format, year).toArray()[0];
-    if (was && was.body === body && was.matches === counted.length && was.waiting === waiting && was.stuck === stuck && was.noplay === noplay) return;
+    if (was && was.body === body && was.matches === matches && was.waiting === waiting && was.stuck === stuck && was.noplay === noplay) return;
     this.run(
       `INSERT INTO lists (format, year, matches, waiting, stuck, noplay, body) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(format, year) DO UPDATE SET matches = excluded.matches, waiting = excluded.waiting,
        stuck = excluded.stuck, noplay = excluded.noplay, body = excluded.body`,
-      format, year, counted.length, waiting, stuck, noplay, body
+      format, year, matches, waiting, stuck, noplay, body
     );
   }
 
@@ -677,16 +739,16 @@ export class RecordsBuilder extends DurableObject<unknown> {
    * stays listed after that while a new or late match waits (the site keeps its pages), and its
    * lists keep moving as cards land. -1 is a year finished in all three formats.
    */
-  years(): { years: Record<string, number[]>; building: boolean } {
+  years(): Years {
     return (this.yearsRead ??= this.readYears());
   }
 
-  private readYears(): { years: Record<string, number[]>; building: boolean } {
+  private readYears(): Years {
     const live = this.finished();
     const ready = this.ready();
     const years: Record<string, number[]> = {};
-    for (const f of [...FORMATS, -1]) years[f] = [...new Set([...live.years[f], ...(ready[f] ?? [])])].sort((a, b) => b - a);
-    return { years, building: live.building };
+    for (const f of [...FORMATS, -1, T20]) years[f] = [...new Set([...live.years[f], ...(ready[f] ?? [])])].sort((a, b) => b - a);
+    return { years, building: live.building, allTime: this.meta('t20_all_at') ? [T20] : [] };
   }
 
   private ready(): Record<string, number[]> {
@@ -707,33 +769,36 @@ export class RecordsBuilder extends DurableObject<unknown> {
   }
 
   /** Per format, the years whose every result is in now. */
-  private finished(): { years: Record<string, number[]>; building: boolean } {
-    const rows = this.rows('SELECT format, year, matches, waiting FROM lists WHERE format <> -1');
+  private finished(): Omit<Years, 'allTime'> {
+    const rows = this.rows(`SELECT format, year, matches, waiting FROM lists WHERE format IN (${[...FORMATS, T20].join(',')}) AND year > 0`);
     const reach = new Map(
-      FORMATS.map((f): [number, number] => [f, this.meta(`walked:${f}`) ? -Infinity : this.num(`reach:${f}`) ?? Infinity])
+      WALKED.map((f): [number, number] => [f, this.meta(`walked:${f}`) ? -Infinity : this.num(`reach:${f}`) ?? Infinity])
     );
     const listedTo = (f: number, year: number) => (reach.get(f) ?? Infinity) < Date.UTC(year, 0, 1);
-    const done = new Map<number, Set<number>>(FORMATS.map((f): [number, Set<number>] => [f, new Set<number>()]));
+    const shown = [...FORMATS, T20];
+    const done = new Map<number, Set<number>>(shown.map((f): [number, Set<number>] => [f, new Set<number>()]));
     const open = new Set<number>();
     for (const r of rows) {
       const f = Number(r.format);
       const y = Number(r.year);
-      if (Number(r.waiting) > 0 || !listedTo(f, y)) open.add(y);
-      else if (Number(r.matches) > 0) done.get(f)?.add(y);
+      const parts = f === T20 ? T20_PARTS : [f];
+      if (Number(r.waiting) > 0 || !parts.every((p) => listedTo(p, y))) {
+        if (f !== T20) open.add(y);
+      } else if (Number(r.matches) > 0) done.get(f)?.add(y);
     }
     const out: Record<string, number[]> = {};
-    for (const f of FORMATS) out[f] = [...done.get(f)!].sort((a, b) => b - a);
+    for (const f of shown) out[f] = [...done.get(f)!].sort((a, b) => b - a);
     const all = new Set(FORMATS.flatMap((f) => out[f]));
     out[-1] = [...all].filter((y) => !open.has(y) && FORMATS.every((f) => listedTo(f, y))).sort((a, b) => b - a);
     return { years: out, building: FORMATS.some((f) => !this.meta(`walked:${f}`)) || open.size > 0 };
   }
 
   private year(format: number, year: number, type: number, page: number): Response {
-    const ready = this.years().years[format]?.includes(year);
+    const ready = year === 0 ? this.years().allTime.includes(format) && type !== HIGH_SCORES && type !== BEST_BOWLING : this.years().years[format]?.includes(year);
     if (ready && (type === HIGH_SCORES || type === BEST_BOWLING)) return this.performances(format, year, type, page);
     const row = ready ? this.rows('SELECT body FROM lists WHERE format = ? AND year = ?', format, year)[0] : undefined;
     if (!row) return Response.json({ error: 'Not built' }, { status: 404 });
-    const lists = JSON.parse(String(row.body)) as ReturnType<typeof rankYear>;
+    const lists = JSON.parse(String(row.body)) as ReturnType<typeof rankTally>;
     const slice = <T>(list: T[] | undefined) => (list ?? []).slice((page - 1) * 10, page * 10);
     return Response.json(type === 1 ? { bowling: slice(lists.bowling[1]) } : { batting: slice(lists.batting[type]) });
   }
@@ -743,7 +808,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
    * them without a rebuild, and the edge cache holds the answer.
    */
   private performances(format: number, year: number, type: number, page: number): Response {
-    const formats = format === -1 ? FORMATS : [format];
+    const formats = format === -1 ? FORMATS : format === T20 ? T20_PARTS : [format];
     const matches = formats.flatMap((f) =>
       this.rows('SELECT key, format, t, t1, t2, data FROM matches WHERE year = ? AND format = ? AND state = 1', year, f)
         .map((r): YearMatch => ({
@@ -770,7 +835,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
     if (held) return held;
     const rows = this.rows(
       `SELECT key, format, t, t1, t2, state, result, data FROM matches
-       WHERE ((t1 = ? AND t2 = ?) OR (t1 = ? AND t2 = ?)) AND state <> 2 ORDER BY t DESC`,
+       WHERE ((t1 = ? AND t2 = ?) OR (t1 = ? AND t2 = ?)) AND state <> 2 AND format <> ${LEAGUES} ORDER BY t DESC`,
       a, b, b, a
     );
     if (rows.length) this.pairsRead.set(pair, rows);
@@ -803,7 +868,9 @@ export class RecordsBuilder extends DurableObject<unknown> {
   }
 
   private status() {
-    const [sum] = this.rows('SELECT SUM(matches) AS counted, SUM(waiting) AS waiting, SUM(stuck) AS stuck, SUM(noplay) AS noplay FROM lists WHERE format <> -1');
+    const [sum] = this.rows(
+      `SELECT SUM(matches) AS counted, SUM(waiting) AS waiting, SUM(stuck) AS stuck, SUM(noplay) AS noplay FROM lists WHERE format IN (${FORMATS.join(',')})`
+    );
     const teams = this.rows('SELECT intl, COUNT(*) AS n FROM teams GROUP BY intl');
     const at = (k: string) => this.num(k) || null;
     return {
@@ -815,7 +882,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
       writesToday: this.writesToday(Date.now()),
       readsToday: this.readsToday(Date.now()),
       formats: Object.fromEntries(
-        FORMATS.map((f) => [
+        WALKED.map((f) => [
           f,
           { walked: Boolean(this.meta(`walked:${f}`)), page: this.num(`walk:${f}`) ?? 0, reach: at(`reach:${f}`), newest: at(`mark:${f}`),
             nextUpkeep: at(`upkeep_at:${f}`) },

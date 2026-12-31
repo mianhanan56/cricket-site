@@ -352,7 +352,8 @@ News was removed from the site (user, 2026-11-19): no `/news` pages, nav/footer 
 
 ## Records
 
-`/records/[format]/[type]/[period]`: international leaders. `format` all/test/odi/t20i, `type`
+`/records/[format]/[type]/[period]`: international leaders, plus `t20` (T20Is with the main leagues,
+built by the Worker: worker/README › Year records builder). `format` all/test/odi/t20i/t20, `type`
 most-runs/-wickets/-hundreds/-fifties/-sixes/-fours, plus highest-scores and best-bowling (years only), `period` `all-time` or a year. Slugs, labels and
 `parsePeriod` in `lib/records.ts`; `/records`, `/records/:format` and `/records/:format/:type`
 redirect (`next.config.js`). All-time comes from the Worker's `/records/top`; a year from
@@ -366,8 +367,10 @@ The years-only kinds (`yearOnly`) rank single innings, a row an innings linking 
 and their `all-time` address redirects to the format's newest year.
 Search finds record pages from words ("pakistan runs", "most sixes t20i", "most wickets 2019") through
 `lib/recordSearch.ts`; the built years come with `/api/search-index` (`recordYears`).
-`components/records/RecordsHeader` holds the heading and its Record · Format · Team · Period
-menus (`FilterSheet` on phones); each pick is a navigation, prefetched on hover (`FilterMenu onIntent`).
+`components/records/RecordsHeader` holds the heading with its Record · Team · Period menus
+(`FilterSheet` on phones) and the format as `Segmented` pills under it, Share beside them; each pick is a
+navigation, the menus prefetched on hover (`FilterMenu onIntent`). T20 is offered once `/records/years` lists
+it, has no team lists, and its all-time page goes to the newest year until `allTime` says it is built.
 A format switch on a year page
 falls back to all-time where that format has no such year. Names through `/mapping`. ISR 1h,
 `generateStaticParams() { return [] }`; an outage, an empty all-time list or a failed name read throws

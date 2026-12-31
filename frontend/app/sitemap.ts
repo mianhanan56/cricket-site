@@ -4,7 +4,7 @@ import { getApiFixtureRange, getApiMatchList, getRecordYears, parseScheduledMatc
 import { getRankings } from '../lib/rankings';
 import { rankedDirectory } from '../lib/directory';
 import { allRankingsQueries, rankingsPath } from '../lib/rankingsPages';
-import { RECORD_FORMATS, RECORD_KINDS, RECORD_TEAMS, recordsPath } from '../lib/records';
+import { hasAllTime, RECORD_FORMATS, RECORD_KINDS, RECORD_TEAMS, recordsPath } from '../lib/records';
 import { SITE_URL as SITE } from '../lib/site';
 
 // Rebuilt hourly: the match and series URL space turns over every few days.
@@ -70,7 +70,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...['/fixtures', '/series', '/teams', '/players'].map((p) => entry(p, 0.8, { changeFrequency: 'daily' })),
     entry('/players/compare', 0.6, { changeFrequency: 'monthly' }),
     ...allRankingsQueries().map((q) => entry(rankingsPath(q), 0.7, { changeFrequency: 'weekly' })),
-    ...RECORD_FORMATS.flatMap((f) =>
+    ...RECORD_FORMATS.filter((f) => hasAllTime(null, f.format)).flatMap((f) =>
       RECORD_KINDS.filter((k) => !k.yearOnly).map((k) => entry(recordsPath(f.slug, k.slug), 0.6, { changeFrequency: 'weekly' }))
     ),
     ...RECORD_TEAMS.flatMap((t) =>
@@ -94,6 +94,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...matchEntries([...live, ...corpus]),
     ...directory.teams.map((t) => entry(`/teams/${t.id}`, 0.6, { changeFrequency: 'weekly' })),
     ...directory.players.map((p) => entry(`/players/${p.id}`, 0.5, { changeFrequency: 'weekly' })),
+    // T20's all-time lists, once the Worker has built them.
+    ...(recordYears && hasAllTime(recordYears, 't20')
+      ? RECORD_KINDS.filter((k) => !k.yearOnly).map((k) =>
+          entry(recordsPath('t20', k.slug), 0.6, { changeFrequency: 'weekly' })
+        )
+      : []),
     ...RECORD_FORMATS.flatMap((f) =>
       (recordYears?.[f.format] ?? [])
         .slice(0, RECORD_SITEMAP_YEARS)

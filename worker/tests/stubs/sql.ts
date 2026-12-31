@@ -21,6 +21,8 @@ export class Sql {
       },
       rowsRead: rows.length,
       rowsWritten,
+      // Like the real cursor, rows can be iterated one at a time.
+      [Symbol.iterator]: () => rows.map((r) => ({ ...r }))[Symbol.iterator](),
     };
   }
 }

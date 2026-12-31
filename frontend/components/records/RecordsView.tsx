@@ -1,7 +1,15 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getApiRecords, getRecordYears, type RecordPeriod } from '@/lib/api';
-import { recordCells, recordsPath, recordsTitle, type RecordFormatSpec, type RecordKindSpec, type RecordTeam } from '@/lib/records';
+import {
+  hasAllTime,
+  recordCells,
+  recordsPath,
+  recordsTitle,
+  type RecordFormatSpec,
+  type RecordKindSpec,
+  type RecordTeam,
+} from '@/lib/records';
 import { breadcrumbs } from '@/lib/structuredData';
 import JsonLd from '@/components/seo/JsonLd';
 import EmptyState from '@/components/ui/EmptyState';
@@ -27,14 +35,15 @@ const SPOTLIGHT: Record<string, string[]> = {
 
 /** One list: all-time or a year for everyone, or all-time for one team. */
 export default async function RecordsView({ format, kind, period, team = null }: RecordsQuery) {
-  // A year page needs to know the year is built; an all-time page only loses its year picker.
+  // A year page needs to know the year is built; an all-time page only loses its year picker,
+  // except T20's, which exists only once the Worker has built it.
   const years = await getRecordYears().catch((err: unknown) => {
-    if (period !== 'all-time' || kind.yearOnly) throw err;
+    if (period !== 'all-time' || kind.yearOnly || format.format === 't20') throw err;
     return null;
   });
   if (period !== 'all-time' && !years?.[format.format].includes(period)) notFound();
 
-  if (kind.yearOnly && period === 'all-time') {
+  if (period === 'all-time' && (kind.yearOnly || !hasAllTime(years, format.format))) {
     const newest = years?.[format.format][0];
     if (!newest) notFound();
     redirect(recordsPath(format.slug, kind.slug, newest));

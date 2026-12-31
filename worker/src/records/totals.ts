@@ -41,19 +41,28 @@ interface Totals extends PlayerMatch {
   matches: number;
 }
 
-/** Every player's totals over the matches given, oldest first so the team is the latest one. */
-export function addUp(matches: PlayerMatch[][]): Totals[] {
-  const all = new Map<string, Totals>();
-  for (const lines of matches) {
+/**
+ * Players' totals, a match at a time, so a long run of matches never has to be held at once. Each
+ * player's team is the one from their latest match by `at`.
+ */
+export class Tally {
+  private readonly all = new Map<string, Totals & { at: number }>();
+  matches = 0;
+
+  add(lines: PlayerMatch[], at: number): void {
+    this.matches += 1;
     for (const p of lines) {
-      const t = all.get(p.player);
+      const t = this.all.get(p.player);
       if (!t) {
-        all.set(p.player, { ...p, matches: 1 });
+        this.all.set(p.player, { ...p, matches: 1, at });
         continue;
       }
       const hadBowled = t.bowlInns > 0;
       t.matches += 1;
-      if (p.team) t.team = p.team;
+      if (p.team && at >= t.at) {
+        t.team = p.team;
+        t.at = at;
+      }
       for (const k of NUMBERS) if (k !== 'high' && k !== 'bestWickets' && k !== 'bestRuns') t[k] += p[k];
       if (p.inns && (p.high > t.high || (p.high === t.high && p.highNotOut))) {
         t.high = p.high;
@@ -65,8 +74,20 @@ export function addUp(matches: PlayerMatch[][]): Totals[] {
       }
     }
   }
-  return [...all.values()];
+
+  totals(): Totals[] {
+    return [...this.all.values()];
+  }
 }
+
+const addUpTally = (matches: PlayerMatch[][]) => {
+  const tally = new Tally();
+  matches.forEach((lines, i) => tally.add(lines, i));
+  return tally;
+};
+
+/** Every player's totals over the matches given, oldest first so the team is the latest one. */
+export const addUp = (matches: PlayerMatch[][]): Totals[] => addUpTally(matches).totals();
 
 const round = (x: number) => Math.round(x * 100) / 100;
 
@@ -150,8 +171,11 @@ export interface YearLists {
   bowling: Record<string, BowlingRow[]>;
 }
 
-export function rankYear(matches: PlayerMatch[][]): YearLists {
-  const totals = addUp(matches);
+export const rankYear = (matches: PlayerMatch[][]): YearLists => rankTally(addUpTally(matches));
+
+/** A tally's ranked lists. */
+export function rankTally(tally: Tally): YearLists {
+  const totals = tally.totals();
   const batting: Record<string, BattingRow[]> = {};
   for (const [type, value] of Object.entries(BATTING_LISTS)) {
     batting[type] = totals
@@ -167,7 +191,7 @@ export function rankYear(matches: PlayerMatch[][]): YearLists {
       .slice(0, LIST_SIZE)
       .map(bowlingRow),
   };
-  return { matches: matches.length, batting, bowling };
+  return { matches: tally.matches, batting, bowling };
 }
 
 /** A counted match as stored, for the lists that rank single innings. */

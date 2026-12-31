@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, it, mock } from 'node:test';
-import { getApiRecords, getRecordYears } from '../lib/api';
+import { getApiRecords, getRecordYears, type RecordFormat } from '../lib/api';
 import { parsePeriod, periodIn, RECORD_FORMATS, RECORD_KINDS, RECORD_TEAMS, recordCells, recordsPath, recordsTitle, recordTeamBySlug } from '../lib/records';
 import { searchRecords } from '../lib/recordSearch';
 
@@ -95,6 +95,13 @@ it('reads a calendar year from the year list, with unbeaten best scores and best
   assert.match(urls[0], /\/records\/year\?type=0&format=3&page=1&year=2024$/);
   assert.equal(recordCells(page.rows[0]).HS, '262*');
 
+  // T20 all-time is the Worker's own list; a T20 year comes from the year lists like any other.
+  urls.length = 0;
+  await getApiRecords('RUNS', 't20', 2);
+  assert.match(urls[0], /\/records\/t20\?type=0&page=2$/);
+  await getApiRecords('RUNS', 't20', 1, {}, 2026);
+  assert.match(urls.find((u) => u.includes('/records/year'))!, /type=0&format=20&page=1&year=2026$/);
+
   serve({ bowling: [{ player: 'RB9', team: 'O', matches: 13, wickets: 71, bestBowling: '6/45', average: 14.92, strikeRate: 30.1, economy: 2.96, fiveWickets: 5 }] }, {});
   const wickets = await getApiRecords('WICKETS', 'test', 1, {}, 2024);
   assert.equal(recordCells(wickets.rows[0]).BBI, '6/45');
@@ -102,7 +109,12 @@ it('reads a calendar year from the year list, with unbeaten best scores and best
 
 it('lists the finished years per format, newest first, and reads a period from its slug', async () => {
   serve({ years: { '-1': [2025, 2026], 3: [1950, 2026], 1: ['x', 2026], 2: null } }, {});
-  assert.deepEqual(await getRecordYears(), { all: [2026, 2025], test: [2026, 1950], odi: [2026], t20i: [] });
+  assert.deepEqual(await getRecordYears(), {
+    all: [2026, 2025], test: [2026, 1950], odi: [2026], t20i: [], t20: [], allTime: ['all', 'test', 'odi', 't20i'],
+  });
+  serve({ years: { 20: [2025, 2026] }, allTime: [20] }, {});
+  const built = await getRecordYears();
+  assert.deepEqual([built.t20, built.allTime.includes('t20')], [[2026, 2025], true]);
 
   assert.equal(parsePeriod('all-time'), 'all-time');
   assert.equal(parsePeriod('2009'), 2009);
@@ -126,7 +138,8 @@ it('gives every team its own slug and key, and titles its lists', () => {
   assert.equal(recordsPath('test', 'most-runs', 'all-time', 'new-zealand'), '/records/test/most-runs/all-time/new-zealand');
 });
 
-const YEARS = { all: [2019], test: [2019], odi: [2019], t20i: [] };
+const INTL_ALL_TIME: RecordFormat[] = ['all', 'test', 'odi', 't20i'];
+const YEARS = { all: [2019], test: [2019], odi: [2019], t20i: [], t20: [], allTime: INTL_ALL_TIME };
 const found = (q: string) => searchRecords(q, YEARS).map((e) => e.href.replace('/records/', ''));
 
 it('finds record pages from the words people type', () => {
@@ -165,6 +178,17 @@ it('offers only pages that exist', () => {
   assert.deepEqual(searchRecords('most wickets 2019', undefined), []);
   assert.deepEqual(found('scotland test runs'), []);
   assert.deepEqual(found('pakistan test runs 2019'), ['test/most-runs/all-time/pakistan']);
+});
+
+it('offers T20 once it has a list, a year until its all-time list is built', () => {
+  assert.deepEqual(found('most sixes t20s'), [], 'nothing built yet');
+  const building = { ...YEARS, t20: [2026] };
+  assert.deepEqual(searchRecords('most sixes t20s', building).map((e) => e.href), ['/records/t20/most-sixes/2026']);
+  const built = { ...building, allTime: [...INTL_ALL_TIME, 't20' as const] };
+  assert.deepEqual(searchRecords('most sixes t20s', built).map((e) => e.href), ['/records/t20/most-sixes/all-time']);
+  assert.deepEqual(searchRecords('most sixes t20', built).map((e) => e.href), ['/records/t20i/most-sixes/all-time', '/records/t20/most-sixes/all-time']);
+  assert.deepEqual(searchRecords('india runs t20s', built), [], 'no team lists in T20');
+  assert.equal(searchRecords('most sixes t20s', built)[0].label, 'Most sixes in T20 cricket');
 });
 
 it('leaves names and matches alone', () => {

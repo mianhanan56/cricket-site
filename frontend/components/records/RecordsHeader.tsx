@@ -5,9 +5,12 @@ import { useRouter } from 'next/navigation';
 import FilterMenu from '@/components/ui/FilterMenu';
 import FilterSheet from '@/components/ui/FilterSheet';
 import { PageHeader } from '@/components/ui/Section';
+import Segmented from '@/components/ui/Segmented';
 import ShareButton from '@/components/ui/ShareButton';
-import type { RecordFormat } from '@/lib/api';
+import type { RecordYears } from '@/lib/api';
 import {
+  formatOffered,
+  hasAllTime,
   hasRecords,
   periodIn,
   periodLabel,
@@ -22,7 +25,7 @@ import {
 } from '@/lib/records';
 import styles from './RecordsHeader.module.scss';
 
-type Years = Record<RecordFormat, number[]>;
+type Years = RecordYears;
 type Choice = { kind: string; format: string; team: string; period: string };
 
 const FORMATS = RECORD_FORMATS.map((f) => ({ value: f.slug, label: f.tab }));
@@ -41,6 +44,10 @@ const yearsOf = (years: Years | null, slug: string) => {
   const format = recordFormatBySlug(slug);
   return (format && years?.[format.format]) || [];
 };
+const allTimeIn = (years: Years | null, slug: string) => {
+  const format = recordFormatBySlug(slug);
+  return !format || hasAllTime(years, format.format);
+};
 
 /** The heading and its choices. Every combination is its own page. */
 export default function RecordsHeader({ title, years, ...current }: Choice & { title: string; years: Years | null }) {
@@ -49,9 +56,11 @@ export default function RecordsHeader({ title, years, ...current }: Choice & { t
   const [choice, setChoice] = useOptimistic<Choice>(current);
 
   const isYearOnly = (c: Choice) => Boolean(recordKindBySlug(c.kind)?.yearOnly);
+  // Years only: a list of single innings, or T20 before its all-time list is built.
+  const yearsOnly = (c: Choice) => isYearOnly(c) || !allTimeIn(years, c.format);
   // Year lists can't be filtered by team, so a team's list is always all-time.
   const yearsFor = (c: Choice) => (c.team === 'all' ? yearsOf(years, c.format) : []);
-  const normalize = (c: Choice): Choice => ({ ...c, period: periodIn(yearsFor(c), c.period, isYearOnly(c)) });
+  const normalize = (c: Choice): Choice => ({ ...c, period: periodIn(yearsFor(c), c.period, yearsOnly(c)) });
   const kinds = (c: Choice) =>
     RECORD_KINDS.filter((k) => !k.yearOnly || yearsFor(c).length > 0).map((k) => ({ value: k.slug, label: k.label }));
   const pathOf = (c: Choice) => {
@@ -72,12 +81,19 @@ export default function RecordsHeader({ title, years, ...current }: Choice & { t
     onChange: (v: string) => go({ ...choice, [key]: v }),
     onIntent: (v: string) => router.prefetch(pathOf({ ...choice, [key]: v })),
   });
+  // A team's own formats (no Tests for Scotland); T20 once it has a list; years-only lists where built.
   const formats = (c: Choice) =>
-    formatsFor(c.team).filter((f) => !isYearOnly(c) || yearsOf(years, f.value).length > 0);
+    formatsFor(c.team).filter((f) => {
+      const spec = recordFormatBySlug(f.value);
+      if (spec && !formatOffered(years, spec.format)) return false;
+      return !isYearOnly(c) || yearsOf(years, f.value).length > 0;
+    });
   const periods = (c: Choice) => [
-    ...(isYearOnly(c) ? [] : [{ value: 'all-time', label: periodLabel('all-time') }]),
+    ...(yearsOnly(c) ? [] : [{ value: 'all-time', label: periodLabel('all-time') }]),
     ...yearsFor(c).map((y) => ({ value: String(y), label: periodLabel(y) })),
   ];
+  // T20 has no team lists, so its Team menu would only ever say All.
+  const hasTeams = (c: Choice) => !isYearOnly(c) && teamsFor(c.format).length > 1;
 
   return (
     <>
@@ -89,31 +105,40 @@ export default function RecordsHeader({ title, years, ...current }: Choice & { t
         aside={
           <>
             <FilterMenu label="Record" options={kinds(choice)} highlight={false} {...menu('kind')} />
-            <FilterMenu label="Format" options={formats(choice)} {...menu('format')} />
-            {!isYearOnly(choice) && <FilterMenu label="Team" options={teamsFor(choice.format)} align="end" {...menu('team')} />}
+            {hasTeams(choice) && <FilterMenu label="Team" options={teamsFor(choice.format)} align="end" {...menu('team')} />}
             {yearsFor(choice).length > 0 && (
-              <FilterMenu label="Period" options={periods(choice)} align="end" highlight={!isYearOnly(choice)} {...menu('period')} />
+              <FilterMenu label="Period" options={periods(choice)} align="end" highlight={!yearsOnly(choice)} {...menu('period')} />
             )}
-            <ShareButton title={title} />
           </>
         }
       />
+
+      <div className={styles.formats}>
+        <Segmented
+          label="Format"
+          value={choice.format}
+          options={formats(choice)}
+          onChange={(format) => go({ ...choice, format })}
+          onIntent={(format) => router.prefetch(pathOf({ ...choice, format }))}
+          fill
+          className={styles.formatPills}
+        />
+        <ShareButton compact title={title} />
+      </div>
 
       <div className={styles.mobileTools}>
         <FilterSheet
           groups={(d) => [
             { key: 'kind', label: 'Record', options: kinds(d) },
-            { key: 'format', label: 'Format', options: formats(d) },
-            ...(isYearOnly(d) ? [] : [{ key: 'team', label: 'Team', options: teamsFor(d.format) }]),
+            ...(hasTeams(d) ? [{ key: 'team', label: 'Team', options: teamsFor(d.format) }] : []),
             ...(yearsFor(d).length > 0 ? [{ key: 'period', label: 'Period', options: periods(d) }] : []),
           ]}
           value={choice}
-          defaults={{ kind: 'most-runs', format: 'all', team: 'all', period: 'all-time' }}
+          defaults={{ kind: 'most-runs', format: choice.format, team: 'all', period: 'all-time' }}
           normalize={normalize}
           onApply={go}
           chips={false}
         />
-        <ShareButton compact title={title} />
       </div>
     </>
   );

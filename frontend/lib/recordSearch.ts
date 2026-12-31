@@ -1,6 +1,8 @@
 // Turns a query like "most sixes t20i", "pakistan runs" or "most wickets 2019" into record pages.
-import type { RecordFormat } from './api/records';
+import type { RecordYears } from './api/records';
 import {
+  formatOffered,
+  hasAllTime,
   hasRecords,
   periodLabel,
   RECORD_FORMATS,
@@ -14,7 +16,7 @@ import {
 } from './records';
 import type { SearchEntity } from './searchIndex';
 
-export type RecordYears = Record<RecordFormat, number[]>;
+export type { RecordYears };
 
 const KIND_WORDS: Record<string, string[]> = {
   'most-runs': ['runs', 'batting', 'batters', 'batsman', 'batsmen'],
@@ -31,7 +33,8 @@ const KIND_WORDS: Record<string, string[]> = {
 const FORMAT_WORDS: Record<string, string[]> = {
   test: ['tests'],
   odi: ['odis'],
-  t20i: ['t20is', 't20s'],
+  t20i: ['t20is'],
+  t20: ['t20s', 'twenty20'],
 };
 
 // Names of more than one word, folded before the query is split. A format named inside one
@@ -115,11 +118,12 @@ export function searchRecords(query: string, years: RecordYears | null | undefin
   const out: SearchEntity[] = [];
   const add = (kind: RecordKindSpec, format: RecordFormatSpec, team: RecordTeam | null) => {
     if (team && (kind.yearOnly || !hasRecords(team, format.slug))) return;
+    if (!formatOffered(years, format.format)) return;
     // Teams have no year lists: "pakistan runs 2019" gets the all-time one, and says so.
-    const newest = kind.yearOnly ? years?.[format.format][0] : undefined;
+    const newest = kind.yearOnly || !hasAllTime(years, format.format) ? years?.[format.format]?.[0] : undefined;
     const period = team ? 'all-time' : year ?? newest ?? 'all-time';
-    if (kind.yearOnly && period === 'all-time') return;
-    if (period !== 'all-time' && !years?.[format.format].includes(period)) return;
+    if ((kind.yearOnly || !hasAllTime(years, format.format)) && period === 'all-time') return;
+    if (period !== 'all-time' && !years?.[format.format]?.includes(period)) return;
     const href = recordsPath(format.slug, kind.slug, period, team?.slug);
     out.push({
       type: 'record',

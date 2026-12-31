@@ -1,8 +1,8 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readCard, type PlayerMatch } from '../src/records/card';
-import { bestBowling, highScores, packMatch, rankRivalry, rankYear, unpackMatch } from '../src/records/totals';
-import { fixtureMatch, READS_PER_DAY, RecordsBuilder } from '../src/records/builder';
+import { bestBowling, highScores, packMatch, rankRivalry, rankYear, Tally, unpackMatch } from '../src/records/totals';
+import { fixtureMatch, LEAGUES, READS_PER_DAY, RecordsBuilder } from '../src/records/builder';
 import { Sql } from './stubs/sql';
 
 // A 1950 Test as the upstream sends it (trimmed): Australia (Q) v England (S).
@@ -116,6 +116,15 @@ test('only finished international-format rows with both sides become matches', (
   }
 });
 
+test('a league row counts only from a competition with T20 status, never a warm-up', () => {
+  const row = { mf: 'L9', status: 2, ft: 2, fo: 'T20', st: 5, t1f: 'K', t2f: 'I', date: '4/18/2008', t: Date.UTC(2008, 3, 18, 14) };
+  assert.equal(fixtureMatch(row, LEAGUES)?.year, 2008);
+  for (const bad of [{ st: 27 }, { st: 4 }, { fo: 'Match' }, { fo: 'T20I' }, { ft: 1 }, { status: 1 }]) {
+    assert.equal(fixtureMatch({ ...row, ...bad }, LEAGUES), null, JSON.stringify(bad));
+  }
+  assert.equal(fixtureMatch(row, 2), null, 'and never as a T20I');
+});
+
 // The builder against an in-memory SQLite and a scripted upstream.
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 22);
@@ -132,8 +141,9 @@ Object.assign(globalThis, {
     const url = String(input);
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
     if (url.includes('/fixture/getFixture')) {
-      calls.push(`page ${body.tl[1]} ${body.page}`);
-      return Response.json(pages[`${body.tl[1]}:${body.page}`] ?? []);
+      const list = body.tl[2] === 0 ? 'L' : body.tl[1];
+      calls.push(`page ${list} ${body.page}`);
+      return Response.json(pages[`${list}:${body.page}`] ?? []);
     }
     if (url.includes('/graphql')) {
       calls.push(`team ${body.variables.team}`);
@@ -181,8 +191,17 @@ beforeEach(() => {
     '3:-1': [fixture('W1', '1MB', 'S', '11/20/2025'), fixture('T2', 'Q', 'S', '11/25/2025'), fixture('A1', 'Q', 'S', '11/1/2025', { fo: 'Multi Day' })],
     '1:-1': [fixture('O1', 'Q', 'S', '10/5/2025', { ft: 1, fo: 'ODI' })],
     '2:-1': [fixture('I1', 'Q', 'S', '9/5/2025', { ft: 2, fo: 'T20I' })],
+    // The leagues' list: an IPL match, one from the mixed bag (27) and an IPL warm-up.
+    'L:-1': [
+      fixture('L1', 'Q', 'S', '8/5/2025', { ft: 2, fo: 'T20', st: 5 }),
+      fixture('L2', 'Q', 'S', '8/6/2025', { ft: 2, fo: 'T20', st: 27 }),
+      fixture('L3', 'Q', 'S', '8/7/2025', { ft: 2, fo: 'Match', st: 5 }),
+    ],
   };
-  cards = { T1: () => Response.json(CARD_1950), T2: () => Response.json(CARD_1950), O1: () => Response.json(CARD_1950), I1: () => Response.json(CARD_1950) };
+  cards = {
+    T1: () => Response.json(CARD_1950), T2: () => Response.json(CARD_1950), O1: () => Response.json(CARD_1950),
+    I1: () => Response.json(CARD_1950), L1: () => Response.json(CARD_1950),
+  };
 });
 
 test('the builder lists, checks the sides, reads the cards and serves finished years', async (t) => {
@@ -196,9 +215,10 @@ test('the builder lists, checks the sides, reads the cards and serves finished y
   assert.ok(!calls.includes('card W1'), 'a warm-up against an XI is never read');
   assert.ok(!calls.some((c) => c === 'card A1' || c === 'card T0'), 'unofficial and unfinished matches are not listed');
 
-  const { years, building } = await ask(b, '/years');
-  assert.deepEqual(years, { 3: [2026, 2025], 1: [2025], 2: [2025], '-1': [2026, 2025] });
+  const { years, building, allTime } = await ask(b, '/years');
+  assert.deepEqual(years, { 3: [2026, 2025], 1: [2025], 2: [2025], '-1': [2026, 2025], 20: [2025] });
   assert.equal(building, false);
+  assert.deepEqual(allTime, [20]);
 
   const top = await ask(b, '/year?format=3&year=2025&type=0&page=1');
   assert.equal(top.batting[0].player, 'MZH');
@@ -210,6 +230,18 @@ test('the builder lists, checks the sides, reads the cards and serves finished y
   assert.deepEqual([...new Set(high.map((r: { format: number }) => r.format))].sort(), [1, 2, 3]);
   assert.equal((await ask(b, '/year?format=3&year=2025&type=8&page=1')).figures[0].match, 'T2');
 
+  // T20 is the T20I and the IPL match; the mixed-bag league and the warm-up are never read.
+  assert.ok(calls.includes('card L1') && !calls.includes('card L2') && !calls.includes('card L3'));
+  assert.ok(!calls.some((c) => c.startsWith('team') && c !== 'team Q' && c !== 'team S' && c !== 'team 1MB'));
+  assert.equal((await ask(b, '/year?format=20&year=2025&type=0&page=1')).batting[0].matches, 2);
+  assert.equal((await ask(b, '/year?format=-1&year=2025&type=0&page=1')).batting[0].matches, 3, 'internationals only');
+  assert.equal((await ask(b, '/t20?type=0&page=1')).batting[0].matches, 2);
+  assert.deepEqual(
+    [...new Set((await ask(b, '/year?format=20&year=2025&type=7&page=1')).innings.map((r: { match: string }) => r.match))].sort(),
+    ['I1', 'L1']
+  );
+  assert.ok(!(await ask(b, '/rivalry?a=Q&b=S')).meetings.some((m: { key: string }) => m.key === 'L1'), 'a league match is no meeting');
+
   // Everything is in: the next look is the hourly upkeep, which reads back to the newest result it had.
   assert.equal(alarm(), walked + 60 * 60_000);
   calls = [];
@@ -217,7 +249,7 @@ test('the builder lists, checks the sides, reads the cards and serves finished y
   pages['3:0'].push(fixture('T3', 'Q', 'S', '12/20/2026'));
   cards.T3 = () => Response.json(CARD_1950);
   await b.alarm();
-  assert.equal(calls.filter((c) => c.startsWith('page')).length, 12, 'four pages a format, read together');
+  assert.equal(calls.filter((c) => c.startsWith('page')).length, 16, 'four pages a list, read together');
   assert.ok(calls.includes('card T3'));
   assert.equal((await ask(b, '/year?format=3&year=2026&type=0&page=1')).batting[0].matches, 2);
 });
@@ -262,6 +294,47 @@ test('past its daily write budget the builder waits for the next UTC day', async
   await b.alarm();
   assert.deepEqual(calls, []);
   assert.equal(alarm(), NOW + DAY + 5 * 60_000);
+});
+
+test('past its league allowance the walk and cards of the leagues wait, the internationals go on', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW + 5 * 60 * 60_000 });
+  const { b, sql } = builder();
+  sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('writes', '2026-12-22:30000')");
+  await b.alarm();
+  assert.ok(calls.includes('page 3 0'));
+  assert.ok(!calls.some((c) => c.startsWith('page L') || c === 'card L1'));
+});
+
+test('a tally keeps each player in their latest side, whatever order the matches come in', () => {
+  const one = readCard(CARD_1950, ['Q', 'S'])!;
+  const moved = one.map((p) => (p.player === 'MZH' ? { ...p, team: 'X' } : p));
+  const tally = new Tally();
+  tally.add(moved, 200);
+  tally.add(one, 100);
+  const mzh = tally.totals().find((p) => p.player === 'MZH')!;
+  assert.deepEqual([mzh.team, mzh.matches, tally.matches], ['X', 2, 2]);
+});
+
+test('a T20 change inside the hour after an all-time build is ranked in once the hour is up', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const { b, sql } = builder();
+  const walked = await walk(b, t);
+  assert.equal((await ask(b, '/t20?type=0&page=1')).batting[0].matches, 2);
+
+  // A new league match lands ten minutes after the last all-time build: too soon to rank again.
+  const later = walked + 60 * 60_000;
+  pages['L:0'] = [fixture('L4', 'Q', 'S', '12/21/2026', { ft: 2, fo: 'T20', st: 6 })];
+  cards.L4 = () => Response.json(CARD_1950);
+  sql.exec("UPDATE meta SET v = ? WHERE k = 't20_all_at'", String(later - 10 * 60_000));
+  t.mock.timers.setTime(later);
+  await b.alarm();
+  assert.ok(calls.includes('card L4'));
+  assert.equal((await ask(b, '/t20?type=0&page=1')).batting[0].matches, 2);
+
+  // Nothing new after that, yet the next look an hour on ranks it in.
+  t.mock.timers.setTime(later + 60 * 60_000);
+  await b.alarm();
+  assert.equal((await ask(b, '/t20?type=0&page=1')).batting[0].matches, 3);
 });
 
 test('a super over is no part of a one-day or T20 record', () => {

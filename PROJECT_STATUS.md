@@ -25,7 +25,8 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 - **Records**: international leaders (`/records/[format]/[type]/[period]`, one team's players
   at `…/all-time/[team]`): runs, wickets, 100s, 50s, 6s, 4s by format, top 100 with "Load more";
   all-time, or a calendar year from the Worker's records builder (years being built and checked,
-  TODO); each year also has highest scores and best bowling.
+  TODO); each year also has highest scores and best bowling. T20 (T20Is with the main leagues)
+  appears once the Worker has built it, after its next deploy.
 - **Share button**: match, player, team, series and records pages.
 - **Search**: overlay + `/search`; teams, ~14k players, ~1.3k series, abbreviations, record lists.
 - **Follows, alerts, notifications**: multi-moment alerts, "Live match" scope, notification centre;
@@ -38,7 +39,7 @@ Last updated: 2026-12-21. Current feature set and health only — history is in 
 
 ## Health
 
-- Tests: frontend 361 pass, worker 242 pass (2026-12-30). tsc and lint clean.
+- Tests: frontend 364 pass, worker 253 pass (2026-12-31). tsc and lint clean.
 - Build: production `next build` passes from an isolated copy on Next 15.5.31.
 - Deploy: frontend on Vercel (team paused 2026-11-21, lifts 2026-12-21); Worker on Cloudflare,
   deployed 2026-12-22 (records builder included); `WORKER_PROXY_SECRET` set 2026-12-23.

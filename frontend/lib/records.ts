@@ -1,5 +1,5 @@
 import { formatInZone, SERVER_ZONE } from './datetime';
-import type { RecordFormat, RecordKind, RecordPeriod, RecordRow } from './api/records';
+import type { RecordFormat, RecordKind, RecordPeriod, RecordRow, RecordYears } from './api/records';
 
 export interface RecordKindSpec {
   kind: RecordKind;
@@ -40,7 +40,16 @@ export const RECORD_FORMATS: RecordFormatSpec[] = [
   { format: 'test', slug: 'test', tab: 'Tests', single: 'Test', phrase: 'Tests' },
   { format: 'odi', slug: 'odi', tab: 'ODIs', single: 'ODI', phrase: 'ODIs' },
   { format: 't20i', slug: 't20i', tab: 'T20Is', single: 'T20I', phrase: 'T20Is' },
+  { format: 't20', slug: 't20', tab: 'T20', single: 'T20', phrase: 'T20 cricket' },
 ];
+
+/** The internationals always have an all-time list; T20 once the Worker has built it. */
+export const hasAllTime = (years: RecordYears | null | undefined, format: RecordFormat) =>
+  format !== 't20' || Boolean(years?.allTime?.includes('t20'));
+
+/** T20 is offered once it has a list to show. */
+export const formatOffered = (years: RecordYears | null | undefined, format: RecordFormat) =>
+  format !== 't20' || hasAllTime(years, format) || Boolean(years?.t20?.length);
 
 /** `all-time` or a four-digit year; whether that year is built is the Worker's to say. */
 export function parsePeriod(slug: string): RecordPeriod | null {
@@ -94,7 +103,9 @@ export const RECORD_TEAMS: RecordTeam[] = [
   team('X', 'Zimbabwe', 'ZIM', true),
 ];
 
-export const hasRecords = (t: RecordTeam, formatSlug: string) => t.tests || formatSlug !== 'test';
+/** No team lists in T20: a league side is no country. */
+export const hasRecords = (t: RecordTeam, formatSlug: string) =>
+  formatSlug !== 't20' && (t.tests || formatSlug !== 'test');
 
 export const recordTeamBySlug = (slug: string) => RECORD_TEAMS.find((t) => t.slug === slug) ?? null;
 

@@ -79,7 +79,7 @@ are left out. The query also filters by series (`sea` = series key, `stid`/`is_t
 only internationals across all seasons are wired up. The team filter is its own route because
 unknown params are dropped: an older Worker would answer `/records/top?team=` with everyone's list.
 
-`/records/year`, `/records/years` and `/records/status` don't reach the upstream: the
+`/records/year`, `/records/years`, `/records/t20` and `/records/status` don't reach the upstream: the
 records builder answers them from its own store (see "Year records builder").
 
 Params are typed and bounded. Unknown params (`utm_source` and friends) are
@@ -537,13 +537,15 @@ service worker).
 ## Year records builder
 
 The upstream has no per-year records, so a Durable Object (`src/records/builder.ts`,
-`RECORDS_BUILDER`, SQLite) builds them from every men's international scorecard.
+`RECORDS_BUILDER`, SQLite) builds them from every men's international scorecard, and T20's (T20Is with
+the main leagues) from those leagues' scorecards too.
 
 | Route | TTL | Answers |
 | --- | --- | --- |
-| `/records/year` | 1d past years, 10m this year | `year`, `format` (-1 all, 1 ODI, 2 T20I, 3 Test), `type` (as `/records/top`), `page` 1–10 → `{batting}` or `{bowling}` in `/records/top`'s row shape, plus `notOuts`, `highScoreNotOut`, `innings`, `balls`, `runs`, `bestBowling`. 404 until the year is finished (held 60s). Years only: `type` 7 highest scores → `{innings}`, 8 best bowling → `{figures}`, a row an innings with `opponent`, `match`, `nth`, `format`, `date` |
+| `/records/year` | 1d past years, 10m this year | `year`, `format` (-1 all, 1 ODI, 2 T20I, 3 Test, 20 T20), `type` (as `/records/top`), `page` 1–10 → `{batting}` or `{bowling}` in `/records/top`'s row shape, plus `notOuts`, `highScoreNotOut`, `innings`, `balls`, `runs`, `bestBowling`. 404 until the year is finished (held 60s). Years only: `type` 7 highest scores → `{innings}`, 8 best bowling → `{figures}`, a row an innings with `opponent`, `match`, `nth`, `format`, `date` |
 | `/records/rivalry` | 1h | `a`, `b` — team keys → the two sides' meetings and their leading batters and bowlers, for Compare; with `p` (a player of `a`), that player's totals per format and figure in each match instead of the leaders |
-| `/records/years` | 10m | `{years: {"-1": [...], "1": [...], "2": [...], "3": [...]}, building}` — the finished years per format, newest first |
+| `/records/years` | 10m | `{years: {"-1": [...], "1": [...], "2": [...], "3": [...], "20": [...]}, building, allTime}` — the finished years per format, newest first; `allTime` `[20]` once T20's all-time lists are built |
+| `/records/t20` | 1h | `type` (0–6 as `/records/top`), `page` → all-time T20 in `/records/year`'s shape. 404 until built |
 | `/records/status` | 5m | progress: walk and upkeep per format, matches counted/waiting/stuck/no play, team checks, writes today, halt reason, last error |
 
 How it works, one alarm every 5 minutes, 40 upstream calls at most (the free plan allows 50):
@@ -556,9 +558,14 @@ How it works, one alarm every 5 minutes, 40 upstream calls at most (the free pla
    passed over. In upkeep an empty page is a fault: the pass resumes there. A row becomes a match when it is
    finished (`status` 2), its `ft` is the format, and `fo` is `Test`/`ODI`/`T20I` or blank
    (blank on most rows before ~2010). Year = the year of the row's local `date`.
+   T20's leagues are one more list, `tl [5, 2, 0]` (every level), stored as format 6: a row counts
+   when `fo` is `T20` and its competition `st` has official T20 status (`T20_COMPETITIONS`: IPL,
+   BBL, CPL, BPL, PSL, T20 Blast, SA20, ILT20, MLC, Super Smash, LPL, Syed Mushtaq Ali). Code 27
+   mixes warm-ups, legends and minor leagues, so it is out, with the Indian state leagues. The list
+   reaches back to the first T20s but is thin before ~2010; its walk reads 8 pages a tick.
 2. **Check the sides.** The men's international list also holds A sides, XIs, U19 and women's
    sides. A team counts when the upstream's own international records list any batting for it
-   (`getFinalData` with `tf` = the team): 108 of 145 teams did, 2026-12.
+   (`getFinalData` with `tf` = the team): 108 of 145 teams did, 2026-12. League sides aren't checked.
 3. **Read cards.** `php /getSC4` per match, newest first; `src/records/card.ts` turns it into
    each player's match. Retired hurt is unbeaten, absent hurt is no innings, a bare key played
    but didn't bat, 0 balls on an old card is unknown (left out of strike rate), and in an ODI or
@@ -566,7 +573,9 @@ How it works, one alarm every 5 minutes, 40 upstream calls at most (the free pla
    innings total is no play (abandoned); an empty body counts as that only after its retries,
    and any other body is an error. A failed card is tried again after 10m, 1h, 6h, then daily;
    after three tries it no longer holds its year back (`stuck` in status).
-4. **Rebuild** each year/format a tick touched: top 100 per list, and the all-formats year.
+4. **Rebuild** each year/format a tick touched: top 100 per list, the all-formats year (internationals
+   only) and T20's year (formats 2 and 6). T20's all-time lists (stored as year 0) are ranked from
+   every T20 match once both lists have been walked and no card waits, then hourly at most.
    Highest scores and best bowling aren't stored: they are ranked from the year's matches when
    asked. A match keeps each player's best innings and totals, so a Test's other innings is the
    difference; `balls`, `fours` and `sixes` are null there. `date` is the start in UTC+5 (local
@@ -587,6 +596,7 @@ tick; until it is done `/rivalry` says `results: false` and the site hides the w
 pages in a row, 30 min apart, end it early; a page with rows resets that count.
 
 Limits it keeps to: a full build is ~570 pages, ~145 team checks and ~10.6k cards: about a day and a half (28 cards a tick while the walk runs, 40 after).
+T20's leagues add ~820 pages and several thousand cards, about another day.
 Rows written are the tightest free-plan limit (100k a day, account-wide, and every LiveHub
 alarm is one), so the builder counts its own and stops for the UTC day at 40k. It is idle
 between alarms with nothing open, so it isn't billed for duration then.
