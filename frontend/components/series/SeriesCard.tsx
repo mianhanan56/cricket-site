@@ -4,7 +4,6 @@ import type { MatchStatus, SeriesSummary } from '@/types';
 import type { MatchStateView } from '@/lib/matchState';
 import { SERVER_ZONE, formatInZone } from '@/lib/datetime';
 import { seriesFormatChip } from '@/lib/seriesFormat';
-import StateChip from '../live/StateChip';
 import Icon from '../ui/Icon';
 import styles from './SeriesCard.module.scss';
 
@@ -69,20 +68,21 @@ export default function SeriesCard({ series }: { series: SeriesSummary }) {
 
   return (
     <Link {...ON_INTENT} href={`/series/${series.id}`} className={styles.row} data-status={series.status}>
-      <span className={styles.format}>{seriesFormatChip(series)}</span>
-
       <span className={styles.main}>
         <span className={styles.name}>{series.name}</span>
-        <span className={styles.dates}>
-          {span.oneDay ? (
-            <time dateTime={series.startDate}>{span.end}</time>
-          ) : (
-            <>
-              <time dateTime={series.startDate}>{span.start}</time>
-              <span aria-hidden="true"> → </span>
-              <time dateTime={series.endDate}>{span.end}</time>
-            </>
-          )}
+        <span className={styles.meta}>
+          <span className={styles.format}>{seriesFormatChip(series)}</span>
+          <span className={styles.dates}>
+            {span.oneDay ? (
+              <time dateTime={series.startDate}>{span.end}</time>
+            ) : (
+              <>
+                <time dateTime={series.startDate}>{span.start}</time>
+                <span aria-hidden="true"> → </span>
+                <time dateTime={series.endDate}>{span.end}</time>
+              </>
+            )}
+          </span>
         </span>
       </span>
 
@@ -103,10 +103,11 @@ export default function SeriesCard({ series }: { series: SeriesSummary }) {
             </>
           )}
         </span>
-        {known && <ProgressRail played={played} total={series.matchCount} live={series.status === 'LIVE'} />}
+        {known && played > 0 && (
+          <ProgressRail played={played} total={series.matchCount} live={series.status === 'LIVE'} />
+        )}
       </span>
 
-      <StateChip state={seriesState(series.status)} className={styles.chip} />
       <Icon name="chevronRight" size={18} className={styles.go} />
     </Link>
   );

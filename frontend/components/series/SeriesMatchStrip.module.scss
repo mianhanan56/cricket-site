@@ -51,7 +51,7 @@
       background-color $dur-2 $ease-out;
   }
 
-  &:hover {
+  @include hover {
     border-color: $line-3;
   }
 

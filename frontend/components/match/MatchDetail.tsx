@@ -357,7 +357,7 @@ export default function MatchDetail({
   return (
     <div className={styles.page}>
       <div className={styles.topbar}>
-        <BackButton />
+        <BackButton className={styles.back} />
         <div className={styles.follows}>
           <FollowButton kind="teams" label={match.homeTeam.shortName} entity={{ id: match.homeTeam.id, name: match.homeTeam.name, shortName: match.homeTeam.shortName, logo: match.homeTeam.logo }} />
           <FollowButton kind="teams" label={match.awayTeam.shortName} entity={{ id: match.awayTeam.id, name: match.awayTeam.name, shortName: match.awayTeam.shortName, logo: match.awayTeam.logo }} />
@@ -487,7 +487,12 @@ export default function MatchDetail({
         )}
         {tab === 'stats' && leaders && (
           <div className={mc.panel}>
-            <SeriesLeadersBoard leaders={leaders} seriesId={match.series.id} />
+            <section className={mc.block}>
+              <div className={mc.blockHead}>
+                <h2 className={mc.blockTitle}>Series leaders</h2>
+              </div>
+              <SeriesLeadersBoard leaders={leaders} seriesId={match.series.id} />
+            </section>
           </div>
         )}
         {tab === 'quiz' && quiz && <QuizPanel key={quiz.generatedAt} quiz={quiz} />}

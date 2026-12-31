@@ -180,7 +180,7 @@ export default function LivePanel({
                   </div>
                 ))}
                 {crease.bowler && (
-                  <div className={`${styles.person} ${styles.bowler}`}>
+                  <div className={styles.person}>
                     <span className={styles.role}>Bowling · {crease.fieldingTeam}</span>
                     <PlayerLink id={crease.bowler.playerId} name={crease.bowler.name} className={styles.personName} />
                     <span className={styles.personFig}>
@@ -213,7 +213,7 @@ export default function LivePanel({
               {readings ? (
                 <>
                   <PulseTrace points={trace} label={`Last ${recent.length} deliveries`} still={!state.alive} />
-                  <MatchPulse readings={readings} window={legalBalls(recent)} />
+                  <MatchPulse readings={readings} />
                 </>
               ) : (
                 pending ? (
@@ -231,7 +231,16 @@ export default function LivePanel({
         </div>
       )}
 
-      {showLive && win && <WinProbability match={match} win={win} />}
+      {showLive && win && (
+        <section className={mc.block}>
+          <div className={mc.blockHead}>
+            <h2 className={mc.blockTitle}>Win probability</h2>
+          </div>
+          <div className={mc.surface}>
+            <WinProbability match={match} win={win} />
+          </div>
+        </section>
+      )}
 
       {worms.length > 0 && (
         <section className={mc.block}>

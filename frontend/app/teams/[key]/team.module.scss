@@ -372,7 +372,7 @@
   transition: background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     background: $surface-2;
   }
 }

@@ -3,8 +3,8 @@ import { ON_INTENT } from '@/lib/intentPrefetch';
 import Logo from '../brand/Logo';
 import styles from './Footer.module.scss';
 
-// `docked` links are already in the phone dock or header, so the footer drops them there, and a
-// column of nothing else with them.
+// `docked` links are already in the phone dock or its More sheet, so below desktop the footer drops
+// them, and a column of nothing else with them.
 const COLUMNS: Array<{ title: string; links: Array<{ href: string; label: string; docked?: boolean }> }> = [
   {
     title: 'Live',
@@ -18,16 +18,16 @@ const COLUMNS: Array<{ title: string; links: Array<{ href: string; label: string
     links: [
       { href: '/series', label: 'Series', docked: true },
       { href: '/rankings', label: 'Rankings', docked: true },
-      { href: '/records', label: 'Records' },
-      { href: '/teams', label: 'Teams' },
-      { href: '/players', label: 'Players' },
+      { href: '/records', label: 'Records', docked: true },
+      { href: '/teams', label: 'Teams', docked: true },
+      { href: '/players', label: 'Players', docked: true },
     ],
   },
   {
     title: 'Yours',
     links: [
-      { href: '/my', label: 'My Cricket' },
-      { href: '/automations', label: 'Alerts' },
+      { href: '/my', label: 'My Cricket', docked: true },
+      { href: '/automations', label: 'Alerts', docked: true },
       { href: '/search', label: 'Search', docked: true },
     ],
   },

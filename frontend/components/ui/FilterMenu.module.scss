@@ -9,7 +9,7 @@
   display: inline-flex;
   align-items: center;
   gap: $space-2;
-  height: 40px;
+  height: $control-h;
   padding: 0 $space-3 0 $space-4;
   border: 1px solid $line-2;
   border-radius: $r-pill;
@@ -24,8 +24,12 @@
       background-color $dur-2 $ease-out;
   }
 
-  &:hover,
   &.open {
+    border-color: $line-3;
+    background: $surface-2;
+  }
+
+  @include hover {
     border-color: $line-3;
     background: $surface-2;
   }

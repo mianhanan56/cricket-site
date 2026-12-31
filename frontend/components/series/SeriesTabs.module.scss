@@ -8,39 +8,14 @@
 .group {
   display: inline-flex;
   max-width: 100%;
-  gap: 2px;
-  padding: 3px;
-  border-radius: $r-sm;
-  background: $surface;
-  border: 1px solid $line;
+  @include pill-track;
   @include scroll-x;
   @include scroll-fade;
   @include bleed-tabs;
 }
 
 .tab {
-  display: inline-flex;
-  align-items: center;
-  gap: $space-1-5;
-  flex-shrink: 0;
-  height: 38px;
-  padding-inline: $space-3;
-
-  @include sm {
-    padding-inline: $space-4;
-  }
-
-  border-radius: 4px;
-  font-size: $fs-md;
-  font-weight: 600;
-  color: $text-2;
-  white-space: nowrap;
-  transition: color $dur-2 $ease-out, background-color $dur-2 $ease-out;
-  @include focus-ring;
-
-  &:hover {
-    color: $text;
-  }
+  @include pill-option;
 
   &:focus-visible {
     outline-offset: -2px;
@@ -48,9 +23,7 @@
 }
 
 .on {
-  color: $text;
-  background: $surface-3;
-  box-shadow: inset 0 0 0 1px $line-2;
+  @include pill-option-on;
 }
 
 .count {

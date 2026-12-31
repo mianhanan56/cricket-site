@@ -14,12 +14,24 @@ export function roleMarksFrom(squads: MatchSquads | null): Map<string, PlayerRol
   return marks;
 }
 
+// Phones get the scorecard's own shorthand, so a long name keeps its line.
+function Mark({ className, long, short }: { className: string; long: string; short: string }) {
+  return (
+    <span className={`${styles.mark} ${className}`} title={long}>
+      <span className={styles.long}>{long}</span>
+      <span className={styles.short} aria-hidden="true">
+        {short}
+      </span>
+    </span>
+  );
+}
+
 export default function PlayerMarks({ captain, keeper }: Partial<PlayerRoleMarks>) {
   if (!captain && !keeper) return null;
   return (
     <span className={styles.marks}>
-      {captain && <span className={`${styles.mark} ${styles.captain}`}>Captain</span>}
-      {keeper && <span className={`${styles.mark} ${styles.keeper}`}>Wicket-keeper</span>}
+      {captain && <Mark className={styles.captain} long="Captain" short="C" />}
+      {keeper && <Mark className={styles.keeper} long="Wicket-keeper" short="WK" />}
     </span>
   );
 }

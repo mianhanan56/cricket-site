@@ -365,6 +365,55 @@ $gutter-wide: $space-8;
   }
 }
 
+// Touch screens fire :hover on tap and keep it, so hover looks belong to a real pointer only.
+@mixin hover {
+  @media (hover: hover) {
+    &:hover {
+      @content;
+    }
+  }
+}
+
+$control-h: 36px;
+
+// The pill track and options shared by `Segmented` and the match tabs.
+@mixin pill-track {
+  padding: 3px;
+  gap: 2px;
+  border-radius: $r-pill;
+  background: var(--control-track);
+}
+
+@mixin pill-option {
+  display: inline-flex;
+  align-items: center;
+  gap: $space-1-5;
+  flex-shrink: 0;
+  height: $control-h;
+  padding-inline: $space-4;
+  border-radius: $r-pill;
+  font-size: $fs-md;
+  font-weight: 600;
+  color: $text-2;
+  white-space: nowrap;
+  transition: color $dur-2 $ease-out, background-color $dur-2 $ease-out;
+  @include focus-ring;
+
+  @include hover {
+    color: $text;
+  }
+
+  &:active {
+    color: $text;
+  }
+}
+
+@mixin pill-option-on {
+  color: $text;
+  background: var(--control-on);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%), 0 2px 8px -4px rgb(0 0 0 / 18%);
+}
+
 // A text link's hit area grown toward a fingertip on touch screens; the negative margin keeps the layout.
 @mixin tap-area($pad: $space-2) {
   @media (pointer: coarse) {
@@ -386,9 +435,13 @@ $gutter-wide: $space-8;
     border-color $dur-2 $ease-out,
     background-color $dur-2 $ease-out;
 
-  &:hover {
+  @include hover {
     border-color: $line-3;
     background: $surface-2;
+  }
+
+  &:active {
+    background: $surface-3;
   }
 }
 
@@ -562,8 +615,10 @@ $gutter-wide: $space-8;
   color: $signal-ink;
   border: 1px solid transparent;
 
-  &:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--signal) 88%, var(--text));
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      background: color-mix(in oklab, var(--signal) 88%, var(--text));
+    }
   }
 }
 
@@ -573,9 +628,11 @@ $gutter-wide: $space-8;
   color: $text;
   border: 1px solid $line-2;
 
-  &:hover:not(:disabled) {
-    border-color: $line-3;
-    background: $surface-3;
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      border-color: $line-3;
+      background: $surface-3;
+    }
   }
 }
 
@@ -584,9 +641,11 @@ $gutter-wide: $space-8;
   color: $text-2;
   border: 1px solid transparent;
 
-  &:hover:not(:disabled) {
-    color: $text;
-    background: $surface-2;
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      color: $text;
+      background: $surface-2;
+    }
   }
 }
 
@@ -603,10 +662,14 @@ $gutter-wide: $space-8;
     border-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     color: $text;
     background: $surface-2;
     border-color: $line;
+  }
+
+  &:active {
+    background: $surface-3;
   }
 }
 

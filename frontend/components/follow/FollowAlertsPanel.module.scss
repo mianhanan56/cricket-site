@@ -134,9 +134,11 @@
       color $dur-2 $ease-out;
   }
 
-  &:hover:not(:disabled) {
-    border-color: $line-3;
-    color: $text;
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      border-color: $line-3;
+      color: $text;
+    }
   }
 
   &[aria-pressed='true'] {

@@ -25,7 +25,6 @@ const SECTIONS = [
 export default function AboutPage() {
   return (
     <InfoPage
-      eyebrow="About"
       title="Cricket, as it happens"
       lead="PulseCrease follows every match in play — international, franchise and domestic — and turns each ball into a score you can read at a glance: who's ahead, what the chase needs and how the game has swung."
     >

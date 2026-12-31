@@ -63,7 +63,7 @@
   @include focus-ring;
   @include tap-area;
 
-  &:hover {
+  @include hover {
     text-decoration: underline;
     text-decoration-color: $line-3;
     text-underline-offset: 3px;
@@ -105,7 +105,7 @@
   tbody tr {
     transition: background-color $dur-1 $ease-out;
 
-    &:hover {
+    @include hover {
       background: $surface-2;
     }
   }
@@ -191,7 +191,7 @@
   @include focus-ring;
   @include tap-area;
 
-  &:hover {
+  @include hover {
     text-decoration-color: $text;
   }
 }

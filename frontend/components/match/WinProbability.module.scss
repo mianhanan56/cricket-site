@@ -4,18 +4,6 @@
   display: flex;
   flex-direction: column;
   gap: $space-3;
-  padding: $space-4 $space-5;
-  @include panel;
-}
-
-.head {
-  display: flex;
-  justify-content: space-between;
-}
-
-.title {
-  @include eyebrow;
-  font-stretch: normal;
 }
 
 .labels {

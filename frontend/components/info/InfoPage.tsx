@@ -2,19 +2,17 @@ import { PageHeader } from '../ui/Section';
 import styles from './InfoPage.module.scss';
 
 export function InfoPage({
-  eyebrow,
   title,
   lead,
   children,
 }: {
-  eyebrow: string;
   title: string;
   lead: string;
   children: React.ReactNode;
 }) {
   return (
     <div className={styles.page}>
-      <PageHeader eyebrow={eyebrow} title={title}>
+      <PageHeader title={title}>
         <p className={styles.lead}>{lead}</p>
       </PageHeader>
       <div className={styles.body}>{children}</div>

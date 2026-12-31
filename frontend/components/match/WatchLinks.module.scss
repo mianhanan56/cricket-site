@@ -28,7 +28,7 @@
     background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     border-color: $signal-mark;
     background: $signal-soft;
   }

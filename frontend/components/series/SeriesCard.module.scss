@@ -2,18 +2,21 @@
 
 .row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) 18px;
   grid-template-areas:
-    'format chip go'
-    'main main main'
-    'progress progress progress';
+    'main go'
+    'progress progress';
   align-items: center;
-  gap: $space-3 $space-3;
+  gap: $space-3;
   padding: $space-4;
   transition: background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
+    background: $surface-2;
+  }
+
+  &:active {
     background: $surface-2;
   }
 
@@ -22,22 +25,49 @@
   }
 
   @include tablet {
-    grid-template-columns: 52px minmax(0, 1fr) minmax(200px, 300px) 116px 18px;
-    grid-template-areas: 'format main progress chip go';
-    gap: $space-5;
+    grid-template-columns: minmax(0, 1fr) 200px 18px;
+    grid-template-areas: 'main progress go';
+    gap: $space-6;
     min-height: 76px;
     padding-inline: $space-5;
   }
+
+  @include desktop {
+    grid-template-columns: minmax(0, 1fr) 300px 18px;
+  }
+}
+
+.main {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  gap: $space-1-5;
+  min-width: 0;
+}
+
+.name {
+  @include heading;
+  font-size: $fs-body;
+  color: $text;
+  @include fluid-text;
+
+  @include tablet {
+    @include truncate;
+  }
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: $space-1 $space-2;
+  min-width: 0;
 }
 
 .format {
-  grid-area: format;
-  justify-self: start;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 44px;
-  height: 24px;
+  height: 20px;
   padding-inline: $space-1-5;
   white-space: nowrap;
   border-radius: $r-xs;
@@ -49,42 +79,39 @@
   color: $text-2;
 }
 
-.main {
-  grid-area: main;
-  display: flex;
-  flex-direction: column;
-  gap: $space-1;
-  min-width: 0;
-}
-
-.name {
-  @include heading;
-  font-size: $fs-lg;
-  color: $text;
-  @include fluid-text;
-
-  @include tablet {
-    font-size: $fs-body;
-    @include truncate;
-  }
-}
-
 .dates {
   @include data-num;
   font-size: $fs-xs;
   color: $text-3;
 }
 
+// One line on phones (readout, then the rail); stacked in the tablet column.
 .progress {
   grid-area: progress;
   display: flex;
-  flex-direction: column;
-  gap: $space-2;
+  align-items: center;
+  gap: $space-3;
   min-width: 0;
+
+  @include tablet {
+    flex-direction: column;
+    align-items: stretch;
+    gap: $space-2;
+  }
+
+  .rail {
+    flex: 1;
+    min-width: 0;
+
+    @include tablet {
+      flex: none;
+    }
+  }
 }
 
 .readout {
   display: flex;
+  flex-shrink: 0;
   align-items: baseline;
   gap: $space-2;
 }
@@ -132,25 +159,18 @@
   fill: var(--signal-text);
 }
 
-.chip {
-  grid-area: chip;
-  justify-self: end;
-
-  @include tablet {
-    justify-self: start;
-  }
-}
-
 .go {
   grid-area: go;
   color: $text-3;
   transition: color $dur-2 $ease-out, transform $dur-2 $ease-out;
 
-  .row:hover & {
-    color: $text;
+  @media (hover: hover) {
+    .row:hover & {
+      color: $text;
 
-    @include motion {
-      transform: translateX(2px);
+      @include motion {
+        transform: translateX(2px);
+      }
     }
   }
 }

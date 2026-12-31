@@ -3,12 +3,24 @@
 .menuFormat,
 .menuType {
   width: 150px;
-  height: 40px;
+  height: $control-h;
   border-radius: $r-pill;
 }
 
 .menuType {
   width: 220px;
+}
+
+// The phone filter button's place beside the title.
+// Doubled: one class would tie with the skeleton's own display rule.
+.sheetButton.sheetButton {
+  width: 96px;
+  height: $control-h;
+  border-radius: $r-pill;
+
+  @include tablet {
+    display: none;
+  }
 }
 
 .pill {

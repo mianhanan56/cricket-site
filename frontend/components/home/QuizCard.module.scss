@@ -3,7 +3,7 @@
 .card {
   display: grid;
   gap: $space-4;
-  margin-top: $space-10;
+  margin-top: $space-8;
   padding: $space-5;
   @include panel;
   background-image: radial-gradient(70% 120% at 0% 0%, var(--data-soft), transparent 70%);

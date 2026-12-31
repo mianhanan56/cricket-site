@@ -104,7 +104,8 @@ cd frontend && npm run check:live               # audits today's live feed (netw
 - Few comments: only a non-obvious *why*, one or two lines.
 - Banned: accent bars beside headings; tiny muted "View all"/"More →" links; explanatory or
   data-provenance captions beside labels; page subtitles describing the page; 3D effects; the green
-  on-pitch match header (`ScoreHeader` stays as is).
+  on-pitch look on the match header; per-component exceptions (one card radius, one control height,
+  one heading scale everywhere — the user wants consistency over one-offs).
 - No restreams/iframes of unlicensed live video (declined 2026-10-21); news was removed from the site
   (2026-11-19) — don't bring it back unasked.
 - Keep HANDOFF / PROJECT_STATUS / ARCHITECTURE / TODO; never delete them.

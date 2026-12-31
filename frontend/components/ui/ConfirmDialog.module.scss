@@ -74,7 +74,7 @@
   background: $wicket-soft;
   color: $wicket;
 
-  &:hover {
+  @include hover {
     background: color-mix(in oklab, var(--wicket) 24%, transparent);
   }
 }

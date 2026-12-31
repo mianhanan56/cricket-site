@@ -36,7 +36,7 @@ export default async function PlayersPage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader eyebrow="Players" title="Ranked players" />
+      <PageHeader title="Ranked players" />
       {rows.length ? (
         <PlayersDirectory rows={rows} />
       ) : (

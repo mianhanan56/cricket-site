@@ -23,7 +23,6 @@ const GLANCE: Array<[string, string]> = [
 export default function PrivacyPage() {
   return (
     <InfoPage
-      eyebrow="Privacy"
       title="Privacy policy"
       lead={`PulseCrease has no accounts and keeps your preferences in your own browser. Last updated ${UPDATED}.`}
     >

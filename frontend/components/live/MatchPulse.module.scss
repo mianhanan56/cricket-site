@@ -88,10 +88,6 @@
   }
 }
 
-.window {
-  @include eyebrow;
-}
-
 .compact {
   .list {
     gap: $space-2;

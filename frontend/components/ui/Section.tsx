@@ -47,6 +47,7 @@ export function PageHeader({
   aside,
   asideClassName,
   stacked = false,
+  inline = false,
   titleAs: TitleTag = 'h1',
 }: {
   eyebrow?: string;
@@ -56,11 +57,13 @@ export function PageHeader({
   asideClassName?: string;
   /** Keeps the aside under the title until wide screens: for long titles. */
   stacked?: boolean;
+  /** Keeps a small aside (a filter button) beside the title on phones too. */
+  inline?: boolean;
   /** 'p' for loading skeletons: the real page's h1 follows in the same document. */
   titleAs?: 'h1' | 'p';
 }) {
   return (
-    <header className={`${styles.page} ${stacked ? styles.stacked : ''}`}>
+    <header className={`${styles.page} ${stacked ? styles.stacked : ''} ${inline ? styles.inline : ''}`}>
       <div className={styles.pageMain}>
         {eyebrow && <span className={styles.eyebrow}>{eyebrow}</span>}
         <TitleTag className={styles.pageTitle}>{title}</TitleTag>

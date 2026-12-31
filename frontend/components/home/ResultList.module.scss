@@ -12,6 +12,18 @@
   > li {
     display: flex;
   }
+
+  // Phones read the results as one list card, like the fixtures beside them.
+  @include phone-only {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    overflow: hidden;
+    @include panel;
+
+    > li + li {
+      border-top: 1px solid $line;
+    }
+  }
 }
 
 .row {
@@ -24,6 +36,18 @@
   @include panel;
   @include panel-interactive;
   @include focus-ring;
+
+  @include phone-only {
+    gap: $space-2;
+    padding: $space-3 $space-4;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+  }
 }
 
 .series {
@@ -50,6 +74,10 @@
 .sides {
   display: grid;
   gap: $space-2-5;
+
+  @include phone-only {
+    gap: $space-1-5;
+  }
 }
 
 .side {
@@ -74,9 +102,13 @@
 
 .score {
   @include display-num;
-  font-size: $fs-lg;
+  font-size: $fs-body;
   white-space: nowrap;
   text-align: right;
+
+  @include tablet {
+    font-size: $fs-lg;
+  }
 }
 
 .won .name,
@@ -99,12 +131,26 @@
   padding: $space-3 $space-4;
   border-top: 1px solid $line;
   background: $surface-2;
+
+  // In the phone list the result is the row's last line, not a band.
+  @include phone-only {
+    margin: 0;
+    padding: 0;
+    border-top: 0;
+    background: none;
+  }
 }
 
 .result {
   font-weight: 700;
   font-size: $fs-base;
   line-height: $leading-snug;
+
+  @include phone-only {
+    font-size: $fs-sm;
+    font-weight: 600;
+    color: $text-2;
+  }
 }
 
 .resultRow {

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { Match } from '@/types';
+import { useScrollFade } from '@/hooks/useScrollFade';
 import { matchStateOf } from '@/lib/matchState';
 import { liveEquation } from '@/lib/telemetry';
 import { battedInnings } from '@/lib/innings';
@@ -20,6 +21,7 @@ export default function ScoreTicker({
   onSelect: (id: string) => void;
 }) {
   const rail = useRef<HTMLDivElement>(null);
+  useScrollFade(rail);
 
   // The stage remounts on every pick, so bring the picked match back into view.
   useEffect(() => {

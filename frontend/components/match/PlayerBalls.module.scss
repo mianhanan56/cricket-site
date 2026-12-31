@@ -12,7 +12,7 @@
   transition: color $dur-2 $ease-out, background-color $dur-2 $ease-out, border-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     color: $signal-text;
     background: $surface-2;
     border-color: $line;

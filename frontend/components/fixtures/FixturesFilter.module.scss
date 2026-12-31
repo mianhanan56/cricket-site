@@ -1,7 +1,11 @@
 @use 'component' as *;
 
-// The heading's far side; phones get the filter sheet instead.
+// The heading's far side: the menus from tablet up, the filter sheet's button on phones.
 .toolbar {
+  display: flex;
+}
+
+.menus {
   display: flex;
   flex-wrap: wrap;
   gap: $space-2 $space-3;
@@ -13,10 +17,6 @@
   @include phone-only {
     display: none;
   }
-}
-
-.mobileFilter {
-  margin-bottom: $space-3;
 }
 
 .dates {
@@ -72,7 +72,7 @@
   cursor: pointer;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     border-color: $line-3;
     color: $text;
   }
@@ -102,13 +102,10 @@
 
 .navBtn {
   @include icon-button;
-  width: 36px;
-  height: 36px;
+  width: $control-h;
+  height: $control-h;
+  border-color: $line-2;
   cursor: pointer;
-
-  @include phone-only {
-    width: 32px;
-  }
 
   &:disabled {
     opacity: 0.35;
@@ -164,14 +161,26 @@
       background-color $dur-2 $ease-out;
   }
 
-  &:hover:not(:disabled) {
-    border-color: $line-3;
-    background: $surface-2;
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      border-color: $line-3;
+      background: $surface-2;
+    }
+  }
+
+  &:active:not(:disabled) {
+    background: $surface-3;
   }
 
   &:disabled {
     opacity: 0.4;
     cursor: default;
+  }
+
+  // Not published yet is not "no matches": drawn at full strength, just without a count.
+  &.unlisted:disabled {
+    opacity: 1;
+    border-style: dashed;
   }
 
   &[aria-pressed='true'] {
@@ -207,6 +216,7 @@
 
 .dayCount {
   @include data-num;
+  min-height: 1lh;
   font-size: $fs-2xs;
   color: $text-3;
   white-space: nowrap;

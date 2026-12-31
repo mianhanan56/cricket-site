@@ -46,7 +46,7 @@
     color: $text-3;
   }
 
-  &:hover {
+  @include hover {
     border-color: $line-3;
   }
 

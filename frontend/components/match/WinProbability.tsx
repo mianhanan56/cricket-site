@@ -12,10 +12,7 @@ export default function WinProbability({
   win: WinSplit;
 }) {
   return (
-    <section className={styles.widget} aria-label="Win probability">
-      <div className={styles.head}>
-        <h2 className={styles.title}>Win probability</h2>
-      </div>
+    <div className={styles.widget}>
       <div className={styles.labels}>
         <span className={styles.homeLabel}>
           {match.homeTeam.shortName} <strong>{wp.homePct}%</strong>
@@ -45,6 +42,6 @@ export default function WinProbability({
         <rect className={styles.away} x={wp.homePct + wp.drawPct} y="0" width={wp.awayPct} height="6" />
         <line className={styles.mid} x1="50" x2="50" y1="0" y2="6" />
       </svg>
-    </section>
+    </div>
   );
 }

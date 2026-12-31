@@ -247,7 +247,7 @@ export default function LiveHero({ match, switcher, seed }: { match: Match; swit
             {crease ? (
               <ul className={styles.crease} aria-label="At the crease">
                 {crease.batsmen.map(({ line, onStrike }) => (
-                  <li key={line.playerId} className={`${styles.player} ${onStrike ? styles.onStrike : ''}`}>
+                  <li key={line.playerId} className={`${styles.player} ${onStrike ? styles.onStrike : styles.offStrike}`}>
                     <span className={styles.role}>{onStrike ? 'On strike' : 'Batting'}</span>
                     <Link {...ON_INTENT} href={`/players/${line.playerId}`} className={styles.playerName}>
                       {line.name}

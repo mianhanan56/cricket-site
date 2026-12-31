@@ -43,7 +43,6 @@ interface DayGroup {
 
 export interface FixturesFilterProps {
   /** The page's heading, which carries the gender, format and competition menus. */
-  eyebrow: string;
   title: string;
   fixtures: PackedFixtures;
   /** Where the schedule read stops mid-day (see `FixtureSchedule`); null when every day is whole. */
@@ -69,6 +68,7 @@ function WeekStrip({
   picked,
   todayKey,
   lastKey,
+  listedUntil,
   total,
   calendar,
   onToggle,
@@ -78,6 +78,8 @@ function WeekStrip({
   picked: ReadonlySet<string>;
   todayKey: string;
   lastKey: string | undefined;
+  /** The first day the schedule doesn't list yet: no count there, rather than a "none". */
+  listedUntil: string | null;
   total: number;
   /** The month calendar's button, at the head's far end. */
   calendar: ReactNode;
@@ -141,15 +143,20 @@ function WeekStrip({
         {days.map((key) => {
           const n = counts.get(key) ?? 0;
           const on = picked.has(key);
+          const unlisted = listedUntil !== null && key >= listedUntil;
           return (
             <button
               key={key}
               type="button"
-              className={`${styles.day} ${key === todayKey ? styles.today : ''}`}
+              className={`${styles.day} ${key === todayKey ? styles.today : ''} ${unlisted ? styles.unlisted : ''}`}
               aria-pressed={on}
               // A picked day stays clickable even when a filter leaves it empty, so it can be unpicked.
               disabled={!n && !on}
-              aria-label={`${formatDayLong(key)}, ${n} ${n === 1 ? 'fixture' : 'fixtures'}`}
+              aria-label={
+                unlisted
+                  ? `${formatDayLong(key)}, schedule not out yet`
+                  : `${formatDayLong(key)}, ${n} ${n === 1 ? 'fixture' : 'fixtures'}`
+              }
               onClick={() => onToggle(key)}
             >
               <span className={styles.dayName}>
@@ -162,7 +169,7 @@ function WeekStrip({
                     {n}
                     <span className={styles.countWord}> {n === 1 ? 'match' : 'matches'}</span>
                   </>
-                ) : (
+                ) : unlisted ? null : (
                   '–'
                 )}
               </span>
@@ -175,7 +182,6 @@ function WeekStrip({
 }
 
 export default function FixturesFilter({
-  eyebrow,
   title,
   fixtures,
   coveredUntil,
@@ -260,34 +266,34 @@ export default function FixturesFilter({
   return (
     <>
       <PageHeader
-        eyebrow={eyebrow}
         title={title}
+        inline
         asideClassName={styles.toolbar}
         aside={
           <>
-            <FilterMenu label="Gender" value={gender} options={GENDER_OPTIONS} onChange={(next) => setQuery({ gender: next })} />
-            <FilterMenu label="Format" value={format} options={FORMAT_OPTIONS} onChange={(next) => setQuery({ format: next })} />
-            <FilterMenu
-              label="Competition"
-              value={type}
-              options={MATCH_TYPE_KEY_OPTIONS}
-              onChange={(next) => setQuery({ type: next })}
-              align="end"
+            <span className={styles.menus}>
+              <FilterMenu label="Gender" value={gender} options={GENDER_OPTIONS} onChange={(next) => setQuery({ gender: next })} />
+              <FilterMenu label="Format" value={format} options={FORMAT_OPTIONS} onChange={(next) => setQuery({ format: next })} />
+              <FilterMenu
+                label="Competition"
+                value={type}
+                options={MATCH_TYPE_KEY_OPTIONS}
+                onChange={(next) => setQuery({ type: next })}
+                align="end"
+              />
+            </span>
+            <FilterSheet
+              groups={() => [
+                { key: 'gender', label: 'Gender', options: GENDER_OPTIONS },
+                { key: 'format', label: 'Format', options: FORMAT_OPTIONS },
+                { key: 'type', label: 'Competition', options: MATCH_TYPE_KEY_OPTIONS },
+              ]}
+              value={{ gender, format, type }}
+              defaults={{ gender: 'all', format: 'all', type: 'all' }}
+              onApply={(next) => setQuery(next)}
             />
           </>
         }
-      />
-
-      <FilterSheet
-        groups={() => [
-          { key: 'gender', label: 'Gender', options: GENDER_OPTIONS },
-          { key: 'format', label: 'Format', options: FORMAT_OPTIONS },
-          { key: 'type', label: 'Competition', options: MATCH_TYPE_KEY_OPTIONS },
-        ]}
-        value={{ gender, format, type }}
-        defaults={{ gender: 'all', format: 'all', type: 'all' }}
-        onApply={(next) => setQuery(next)}
-        className={styles.mobileFilter}
       />
 
       <WeekStrip
@@ -295,6 +301,7 @@ export default function FixturesFilter({
         picked={picked}
         todayKey={todayKey}
         lastKey={lastKey}
+        listedUntil={coveredUntil ? dayKeyIn(coveredUntil, zone) : null}
         total={total}
         calendar={
           <FixtureCalendar

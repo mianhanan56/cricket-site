@@ -12,13 +12,16 @@ export default function FixturesSkeleton() {
     <div className={page.page} role="status" aria-busy="true" aria-label="Loading fixtures">
       <PageHeader
         titleAs="p"
-        eyebrow="Every match"
         title="Fixtures"
+        inline
         asideClassName={ff.toolbar}
         aside={
           <>
-            <Skeleton className={s.menuFormat} />
-            <Skeleton className={s.menuType} />
+            <span className={ff.menus}>
+              <Skeleton className={s.menuFormat} />
+              <Skeleton className={s.menuType} />
+            </span>
+            <Skeleton className={s.sheetButton} />
           </>
         }
       />

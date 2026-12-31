@@ -24,7 +24,7 @@
   // A compact pill on phones: it sits beside a heading, it doesn't headline the page.
   @include phone-only {
     gap: $space-1-5;
-    min-height: 34px;
+    min-height: $control-h;
     padding-inline: $space-2-5 $space-3;
     border-radius: $r-pill;
     font-size: $fs-sm;
@@ -183,7 +183,7 @@
     background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     color: $text;
   }
 }

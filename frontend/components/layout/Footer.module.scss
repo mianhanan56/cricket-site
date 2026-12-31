@@ -40,7 +40,9 @@
 
 .logo {
   display: inline-flex;
+  align-items: center;
   align-self: flex-start;
+  min-height: 40px;
   border-radius: $r-sm;
   @include focus-ring;
 }
@@ -69,14 +71,21 @@
   display: flex;
   flex-direction: column;
   gap: $space-0-5;
+
+  // Only the site's own pages are left below desktop: one row of links.
+  @include below-desktop {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: $space-1 $space-5;
+  }
 }
 
 .colTitle {
   @include eyebrow;
-  margin-bottom: $space-1;
+  margin-bottom: $space-2;
 
-  @include tablet {
-    margin-bottom: $space-2;
+  @include below-desktop {
+    display: none;
   }
 }
 
@@ -88,7 +97,15 @@
   transition: color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include below-desktop {
+    padding-block: $space-2;
+  }
+
+  @include hover {
+    color: $text;
+  }
+
+  &:active {
     color: $text;
   }
 }

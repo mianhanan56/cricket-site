@@ -12,6 +12,8 @@
   }
 }
 
-.toggle:hover .icon {
-  transform: rotate(-20deg);
+@media (hover: hover) {
+  .toggle:hover .icon {
+    transform: rotate(-20deg);
+  }
 }

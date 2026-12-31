@@ -50,8 +50,11 @@ ARCHITECTURE.md › Styling conventions — read that section when touching shar
 
 - Accent bars beside headings (`border-left` stripe or `::before` bar) and decorative thin rules.
 - Tiny muted corner links ("View all", "Full schedule", "More →" at 10–12px).
-- Explanatory or data-provenance captions beside labels; subtitles that describe the page.
-- 3D effects; the green on-pitch header on the match page (`ScoreHeader` stays as is).
+- Explanatory or data-provenance captions beside labels; subtitles or page-header eyebrows that
+  repeat or describe the page ("Every match", "Teams" over "International teams").
+- 3D effects; the green on-pitch look on the match page header (it stays a home-stage signature).
+- Per-component exceptions to the system. Every card shares one radius (`$r-md`) and padding, every
+  control one height (`$control-h`), every section one heading size: consistency wins over a one-off.
 - Generic AI defaults: hero + 3 cards, numbered 01/02/03 markers, scattered animation, raw
   framework looks, near-black + acid-green, cream + terracotta.
 

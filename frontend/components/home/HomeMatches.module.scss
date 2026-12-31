@@ -26,10 +26,14 @@
 }
 
 .boardTitle {
-  font-size: $fs-section;
+  font-size: $fs-lg;
   font-stretch: $stretch-display;
   font-weight: 800;
   letter-spacing: -0.02em;
+
+  @include tablet {
+    font-size: $fs-xl;
+  }
 }
 
 .typeFilter {
@@ -51,7 +55,6 @@
 .tabs {
   order: 3;
   flex-basis: 100%;
-  width: max-content;
   max-width: 100%;
 
   @include desktop {

@@ -46,7 +46,7 @@
     display: none;
   }
 
-  &:hover {
+  @include hover {
     border-color: $line-3;
   }
 
@@ -115,7 +115,7 @@
     border-top: 1px solid $line;
   }
 
-  &:hover {
+  @include hover {
     background: $surface-2;
 
     .entityArrow {

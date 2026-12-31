@@ -23,8 +23,19 @@ function Side({ match, team, winner }: { match: Match; team: Team; winner: strin
   );
 }
 
-/** Finished matches, result first. `inSeries` leaves out the name of the series the page is about. */
-export default function ResultList({ matches, inSeries = false }: { matches: Match[]; inSeries?: boolean }) {
+/**
+ * Finished matches, result first. `inSeries` leaves out the name of the series the page is about;
+ * `multiFormat={false}` leaves out a format every match shares.
+ */
+export default function ResultList({
+  matches,
+  inSeries = false,
+  multiFormat = true,
+}: {
+  matches: Match[];
+  inSeries?: boolean;
+  multiFormat?: boolean;
+}) {
   return (
     <ul className={styles.list}>
       {matches.map((m) => {
@@ -33,10 +44,12 @@ export default function ResultList({ matches, inSeries = false }: { matches: Mat
         return (
           <li key={m.id}>
             <Link href={`/matches/${m.id}`} {...ON_INTENT} className={styles.row}>
-              <span className={styles.series}>
-                <span className={styles.format}>{matchFormat(m)}</span>
-                {!inSeries && <span className={styles.seriesName}>{m.series.name}</span>}
-              </span>
+              {(multiFormat || !inSeries) && (
+                <span className={styles.series}>
+                  {multiFormat && <span className={styles.format}>{matchFormat(m)}</span>}
+                  {!inSeries && <span className={styles.seriesName}>{m.series.name}</span>}
+                </span>
+              )}
               <span className={styles.sides}>
                 <Side match={m} team={m.homeTeam} winner={winnerKey} />
                 <Side match={m} team={m.awayTeam} winner={winnerKey} />

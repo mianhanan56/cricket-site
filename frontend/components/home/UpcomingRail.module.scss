@@ -19,6 +19,13 @@
   font-size: $fs-lg;
   font-stretch: $stretch-display;
   font-weight: 800;
+
+  // Under a page section's heading the day is a sub-label, not a rival heading.
+  .plain & {
+    font-size: $fs-base;
+    font-stretch: normal;
+    font-weight: 700;
+  }
 }
 
 .dayCount {
@@ -76,7 +83,7 @@
   transition: background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     background: $surface-2;
 
     .node {
@@ -252,9 +259,13 @@
       grid-column: 3;
     }
 
+    // Against the row's far edge, so the series column doesn't float mid-row.
     .meta {
       grid-column: 4;
+      justify-self: end;
+      min-width: 0;
       padding-right: $space-4;
+      text-align: right;
     }
 
     .series {
@@ -266,4 +277,33 @@
       grid-column: 5;
     }
   }
+}
+
+// Every match shares the series' one format, which the page title already says.
+.oneFormat .format {
+  display: none;
+}
+
+.more:not([open]) {
+  margin-top: calc(-1 * #{$space-3});
+}
+
+.moreSummary {
+  @include button-secondary;
+  width: 100%;
+  list-style: none;
+  cursor: pointer;
+
+  &::-webkit-details-marker {
+    display: none;
+  }
+
+  .more[open] & {
+    display: none;
+  }
+}
+
+.moreBody {
+  display: grid;
+  gap: $space-6;
 }

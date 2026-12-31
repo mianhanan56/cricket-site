@@ -4,32 +4,13 @@
 .group {
   display: inline-flex;
   max-width: 100%;
-  padding: 3px;
-  gap: 2px;
-  border-radius: $r-pill;
-  background: var(--control-track);
+  @include pill-track;
   @include scroll-x;
   @include scroll-fade;
 }
 
 .option {
-  display: inline-flex;
-  align-items: center;
-  gap: $space-1-5;
-  flex-shrink: 0;
-  height: 34px;
-  padding-inline: $space-4;
-  border-radius: $r-pill;
-  font-size: $fs-md;
-  font-weight: 600;
-  color: $text-2;
-  white-space: nowrap;
-  transition: color $dur-2 $ease-out, background-color $dur-2 $ease-out;
-  @include focus-ring;
-
-  &:hover {
-    color: $text;
-  }
+  @include pill-option;
 }
 
 .sm .option {
@@ -39,7 +20,7 @@
 
   // Compact on a desktop pointer, still a comfortable tap on a phone.
   @include phone-only {
-    height: 34px;
+    height: $control-h;
   }
 }
 
@@ -59,9 +40,7 @@
 }
 
 .on {
-  color: $text;
-  background: var(--control-on);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 8%), 0 2px 8px -4px rgb(0 0 0 / 18%);
+  @include pill-option-on;
 }
 
 .count {

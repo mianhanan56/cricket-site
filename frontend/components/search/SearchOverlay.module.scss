@@ -128,7 +128,7 @@
   border: 1px solid $line-2;
   color: $text-3;
 
-  &:hover {
+  @include hover {
     color: $text;
   }
 }
@@ -159,7 +159,7 @@
   padding: $space-1 $space-2;
   border-radius: $r-xs;
 
-  &:hover {
+  @include hover {
     color: $text;
     background: $surface-2;
   }
@@ -256,7 +256,7 @@
   font-size: $fs-sm;
   color: $text-2;
 
-  &:hover {
+  @include hover {
     color: $text;
     border-color: $line-3;
   }

@@ -57,7 +57,7 @@
   @include focus-ring;
   @include tap-area;
 
-  &:hover {
+  @include hover {
     text-decoration: underline;
     text-underline-offset: 3px;
   }

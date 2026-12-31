@@ -14,7 +14,7 @@ export default function RankingsError({ error, reset }: { error: Error & { diges
 
   return (
     <div className={styles.page}>
-      <PageHeader eyebrow="ICC Rankings" title="Rankings" />
+      <PageHeader title="Rankings" />
       <ErrorState title="Rankings didn’t load" body="The ICC lists couldn’t be fetched. Try again in a moment." onRetry={retry} retrying={retrying} />
     </div>
   );

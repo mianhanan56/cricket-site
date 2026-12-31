@@ -33,7 +33,7 @@
   transition: color $dur-2 $ease-out, background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     color: $text;
   }
 }
@@ -72,7 +72,7 @@
   @include truncate;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
@@ -140,7 +140,7 @@
   transition: background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     background: $surface-2;
   }
 }

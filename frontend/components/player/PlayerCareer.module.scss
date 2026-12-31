@@ -113,7 +113,7 @@
   @include focus-ring;
   @include tap-area;
 
-  &:hover {
+  @include hover {
     color: $text;
     text-decoration-color: $data;
   }

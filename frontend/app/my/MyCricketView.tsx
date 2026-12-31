@@ -128,7 +128,7 @@ export default function MyCricketView() {
 
   return (
     <div className={styles.page}>
-      <PageHeader eyebrow="My Cricket" title="Your cricket" />
+      <PageHeader title="Your cricket" />
 
       {total > 0 && (
         <div className={styles.layout}>

@@ -169,7 +169,7 @@ export default function PlayerCompare({ teams }: { teams: TeamCrest[] }) {
     requestAnimationFrame(() => (side ? secondInput : firstInput).current?.focus());
   };
 
-  const header = <PageHeader eyebrow="Compare" title={mounted ? compareTitle(current) : COMPARE_TITLE} />;
+  const header = <PageHeader title={mounted ? compareTitle(current) : COMPARE_TITLE} />;
 
   if (!mounted) {
     return (

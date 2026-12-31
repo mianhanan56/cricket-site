@@ -22,32 +22,13 @@
   display: flex;
   width: fit-content;
   max-width: 100%;
-  gap: 2px;
-  padding: 3px;
-  border-radius: $r-sm;
-  background: $surface;
-  border: 1px solid $line;
+  @include pill-track;
   @include scroll-x;
   @include bleed-tabs;
 }
 
 .switch {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  height: 34px;
-  padding-inline: $space-3;
-  border-radius: 4px;
-  font-size: $fs-sm;
-  font-weight: 500;
-  color: $text-2;
-  white-space: nowrap;
-  transition: color $dur-2 $ease-out, background-color $dur-2 $ease-out;
-  @include focus-ring;
-
-  &:hover {
-    color: $text;
-  }
+  @include pill-option;
 
   &:focus-visible {
     outline-offset: -2px;
@@ -55,10 +36,7 @@
 }
 
 .on {
-  color: $text;
-  font-weight: 600;
-  background: $surface-3;
-  box-shadow: inset 0 0 0 1px $line-2;
+  @include pill-option-on;
 }
 
 // ---- leader spotlight
@@ -216,7 +194,7 @@
   tbody tr {
     transition: background-color $dur-2 $ease-out;
 
-    &:hover {
+    @include hover {
       background: $surface-2;
     }
 
@@ -248,14 +226,6 @@
 
   @include tablet {
     width: 100%;
-  }
-
-  // A fixed, wrapping name column leaves the headline figure in view on a phone.
-  @include mobile-only {
-    width: 148px;
-    min-width: 148px;
-    max-width: 148px;
-    white-space: normal;
   }
 }
 
@@ -289,24 +259,42 @@
   max-width: 100%;
   font-family: $font-sans;
   @include tap-area;
+
+  // Capped so the headline figure stays in view on a phone; long names truncate.
+  @include mobile-only {
+    max-width: 168px;
+  }
+
+  > :first-child {
+    flex-shrink: 0;
+  }
   @include focus-ring;
 
-  &:hover .playerName {
-    color: $signal-text;
+  @include hover {
+    .playerName {
+      color: $signal-text;
+    }
   }
 }
 
 .playerName {
+  min-width: 0;
   font-size: $fs-md;
   font-weight: 700;
   color: $text;
   transition: color $dur-2 $ease-out;
+  @include truncate;
 }
 
+// The logo already names the team on a phone.
 .playerTeam {
   @include data-num;
   font-size: $fs-2xs;
   color: $text-3;
+
+  @include mobile-only {
+    display: none;
+  }
 }
 
 .table .leadCol {
@@ -315,5 +303,9 @@
 
 .table td.leadCol {
   @include display-num;
-  font-size: $fs-xl;
+  font-size: $fs-lg;
+
+  @include tablet {
+    font-size: $fs-xl;
+  }
 }

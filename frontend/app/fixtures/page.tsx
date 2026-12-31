@@ -17,7 +17,6 @@ export const metadata = pageMeta({
 
 export const revalidate = 300;
 
-const EYEBROW = 'Every match';
 const TITLE = 'Fixtures';
 
 // Static: filters are read from the URL in the browser (FixturesFilter), so every request is not a render.
@@ -38,7 +37,7 @@ export default async function FixturesPage() {
     <div className={styles.page}>
       {failed ? (
         <>
-          <PageHeader eyebrow={EYEBROW} title={TITLE} />
+          <PageHeader title={TITLE} />
           <EmptyState
             icon="calendar"
             title="Fixtures could not be loaded"
@@ -48,7 +47,6 @@ export default async function FixturesPage() {
         </>
       ) : (
         <FixturesFilter
-          eyebrow={EYEBROW}
           title={TITLE}
           fixtures={packFixtures(fixtures)}
           coveredUntil={coveredUntil}

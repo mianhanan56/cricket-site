@@ -6,8 +6,19 @@
 
 .menu {
   width: 180px;
-  height: 40px;
+  height: $control-h;
   border-radius: $r-pill;
+}
+
+// Doubled: one class would tie with the skeleton's own display rule.
+.sheetButton.sheetButton {
+  width: 96px;
+  height: $control-h;
+  border-radius: $r-pill;
+
+  @include tablet {
+    display: none;
+  }
 }
 
 .menuSm {
@@ -15,8 +26,13 @@
 }
 
 .pos {
-  width: 28px;
-  height: 28px;
+  width: 22px;
+  height: 22px;
+
+  @include tablet {
+    width: 28px;
+    height: 28px;
+  }
 }
 
 .posLg {
@@ -27,7 +43,6 @@
 .rating {
   width: 64px;
   height: 26px;
-  margin-top: auto;
 }
 
 .ratingLg {

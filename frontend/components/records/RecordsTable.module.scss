@@ -21,7 +21,7 @@
   @include tap-area;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     color: $signal-text;
   }
 }

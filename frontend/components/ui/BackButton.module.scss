@@ -2,13 +2,15 @@
 
 .back {
   @include icon-button;
+  width: $control-h;
+  height: $control-h;
   align-self: flex-start;
   flex-shrink: 0;
   border-color: $line-2;
   background: transparent;
   cursor: pointer;
 
-  &:hover {
+  @include hover {
     border-color: $line-3;
   }
 
@@ -28,8 +30,10 @@
   @include motion {
     transition: transform $dur-2 $ease-out;
 
-    .back:hover & {
-      transform: translateX(-2px);
+    @media (hover: hover) {
+      .back:hover & {
+        transform: translateX(-2px);
+      }
     }
   }
 }

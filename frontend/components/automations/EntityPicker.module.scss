@@ -165,9 +165,11 @@
   transition: border-color $dur-2 $ease-out, background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover:not(:disabled) {
-    border-color: $line-3;
-    background: $surface-2;
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      border-color: $line-3;
+      background: $surface-2;
+    }
   }
 
   &:disabled {
@@ -182,7 +184,7 @@
   background: $signal-soft;
   font-weight: 600;
 
-  &:hover {
+  @include hover {
     border-color: color-mix(in oklab, var(--signal) 70%, transparent);
     background: $signal-soft;
   }

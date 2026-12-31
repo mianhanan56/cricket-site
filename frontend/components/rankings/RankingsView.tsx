@@ -1,5 +1,6 @@
 'use client';
 
+import { useMemo } from 'react';
 import Link from 'next/link';
 import { ON_INTENT } from '@/lib/intentPrefetch';
 import type { RankingEntry, TeamRankingEntry } from '@/types';
@@ -62,12 +63,43 @@ interface Row {
 
 const num = (n: number) => n.toLocaleString('en-US');
 
-const toPlayerRow = (e: RankingEntry): Row => ({
+type Crest = NonNullable<Row['crest']>;
+
+// The bundled snapshot names a player's country only ("India", even on a women's list), so its rows
+// borrow the crest of the team list with that name; live rows carry their own.
+function crestsByName(teams: TeamRankingsData): Map<string, Crest> {
+  const map = new Map<string, Crest>();
+  for (const byGender of Object.values(teams)) {
+    for (const list of Object.values(byGender ?? {})) {
+      for (const t of list ?? []) {
+        if (t.logo && !map.has(t.teamName)) map.set(t.teamName, { logo: t.logo, shortName: t.shortName });
+      }
+    }
+  }
+  return map;
+}
+
+// "United Arab Emirates" → "UAE", "Nepal" → "NEP".
+const initials = (name: string) => {
+  const words = name.replace(/\s+Women$/, '').split(/\s+/).filter(Boolean);
+  return (words.length > 1 ? words.map((w) => w[0]).join('') : name).slice(0, 3).toUpperCase();
+};
+
+function playerCrest(e: RankingEntry, crests: Map<string, Crest>): Crest | undefined {
+  if (!e.country) return undefined;
+  const short = e.crest?.shortName || initials(e.country);
+  if (e.crest?.logo) return { logo: e.crest.logo, shortName: short };
+  const named = crests.get(e.gender === 'WOMEN' ? `${e.country} Women` : e.country) ?? crests.get(e.country);
+  return named ?? { logo: null, shortName: short };
+}
+
+const toPlayerRow = (e: RankingEntry, crests: Map<string, Crest>): Row => ({
   id: e.id,
   position: e.position,
   title: e.playerName,
   meta: e.country,
   country: e.country,
+  crest: playerCrest(e, crests),
   rating: e.rating,
   movement: typeof e.previousPosition === 'number' ? e.previousPosition - e.position : undefined,
   href: e.playerKey ? `/players/${e.playerKey}` : undefined,
@@ -88,14 +120,8 @@ const toTeamRow = (e: TeamRankingEntry): Row => ({
 function Movement({ places }: { places: number | undefined }) {
   if (places === undefined) return null;
 
-  if (places === 0) {
-    return (
-      <span className={styles.move} data-dir="flat">
-        <span aria-hidden="true">–</span>
-        <span className={styles.srOnly}>No change</span>
-      </span>
-    );
-  }
+  // Only a change is shown; an unmoved rank is silent on screen.
+  if (places === 0) return <span className={styles.srOnly}>No change</span>;
 
   const up = places > 0;
   const n = Math.abs(places);
@@ -158,12 +184,13 @@ export default function RankingsView({ data, teams, asOf, initial }: RankingsVie
   const formats = gender === 'women' ? FORMATS.filter((f) => f.value !== 'test') : FORMATS;
   const changeGender = (g: Gender) => setQuery(noWomensTests({ gender: g, format }));
 
+  const crests = useMemo(() => crestsByName(teams), [teams]);
   const isTeams = group === 'teams';
   const view: View = isTeams ? 'teams' : category;
   const changeView = (v: View) => setQuery(viewQuery(v));
   const rows: Row[] = isTeams
     ? (teams[format]?.[gender] ?? []).map(toTeamRow)
-    : (data[format]?.[gender]?.[category] ?? []).map(toPlayerRow);
+    : (data[format]?.[gender]?.[category] ?? []).map((e) => toPlayerRow(e, crests));
 
   const formatLabel = FORMATS.find((f) => f.value === format)?.label ?? '';
   const categoryLabel = CATEGORIES.find((c) => c.value === category)?.label ?? '';
@@ -176,34 +203,35 @@ export default function RankingsView({ data, teams, asOf, initial }: RankingsVie
   return (
     <div className={styles.page}>
       <PageHeader
-        eyebrow="ICC Rankings"
+        eyebrow="ICC rankings"
         title={title}
+        inline
         // In the title's order — Men's · ODI · Batting. Phones choose in the filter sheet.
         asideClassName={styles.toolbar}
         aside={
           <>
-            <FilterMenu label="Gender" value={gender} options={GENDERS} onChange={changeGender} highlight={false} />
-            <FilterMenu label="Format" value={format} options={formats} onChange={(f) => setQuery({ format: f })} highlight={false} />
-            <FilterMenu label="Ranking" value={view} options={VIEWS} onChange={changeView} highlight={false} align="end" />
+            <span className={styles.menus}>
+              <FilterMenu label="Gender" value={gender} options={GENDERS} onChange={changeGender} highlight={false} />
+              <FilterMenu label="Format" value={format} options={formats} onChange={(f) => setQuery({ format: f })} highlight={false} />
+              <FilterMenu label="Ranking" value={view} options={VIEWS} onChange={changeView} highlight={false} align="end" />
+            </span>
+            <FilterSheet
+              groups={(d) => [
+                { key: 'gender', label: 'Gender', options: GENDERS },
+                { key: 'format', label: 'Format', options: d.gender === 'women' ? FORMATS.filter((f) => f.value !== 'test') : FORMATS },
+                { key: 'view', label: 'Ranking', options: VIEWS },
+              ]}
+              value={{ gender, format, view }}
+              defaults={{ gender: 'men', format: 'odi', view: 'batting' }}
+              normalize={noWomensTests}
+              onApply={(next) => setQuery({ gender: next.gender, format: next.format, ...viewQuery(next.view) })}
+              chips={false}
+            />
           </>
         }
       >
         {asOf?.[gender] && <p className={styles.asOf}>As of {asOf[gender]}</p>}
       </PageHeader>
-
-      <FilterSheet
-        groups={(d) => [
-          { key: 'gender', label: 'Gender', options: GENDERS },
-          { key: 'format', label: 'Format', options: d.gender === 'women' ? FORMATS.filter((f) => f.value !== 'test') : FORMATS },
-          { key: 'view', label: 'Ranking', options: VIEWS },
-        ]}
-        value={{ gender, format, view }}
-        defaults={{ gender: 'men', format: 'odi', view: 'batting' }}
-        normalize={noWomensTests}
-        onApply={(next) => setQuery({ gender: next.gender, format: next.format, ...viewQuery(next.view) })}
-        chips={false}
-        className={styles.mobileFilter}
-      />
 
       {rows.length ? (
         <div key={listKey} className={styles.board}>
@@ -219,7 +247,7 @@ export default function RankingsView({ data, teams, asOf, initial }: RankingsVie
                   {row.crest && (
                     <span className={styles.stepCrest}>
                       <RankingCrest
-                        name={row.title}
+                        name={row.country ?? row.title}
                         shortName={row.crest.shortName}
                         logo={row.crest.logo}
                         size={i === 0 ? 'lg' : 'sm'}
@@ -283,7 +311,7 @@ export default function RankingsView({ data, teams, asOf, initial }: RankingsVie
                     )}
                     <span className={styles.cMain}>
                       {row.crest && (
-                        <RankingCrest name={row.title} shortName={row.crest.shortName} logo={row.crest.logo} />
+                        <RankingCrest name={row.country ?? row.title} shortName={row.crest.shortName} logo={row.crest.logo} />
                       )}
                       <span className={styles.nameStack}>
                         <Name row={row} className={styles.name} />

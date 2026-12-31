@@ -294,6 +294,9 @@ export async function getRankings(): Promise<Rankings> {
         // it makes a /mapping gap visible instead of silently truncating.
         playerName: players.get(row.playerKey) ?? row.playerKey,
         country: teamEntries.get(row.teamKey)?.name ?? '',
+        crest: row.teamKey
+          ? { logo: teamLogoUrl(row.teamKey), shortName: teamEntries.get(row.teamKey)?.shortName ?? '' }
+          : undefined,
         format: RAW_FORMAT[c.format],
         role: RAW_ROLE[c.category],
         gender: RAW_GENDER[c.gender],

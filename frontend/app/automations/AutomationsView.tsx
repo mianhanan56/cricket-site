@@ -49,7 +49,6 @@ export default function AutomationsView() {
   return (
     <div className={styles.page}>
       <PageHeader
-        eyebrow="Notifications"
         title="Alerts"
         aside={
           <div className={styles.status}>

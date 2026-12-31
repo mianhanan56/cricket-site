@@ -10,9 +10,9 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: $space-5;
+  gap: $space-4;
   padding: var(--pad);
-  border-radius: $r-lg;
+  border-radius: $r-md;
   background-image:
     radial-gradient(70% 80% at 0% 0%, color-mix(in oklab, var(--glow) 18%, transparent), transparent 62%),
     radial-gradient(60% 70% at 100% 100%, rgb(0 0 0 / 22%), transparent 70%);
@@ -20,6 +20,7 @@
 
   @include sm {
     --pad: #{$space-5};
+    gap: $space-5;
   }
 
   @include desktop {
@@ -99,7 +100,6 @@
 
 .format {
   @include chip;
-  height: 24px;
   color: $text-2;
 }
 
@@ -115,7 +115,7 @@ a.series {
   @include focus-ring;
   @include tap-area;
 
-  &:hover {
+  @include hover {
     color: $text;
     text-decoration: underline;
     text-underline-offset: 3px;
@@ -143,7 +143,7 @@ a.series {
     gap: $space-4 $space-6;
   }
 
-  // The pitch takes the middle, between the two sides.
+  // The pitch takes the middle, between the two sides. Phones skip it: the score is the story there.
   @include desktop {
     grid-template-columns: minmax(0, 1fr) minmax(220px, 320px) minmax(0, 1fr);
     grid-template-areas: 'bat pitch other';
@@ -154,6 +154,10 @@ a.series {
   grid-area: pitch;
   justify-self: center;
   max-width: 340px;
+
+  @include phone-only {
+    display: none;
+  }
 
   @include desktop {
     align-self: center;
@@ -181,12 +185,13 @@ a.series {
   min-width: 0;
   font-stretch: $stretch-display;
   font-weight: 800;
-  font-size: clamp(18px, 2.2vw, 24px);
+  font-size: $fs-lg;
   letter-spacing: -0.02em;
   line-height: $leading-snug;
   @include truncate(2);
 
   @include tablet {
+    font-size: $fs-xl;
     display: block;
     -webkit-line-clamp: unset;
     @include truncate;
@@ -322,7 +327,7 @@ a.series {
   color: $text-2;
 
   @include tablet {
-    font-size: clamp(26px, 3.2vw, 38px);
+    font-size: $fs-score;
   }
 }
 
@@ -340,7 +345,7 @@ a.series {
     display: none;
   }
 
-  padding: 3px $space-2-5;
+  padding: $space-0-5 $space-2-5;
   border-radius: $r-pill;
   background: $surface-3;
   font-family: $font-sans;
@@ -363,7 +368,7 @@ a.series {
   gap: $space-3 $space-4;
   font-stretch: $stretch-display;
   font-weight: 800;
-  font-size: clamp(22px, 3.4vw, 36px);
+  font-size: $fs-h1;
   letter-spacing: -0.02em;
 }
 
@@ -437,8 +442,12 @@ a.series {
   font-family: $font-display;
   font-stretch: $stretch-wide;
   font-weight: 700;
-  font-size: clamp(16px, 1.6vw, 19px);
+  font-size: $fs-body;
   line-height: $leading-snug;
+
+  @include desktop {
+    font-size: $fs-lg;
+  }
 }
 
 .tight {
@@ -477,18 +486,25 @@ a.series {
     flex: 1 1 0;
   }
 
+  // Phones keep the first two figures; the match centre has the rest.
+  &:nth-child(n + 3) {
+    @include phone-only {
+      display: none;
+    }
+  }
+
   dt {
     @include eyebrow;
   }
 
   dd {
     @include data-num;
-    font-size: $text-xl;
+    font-size: $fs-xl;
     font-weight: 700;
     line-height: 1.1;
 
     small {
-      margin-left: 3px;
+      margin-left: $space-1;
       font-size: $fs-sm;
       font-weight: 500;
       color: $text-3;
@@ -562,6 +578,18 @@ a.series {
     background: color-mix(in oklab, var(--pitch-deep) 55%, transparent);
   }
 
+  // Phones show the striker and the bowler.
+  @include phone-only {
+    .crease:has(.onStrike) &.offStrike {
+      display: none;
+    }
+
+    .crease:has(.onStrike) &.onStrike {
+      order: -1;
+      border-top: 0;
+    }
+  }
+
   .creaseLoading & {
     gap: $space-2;
     grid-template-columns: minmax(0, 1fr);
@@ -590,7 +618,7 @@ a.series {
   @include focus-ring;
   @include tap-area;
 
-  &:hover {
+  @include hover {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
@@ -599,7 +627,7 @@ a.series {
 .playerFig {
   display: inline-flex;
   align-items: baseline;
-  gap: 3px;
+  gap: $space-1;
   @include data-num;
 
   strong {
@@ -655,8 +683,10 @@ a.series {
     transition: transform $dur-2 $ease-out;
   }
 
-  &:hover svg {
-    transform: translateX(3px);
+  @include hover {
+    svg {
+      transform: translateX(3px);
+    }
   }
 }
 

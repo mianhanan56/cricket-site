@@ -21,7 +21,9 @@
 
 .brand {
   display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
+  min-height: 40px;
   border-radius: $r-sm;
   @include focus-ring;
 }
@@ -63,7 +65,7 @@
     transition: transform $dur-3 $ease-out;
   }
 
-  &:hover {
+  @include hover {
     color: $text;
     background: $surface-2;
   }
@@ -108,9 +110,13 @@
   transition: color $dur-2 $ease-out, border-color $dur-2 $ease-out, background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     color: $text;
     background: $surface-2;
+  }
+
+  &:active {
+    background: $surface-3;
   }
 
   @include tablet {
@@ -121,7 +127,7 @@
     background: $surface;
     border: 1px solid $line;
 
-    &:hover {
+    @include hover {
       border-color: $line-3;
     }
   }
@@ -208,7 +214,7 @@
   transition: border-color $dur-2 $ease-out, color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     color: $text;
     border-color: $line-3;
   }
@@ -253,7 +259,7 @@
   color: $text-2;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     color: $text;
     background: $surface-2;
   }

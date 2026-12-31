@@ -127,9 +127,11 @@
   color: $text-2;
   @include focus-ring;
 
-  &:hover:not(:disabled) {
-    color: $text;
-    background: $surface-2;
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      color: $text;
+      background: $surface-2;
+    }
   }
 
   &:disabled {
@@ -180,7 +182,7 @@
   text-align: left;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     background: $surface-2;
   }
 }
@@ -293,7 +295,7 @@
   color: $text;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     background: $surface-2;
   }
 }

@@ -151,7 +151,6 @@ export default async function VenuePage(props: { params: Promise<{ key: string }
       <BackButton className={styles.back} />
 
       <PageHeader
-        eyebrow="Venue"
         title={venue.name}
         aside={
           <dl className={styles.counts}>

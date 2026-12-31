@@ -48,10 +48,17 @@
 .crease {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: $space-3;
+  overflow: hidden;
+  @include panel;
 
-  @include sm {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  // Three across on a tablet; the desktop column is too narrow for that, so rows again.
+  @include tablet {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+
+  @include desktop {
+    grid-auto-flow: row;
   }
 }
 
@@ -62,23 +69,30 @@
     'role role'
     'name fig'
     'stats stats';
+  align-content: start;
   gap: $space-1 $space-3;
   padding: $space-4;
-  @include panel;
-}
 
-.onStrike {
-  border-color: color-mix(in oklab, var(--signal) 40%, var(--line));
-  background: color-mix(in oklab, var(--signal) 4%, var(--surface));
+  & + & {
+    border-top: 1px solid $line;
 
-  .role {
-    color: $signal-text;
+    @include tablet {
+      border-top: 0;
+      border-left: 1px solid $line;
+    }
+
+    @include desktop {
+      border-top: 1px solid $line;
+      border-left: 0;
+    }
   }
 }
 
-.bowler {
-  @include sm {
-    grid-column: 1 / -1;
+.onStrike {
+  background: color-mix(in oklab, var(--signal) 6%, var(--surface));
+
+  .role {
+    color: $signal-text;
   }
 }
 
@@ -98,11 +112,11 @@
   grid-area: fig;
   display: inline-flex;
   align-items: baseline;
-  gap: 3px;
+  gap: $space-1;
 
   strong {
     @include display-num;
-    font-size: $fs-2xl;
+    font-size: $fs-xl;
   }
 
   span {
@@ -146,8 +160,8 @@
     'figs figs';
   gap: $space-4;
   align-items: center;
-  padding: $space-5;
-  border-radius: $r-lg;
+  padding: $space-4;
+  border-radius: $r-md;
   border: 1px solid color-mix(in oklab, var(--signal) 30%, var(--line));
   background:
     radial-gradient(60% 120% at 0% 50%, color-mix(in oklab, var(--signal) 9%, transparent), transparent 70%),

@@ -109,7 +109,7 @@
 .row {
   transition: background-color $dur-2 $ease-out;
 
-  &:hover {
+  @include hover {
     background: $surface-2;
   }
 
@@ -189,7 +189,7 @@
   @include truncate;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     color: $signal-text;
   }
 }

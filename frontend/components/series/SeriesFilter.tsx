@@ -16,7 +16,6 @@ import styles from './SeriesFilter.module.scss';
 
 export interface SeriesFilterProps {
   /** The page's heading, which carries the status and competition menus. */
-  eyebrow: string;
   title: string;
   /** The whole match feed; series are grouped out of it here. */
   matches: Match[];
@@ -48,7 +47,7 @@ export function SeriesList({ series }: { series: SeriesSummary[] }) {
   );
 }
 
-export default function SeriesFilter({ eyebrow, title, matches, totals }: SeriesFilterProps) {
+export default function SeriesFilter({ title, matches, totals }: SeriesFilterProps) {
   const [{ status, type }, setQuery] = useQueryTabs(SERIES_QUERY_DEFAULTS, SERIES_QUERY_DEFAULTS, readSeriesQuery);
 
   const active = SERIES_STATUS_TABS.find((t) => t.key === status) ?? SERIES_STATUS_TABS[0];
@@ -87,36 +86,32 @@ export default function SeriesFilter({ eyebrow, title, matches, totals }: Series
   return (
     <>
       <PageHeader
-        eyebrow={eyebrow}
         title={title}
+        inline
         asideClassName={styles.toolbar}
         aside={
           <>
-            <FilterMenu label="Status" value={status} options={statusOptions} onChange={(next) => setQuery({ status: next })} />
-            <FilterMenu
-              label="Competition"
-              value={type}
-              options={MATCH_TYPE_KEY_OPTIONS}
-              onChange={(next) => setQuery({ type: next })}
-              align="end"
+            <span className={styles.menus}>
+              <FilterMenu label="Status" value={status} options={statusOptions} onChange={(next) => setQuery({ status: next })} />
+              <FilterMenu
+                label="Competition"
+                value={type}
+                options={MATCH_TYPE_KEY_OPTIONS}
+                onChange={(next) => setQuery({ type: next })}
+                align="end"
+              />
+            </span>
+            <FilterSheet
+              groups={() => [
+                { key: 'status', label: 'Status', options: statusOptions },
+                { key: 'type', label: 'Competition', options: MATCH_TYPE_KEY_OPTIONS },
+              ]}
+              value={{ status, type }}
+              defaults={{ status: 'all', type: 'all' }}
+              onApply={(next) => setQuery(next)}
             />
           </>
         }
-      />
-
-      <FilterSheet
-        groups={() => [
-          {
-            key: 'status',
-            label: 'Status',
-            options: statusOptions,
-          },
-          { key: 'type', label: 'Competition', options: MATCH_TYPE_KEY_OPTIONS },
-        ]}
-        value={{ status, type }}
-        defaults={{ status: 'all', type: 'all' }}
-        onApply={(next) => setQuery(next)}
-        className={styles.mobileFilter}
       />
 
       {sections.length === 0 ? (

@@ -175,7 +175,7 @@
   transition: background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     background: $surface-2;
   }
 }
@@ -254,7 +254,7 @@
   &:is(a) {
     transition: background-color $dur-2 $ease-out;
 
-    &:hover {
+    @include hover {
       background: $surface-2;
     }
   }

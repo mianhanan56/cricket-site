@@ -563,6 +563,8 @@ export interface RankingEntry {
   playerKey?: string;
   playerName: string;
   country: string;
+  /** The country's crest, when the row came from a live list (keyed, so never a name guess). */
+  crest?: { logo: string | null; shortName: string };
   format: RankingFormat;
   role: RankingRole;
   gender: RankingGender;

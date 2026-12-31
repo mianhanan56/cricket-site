@@ -64,7 +64,6 @@ export default function TeamsDirectory({ men, women }: { men: DirectoryTeam[]; w
   return (
     <div className={styles.page}>
       <PageHeader
-        eyebrow="Teams"
         title="International teams"
         aside={
           total > 0 && (

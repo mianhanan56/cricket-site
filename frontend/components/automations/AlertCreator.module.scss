@@ -5,7 +5,7 @@
   display: grid;
   gap: $space-6;
   padding: $space-5 $space-4;
-  border-radius: $r-lg;
+  border-radius: $r-md;
   border: 1px solid $line-2;
   background:
     radial-gradient(70% 60% at 100% 0%, color-mix(in oklab, var(--signal) 7%, transparent), transparent 70%),
@@ -84,9 +84,11 @@
     flex-shrink: 0;
   }
 
-  &:hover:not(:disabled) {
-    color: $text;
-    border-color: $line-3;
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      color: $text;
+      border-color: $line-3;
+    }
   }
 
   &:disabled {
@@ -229,7 +231,7 @@
   transition: color $dur-2 $ease-out, background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     color: $text;
     background: $surface-2;
   }

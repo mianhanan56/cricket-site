@@ -28,3 +28,15 @@
   color: $text-2;
   background: $surface-3;
 }
+
+.long {
+  @include phone-only {
+    @include visually-hidden;
+  }
+}
+
+.short {
+  @include tablet {
+    display: none;
+  }
+}

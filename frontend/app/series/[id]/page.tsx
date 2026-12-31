@@ -156,6 +156,7 @@ export default async function SeriesDetailPage(props: {
   const played = results.length;
   // A tour can run Tests and ODIs; one format label would misname half of it.
   const formats = [...new Set(series.matches.map((m) => m.format).filter(Boolean))];
+  const multiFormat = formats.length > 1;
 
   const shownLeaders = leaders ? rankedLeaders(leaders) : [];
   const topRuns = shownLeaders.find((l) => l.kind === 'RUNS');
@@ -235,7 +236,7 @@ export default async function SeriesDetailPage(props: {
           <ProgressRail played={played} total={total} live={live.length > 0} className={styles.rail} />
 
           {series.matches.length > 0 && (
-            <SeriesMatchStrip matches={series.matches} multiFormat={formats.length > 1} />
+            <SeriesMatchStrip matches={series.matches} multiFormat={multiFormat} />
           )}
         </div>
 
@@ -259,22 +260,17 @@ export default async function SeriesDetailPage(props: {
             {upcoming.length > 0 && (
               <section>
                 <SectionHead title="Coming up" count={upcoming.length} level={3} />
-                <UpcomingRail matches={upcoming.slice(0, UPCOMING_FIRST)} inSeries />
-                {upcoming.length > UPCOMING_FIRST && (
-                  <More label={`${upcoming.length - UPCOMING_FIRST} more fixtures`}>
-                    <UpcomingRail matches={upcoming.slice(UPCOMING_FIRST)} inSeries />
-                  </More>
-                )}
+                <UpcomingRail matches={upcoming} inSeries split={UPCOMING_FIRST} multiFormat={multiFormat} />
               </section>
             )}
 
             {results.length > 0 && (
               <section>
                 <SectionHead title="Results" count={results.length} level={3} />
-                <ResultList matches={results.slice(0, RESULTS_FIRST)} inSeries />
+                <ResultList matches={results.slice(0, RESULTS_FIRST)} inSeries multiFormat={multiFormat} />
                 {results.length > RESULTS_FIRST && (
                   <More label={`${results.length - RESULTS_FIRST} earlier results`}>
-                    <ResultList matches={results.slice(RESULTS_FIRST)} inSeries />
+                    <ResultList matches={results.slice(RESULTS_FIRST)} inSeries multiFormat={multiFormat} />
                   </More>
                 )}
               </section>
@@ -288,15 +284,13 @@ export default async function SeriesDetailPage(props: {
       )}
 
       {tab === 'table' && (
-        <section>
-          <SectionHead title="Standings" count={table.length > 1 ? table.length : undefined} level={3} />
+        <section aria-label="Points table">
           <PointsTable groups={table} />
         </section>
       )}
 
       {tab === 'stats' && leaders && (
-        <section>
-          <SectionHead title="Top performers" level={3} />
+        <section aria-label="Top performers">
           <LiveLeadersBoard seriesId={series.id} initial={leaders}>
             <Suspense fallback={<MilestonesSkeleton />}>
               <SeriesMilestones seriesId={series.id} />
@@ -306,8 +300,7 @@ export default async function SeriesDetailPage(props: {
       )}
 
       {tab === 'squads' && (
-        <section>
-          <SectionHead title="Squads" count={squadTeams.length > 1 ? squadTeams.length : undefined} level={3} />
+        <section aria-label="Squads">
           <Suspense key={pickedTeam} fallback={<SquadsSkeleton />}>
             <SeriesSquads seriesId={series.id} teams={squadTeams} selected={pickedTeam} />
           </Suspense>

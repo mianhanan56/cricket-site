@@ -16,7 +16,6 @@ export const metadata = pageMeta({
 // Series move on the scale of a result, not a ball: revalidated, not polled.
 export const revalidate = 300;
 
-const EYEBROW = 'Competitions';
 const TITLE = 'Series';
 
 // Static: status and type filters are read from the URL in the browser (SeriesFilter).
@@ -41,12 +40,11 @@ export default async function SeriesPage() {
     <div className={styles.page}>
       {failed ? (
         <>
-          <PageHeader eyebrow={EYEBROW} title={TITLE} />
+          <PageHeader title={TITLE} />
           <EmptyState icon="trophy" title="Could not load series" action={{ label: 'Try again', href: '/series' }} />
         </>
       ) : (
         <SeriesFilter
-          eyebrow={EYEBROW}
           title={TITLE}
           matches={matches}
           totals={totals}

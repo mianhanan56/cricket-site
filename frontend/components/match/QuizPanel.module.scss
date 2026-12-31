@@ -43,7 +43,6 @@ $balloons: 7;
   display: grid;
   overflow: hidden;
   @include panel;
-  border-radius: $r-lg;
 
   @include tablet {
     grid-template-columns: 240px minmax(0, 1fr);
@@ -282,13 +281,15 @@ $balloons: 7;
     transform $dur-1 $ease-out;
   @include focus-ring;
 
-  &:hover:not(:disabled) {
-    border-color: $signal-mark;
-    background: $surface-3;
-
-    .ring {
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
       border-color: $signal-mark;
-      color: $signal-text;
+      background: $surface-3;
+
+      .ring {
+        border-color: $signal-mark;
+        color: $signal-text;
+      }
     }
   }
 

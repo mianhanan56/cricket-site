@@ -10,7 +10,7 @@
   flex-direction: column;
   gap: $space-5;
   padding: $space-4 $space-4 $space-3;
-  border-radius: $r-lg;
+  border-radius: $r-md;
   border: 1px solid $line-2;
   background:
     radial-gradient(70% 90% at 50% -20%, color-mix(in oklab, var(--glow) 10%, transparent), transparent 70%),
@@ -108,7 +108,7 @@ a.venue {
   color: $text-2;
   @include tap-area($space-1-5);
 
-  &:hover {
+  @include hover {
     color: $text;
     text-decoration: underline;
     text-underline-offset: 3px;
@@ -578,8 +578,11 @@ a.venue {
   flex-wrap: wrap;
   border-top: 1px solid $line;
 
+  // Even columns across the card, so the strip lines up with the score above it.
   @include tablet {
-    justify-content: center;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
   }
 }
 
@@ -594,6 +597,14 @@ a.venue {
   @include tablet {
     padding-inline: $space-5;
     margin: 0;
+
+    &:first-child {
+      padding-left: 0;
+    }
+
+    &:last-child {
+      padding-right: 0;
+    }
 
     & + & {
       border-left: 1px solid $line;
@@ -610,7 +621,7 @@ a.venue {
     font-weight: 600;
 
     small {
-      margin-left: 3px;
+      margin-left: $space-1;
       font-size: $fs-xs;
       color: $text-3;
     }

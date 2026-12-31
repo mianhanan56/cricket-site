@@ -11,8 +11,12 @@
   transition: background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     background: $surface-2;
+  }
+
+  &:active {
+    background: $surface-3;
   }
 
   &:focus-visible {
@@ -57,7 +61,7 @@
 
   // Beside a figure and its unit a phone has room for a name only if it wraps.
   .figure & {
-    @include mobile-only {
+    @include phone-only {
       @include truncate(2);
       white-space: normal;
       overflow-wrap: anywhere;
@@ -86,7 +90,14 @@
   display: grid;
   gap: $space-3;
 
-  @include sm {
+  // Phones read the board as one list card.
+  @include phone-only {
+    gap: 0;
+    overflow: hidden;
+    @include panel;
+  }
+
+  @include tablet {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -106,15 +117,26 @@
   @include focus-ring;
 
   // Phones read the board as a list: label and player left, the figure right.
-  @include mobile-only {
+  @include phone-only {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       'label value'
       'who value'
       'support support';
-    gap: $space-2 $space-3;
-    padding: $space-4;
+    gap: $space-1 $space-3;
+    padding: $space-3 $space-4;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+
+    & + & {
+      border-top: 1px solid $line;
+    }
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
   }
 
   @include desktop {
@@ -147,10 +169,14 @@
   display: flex;
   align-items: baseline;
   gap: $space-2;
-  font-size: clamp(26px, 4vw, 32px);
+  font-size: $fs-xl;
   color: $text;
 
-  @include mobile-only {
+  @include tablet {
+    font-size: $fs-2xl;
+  }
+
+  @include phone-only {
     align-self: center;
   }
 
@@ -183,13 +209,20 @@
   border-top: 1px solid $line;
   font-size: $fs-xs;
   color: $text-2;
+
+  .card & {
+    @include phone-only {
+      padding-top: 0;
+      border-top: 0;
+    }
+  }
 }
 
 .foot {
   display: grid;
   gap: $space-3;
 
-  @include sm {
+  @include tablet {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -211,7 +244,7 @@
   padding: $space-5;
   min-width: 0;
 
-  @include mobile-only {
+  @include phone-only {
     padding: $space-4;
   }
 }
@@ -225,7 +258,7 @@
 
 // Two-column screens give it the row above the rankings.
 .boundaries {
-  @include sm {
+  @include tablet {
     grid-column: 1 / -1;
   }
 

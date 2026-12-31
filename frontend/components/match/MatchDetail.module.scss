@@ -19,6 +19,11 @@
   margin-bottom: $space-3;
 }
 
+// In the bar's row, not above the page; scoped so it outranks BackButton's own align-self.
+.topbar .back {
+  align-self: center;
+}
+
 .follows {
   display: flex;
   gap: $space-1;
@@ -121,11 +126,8 @@
 .tabs {
   display: flex;
   flex: 0 1 auto;
-  gap: 2px;
   min-width: 0;
-  padding: 3px;
-  border-radius: $r-pill;
-  background: var(--control-track);
+  @include pill-track;
   @include scroll-x;
   @include scroll-fade;
   @include bleed-tabs;
@@ -137,28 +139,11 @@
 
 .tab {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: $space-1-5;
-  flex-shrink: 0;
-  height: 36px;
-  padding-inline: $space-4;
-  border-radius: $r-pill;
-  font-size: $fs-md;
-  font-weight: 600;
-  color: $text-2;
-  transition: color $dur-2 $ease-out, background-color $dur-2 $ease-out;
-  @include focus-ring;
-
-  &:hover {
-    color: $text;
-  }
+  @include pill-option;
 }
 
 .active {
-  color: $text;
-  background: var(--control-on);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 8%), 0 2px 8px -4px rgb(0 0 0 / 18%);
+  @include pill-option-on;
 }
 
 .liveDot {

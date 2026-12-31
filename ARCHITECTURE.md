@@ -637,8 +637,16 @@ imported only by the route, so none of it ships to the browser:
   it), sage-white page, white cards with `$shadow-1` (the `panel` mixin). Type: Figtree
   (`$font-sans`, body/labels) + Archivo (`$font-display`: headings, scores; `$font-data` = Archivo
   tabular figures). `$font-mono` is a legacy alias of `$font-data` — JetBrains Mono is gone.
-  `eyebrow` labels are sentence case, not uppercase mono. Radii 4/8/14/20. Segmented controls are
-  pills on `--control-track` / `--control-on`.
+  `eyebrow` labels are sentence case, not uppercase mono. Radii 4/8/14/20: every card is `$r-md`
+  (14) with 16px padding on phones, `$r-lg` is for sheets and dialogs only. Controls are
+  `$control-h` (36px). Pill tabs (`Segmented`, the match tabs) share `pill-track` / `pill-option` /
+  `pill-option-on` on `--control-track` / `--control-on`.
+- `PageHeader`: its `eyebrow` (sentence case, the `eyebrow` mixin) only names what the title doesn't
+  (series name, "ICC rankings", "Records", "Search"); never a label that repeats or describes the page.
+  `inline` keeps a small aside (the phone filter button) beside the title on phones.
+- Touch: hover looks go through `@include hover` (`(hover: hover)` only, so a tap doesn't leave them
+  stuck) and controls carry their own `:active`; `global.scss` drops the grey tap flash and sets
+  `touch-action: manipulation` on links, buttons and labels.
 - Signature element: the home stage (`LiveHero`, `NextUpHero`) is a deep-green scoreboard with
   mown stripes — `@include on-pitch` re-points every colour token inside it (any theme), and
   `@include mown-stripes` paints a layer behind it. Tokens built with `var()` resolve where they're
@@ -651,10 +659,11 @@ imported only by the route, so none of it ships to the browser:
   area grows without moving the layout; keep its pad under half the gap to the next link.
 - Phone layout rules (2026-10-30, user: "professional mobile web app"): nothing important sits in a
   sideways carousel that clips its last item (LiveHero's crease is a stacked list on phones, cards
-  from tablet); tab rows that can overflow (match, series, series-stat tabs) use `bleed-tabs` to
+  from tablet; under 768px it shows only the striker, the bowler and two figures, with no pitch); tab rows that can overflow (match, series, series-stat tabs) use `bleed-tabs` to
   run edge to edge with only the active tab as a pill; `SectionHead` with an action puts title +
   action on line one and its controls on line two (`:has(.action)`); the `FilterSheet` trigger is
-  a 34px pill on phones; the toaster shows one toast at a time on phones. Hiding a class passed to a
+  a `$control-h` pill on phones; below desktop the footer keeps only About/Privacy/Terms (the rest
+  are in the dock or its More sheet); the toaster shows one toast at a time on phones. Hiding a class passed to a
   shared component (`className` on `Segmented`) needs a scoped selector — production CSS order can
   let the shared module's `display` win (home's type filter showed on phones in prod only).
 - Enforced by `npm run lint:css` (`stylelint.config.mjs`): no hex in modules (fixed colours `$white`,
@@ -669,13 +678,17 @@ imported only by the route, so none of it ships to the browser:
   strip stays), Series, Rankings and Records (no chips — the title states the selection), Players (search stays)
   and match Commentary.
 - Heading dropdowns (2026-10-22, Rankings joined 2026-10-23 on the user's ask): page-level choices
-  are `components/ui/FilterMenu` dropdowns ("Format · All ▾") in the `PageHeader` aside, hidden on
-  phones (which keep `FilterSheet`). Fixtures: Format, Competition; Series list: Status (with
+  are `components/ui/FilterMenu` dropdowns ("Format · All ▾", `$control-h` tall) in a `.menus` span
+  in the `PageHeader inline` aside, hidden on phones, where the `FilterSheet` button sits in the same
+  aside beside the title. Fixtures: Format, Competition; Series list: Status (with
   counts — options take an optional `count`, shown in the open menu) and Competition. Both lit when
   not the first option; the page passes the heading text to the client filter component.
   Rankings: Gender · Format · Ranking (Batting / Bowling / All-rounder / Teams, one choice over
   `group` + `category`), in the title's order, with `highlight={false}` since no option means
   "everything". The phone sheet has the same three groups (`view` maps back to group/category).
+  Player rows carry a crest: live rows from their team key (`RankingEntry.crest`), the bundled
+  snapshot by country name against the team lists ("India" on a women's list → "India Women"), else
+  initials; movement shows only when a rank changed; the row rating bars are tablet-up only.
   Records: Record · Format · Team · Period (no Period on a team's list), each pick its own page;
   `PageHeader stacked` keeps the menus under its long titles until `wide`.
 - Sharing: `components/ui/ShareButton` on match (`compact`, icon only), player, team, series and records
@@ -701,7 +714,10 @@ imported only by the route, so none of it ships to the browser:
   boxes, their legend and the "Next" footer.
 - Match rows (`UpcomingRail`, every page): the format chip leads the sides (on phones it moves to
   the series line so both sides keep one line); no venue anywhere (user ask); `inSeries` drops the
-  series name on the series page. `ResultList` cards lead with the format chip; `inSeries` likewise.
+  series name on the series page; `multiFormat={false}` drops a chip every match shares; `split` cuts
+  between days and puts the rest behind "N more fixtures". Day titles are smaller in plain (no-timeline)
+  rails, which sit under a section heading. `ResultList` leads with the format chip (`inSeries`,
+  `multiFormat` likewise); cards from tablet up, one divided list card on phones.
   `SectionHead end` pushes heading controls to the far end (Career, Form).
 - Server Components by default; `'use client'` only when needed. Few comments — only non-obvious *why*.
 - Live vs stumps: the ticker, stage, Insights and live counts filter with `isLiveNow`
@@ -719,8 +735,8 @@ imported only by the route, so none of it ships to the browser:
   is the only exception to the no-inline-styles rule.
 - Match centre tab is `?tab=` (`MATCH_TAB_KEYS`), read by `MatchDetail` after mount (the page is ISR) and
   written with `history.replaceState` (a router navigation would re-render the page on the server).
-- Series rows (`SeriesCard`) take their columns from `SeriesFilter`'s `.list` via subgrid at
-  tablet+; the list rule uses element selectors (`> li`, `> div`, `> li > a`) to outrank `.row`.
+- Series rows (`SeriesCard`): no status chip (the list is grouped by status); the format chip sits
+  beside the dates; fixed progress column from tablet up so every section lines up.
 - The brand green has two roles: `$signal` is a fill behind `$signal-ink` text (buttons, badges, the
   six token); `$signal-mark` is the green as a mark on its own (live dots, rails, chart
   fills/strokes, nav underlines, focus outlines, `--tone`). Both meet 3:1 on the page.

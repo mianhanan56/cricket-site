@@ -118,7 +118,7 @@
   color: $text-2;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     color: $text;
     background: $surface-2;
   }

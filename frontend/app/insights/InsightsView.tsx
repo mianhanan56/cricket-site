@@ -63,7 +63,7 @@ export default function InsightsView({ initial }: { initial: Match[] }) {
 
   return (
     <div className={styles.page}>
-      <PageHeader eyebrow="Live intelligence" title="Insights" />
+      <PageHeader title="Insights" />
 
       {live.length > 0 && (
         <dl className={styles.vitals}>

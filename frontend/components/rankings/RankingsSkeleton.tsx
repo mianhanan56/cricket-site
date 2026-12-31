@@ -11,14 +11,18 @@ export default function RankingsSkeleton() {
     <div className={`${rk.page} ${stagger}`} role="status" aria-busy="true" aria-label="Loading ICC rankings">
       <PageHeader
         titleAs="p"
-        eyebrow="ICC Rankings"
+        eyebrow="ICC rankings"
         title="Rankings"
+        inline
         asideClassName={rk.toolbar}
         aside={
           <>
-            <Skeleton className={`${s.menu} ${s.menuSm}`} />
-            <Skeleton className={`${s.menu} ${s.menuSm}`} />
-            <Skeleton className={s.menu} />
+            <span className={rk.menus}>
+              <Skeleton className={`${s.menu} ${s.menuSm}`} />
+              <Skeleton className={`${s.menu} ${s.menuSm}`} />
+              <Skeleton className={s.menu} />
+            </span>
+            <Skeleton className={s.sheetButton} />
           </>
         }
       />
@@ -27,13 +31,17 @@ export default function RankingsSkeleton() {
         <ol className={rk.podium}>
           {STEPS.map((i) => (
             <li key={i} className={`${rk.step} ${s.inert}`} data-lead={i === 0 ? '' : undefined}>
-              <Skeleton className={i === 0 ? s.posLg : s.pos} />
+              <div className={rk.stepTop}>
+                <Skeleton className={i === 0 ? s.posLg : s.pos} />
+              </div>
               <div className={rk.stepBody}>
                 <Skeleton variant="title" width="70" />
                 <Skeleton variant="text" width="40" />
               </div>
-              <Skeleton className={i === 0 ? s.ratingLg : s.rating} />
-              <Skeleton className={s.bar} />
+              <div className={rk.stepFigures}>
+                <Skeleton className={i === 0 ? s.ratingLg : s.rating} />
+              </div>
+              <Skeleton className={`${rk.stepBar} ${s.bar}`} />
             </li>
           ))}
         </ol>

@@ -5,6 +5,7 @@
   display: flex;
   gap: $space-1;
   @include scroll-x;
+  @include scroll-fade;
   scroll-snap-type: x proximity;
 }
 
@@ -14,14 +15,20 @@
   align-items: center;
   gap: $space-2-5;
   flex-shrink: 0;
-  height: 44px;
+  height: $control-h;
   padding-inline: $space-1-5 $space-4;
   border-radius: $r-pill;
   scroll-snap-align: start;
   transition: color $dur-2 $ease-out, background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover:not(.active) {
+  @media (hover: hover) {
+    &:hover:not(.active) {
+      background: $surface-3;
+    }
+  }
+
+  &:active:not(.active) {
     background: $surface-3;
   }
 }

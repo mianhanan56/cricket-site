@@ -55,22 +55,19 @@
 }
 
 .readout {
-  min-height: 38px;
+  // Holds its height, so the chart doesn't jump while the reader scrubs.
+  min-height: 24px;
   display: flex;
   align-items: center;
-  padding: $space-2 $space-3;
-  border-radius: $r-sm;
-  background: $bg;
-  border: 1px solid $line;
   @include data-num;
-  font-size: $fs-xs;
+  font-size: $fs-sm;
+  font-weight: 600;
   color: $text-2;
   overflow-wrap: anywhere;
 }
 
 .ro_wicket {
   color: $wicket;
-  border-color: color-mix(in oklab, var(--wicket) 35%, transparent);
 }
 
 .ro_moment {

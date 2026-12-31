@@ -9,12 +9,9 @@ const CELLS = 10;
  */
 export default function MatchPulse({
   readings,
-  window,
   compact = false,
 }: {
   readings: PulseReading[];
-  /** How many legal deliveries the readings cover. */
-  window?: number;
   compact?: boolean;
 }) {
   return (
@@ -53,7 +50,6 @@ export default function MatchPulse({
           );
         })}
       </dl>
-      {window ? <p className={styles.window}>Last {window} balls</p> : null}
     </div>
   );
 }

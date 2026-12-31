@@ -190,6 +190,16 @@ ol {
   list-style: none;
 }
 
+// Controls show their own :active state, as the dock does, so the browser's grey tap flash goes.
+a,
+button,
+summary,
+label,
+[role='button'] {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
 // ---------------------------------------------------------------- Base
 
 body {

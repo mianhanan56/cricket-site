@@ -23,7 +23,7 @@
     background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover {
+  @include hover {
     border-color: $line-3;
     background: $surface-2;
   }
@@ -146,8 +146,10 @@
     --heat: 32%;
   }
 
-  &:hover:not(:disabled) {
-    border-color: $line-3;
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      border-color: $line-3;
+    }
   }
 
   // Days without cricket stay in the grid — the gaps are information — but are not a choice.
@@ -182,8 +184,10 @@
     color: $signal-ink;
   }
 
-  &:hover:not(:disabled) {
-    border-color: transparent;
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      border-color: transparent;
+    }
   }
 }
 

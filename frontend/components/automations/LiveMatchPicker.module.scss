@@ -20,9 +20,11 @@
   transition: border-color $dur-2 $ease-out, color $dur-2 $ease-out, background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:hover:not(:disabled) {
-    color: $text;
-    border-color: $line-3;
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      color: $text;
+      border-color: $line-3;
+    }
   }
 
   &:disabled {

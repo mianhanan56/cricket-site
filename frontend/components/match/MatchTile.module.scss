@@ -17,17 +17,22 @@
     box-shadow $dur-3 $ease-out,
     transform $dur-3 $ease-out;
 
-  &:hover {
+  @include hover {
     border-color: $line-3;
     box-shadow: $shadow-2;
 
     @include motion {
       transform: translateY(-2px);
     }
+
+    .series {
+      color: $text-2;
+    }
   }
 
-  &:hover .series {
-    color: $text-2;
+  &:active {
+    border-color: $line-3;
+    background: $surface-2;
   }
 }
 
@@ -37,6 +42,11 @@
   z-index: 1;
   border-radius: inherit;
   @include focus-ring;
+
+  // The tile clips its overflow, so the ring sits inside the edge.
+  &:focus-visible {
+    outline-offset: -2px;
+  }
 }
 
 .live,
@@ -81,9 +91,11 @@
   @include focus-ring;
   @include tap-area;
 
-  .tile &:hover {
-    color: $text;
-    text-decoration: underline;
+  @media (hover: hover) {
+    .tile &:hover {
+      color: $text;
+      text-decoration: underline;
+    }
   }
 }
 

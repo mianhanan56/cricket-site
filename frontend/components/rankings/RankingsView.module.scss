@@ -15,8 +15,12 @@
   color: $text-3;
 }
 
-// The heading's far side; phones get the filter sheet instead.
+// The heading's far side: the menus from tablet up, the filter sheet's button on phones.
 .toolbar {
+  display: flex;
+}
+
+.menus {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -25,10 +29,6 @@
   @include phone-only {
     display: none;
   }
-}
-
-.mobileFilter {
-  margin-bottom: $space-5;
 }
 
 .board {
@@ -55,10 +55,6 @@
   &[data-dir='down'] {
     color: $wicket;
   }
-
-  &[data-dir='flat'] {
-    color: $text-3;
-  }
 }
 
 // ---------------------------------------------------------------- Bar
@@ -75,7 +71,7 @@
 }
 
 .barFill {
-  fill: $data;
+  fill: $text-3;
   transform-box: fill-box;
   transform-origin: left center;
 }
@@ -100,8 +96,11 @@
   list-style: none;
 
   @include tablet {
-    grid-template-columns: minmax(0, 1.45fr) repeat(2, minmax(0, 1fr));
     gap: $space-3;
+  }
+
+  @include desktop {
+    grid-template-columns: minmax(0, 1.45fr) repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -117,8 +116,6 @@
 
   &[data-lead] {
     grid-column: 1 / -1;
-    @include grid-texture(24px);
-    background-color: $surface;
     gap: $space-3;
     padding: $space-4;
 
@@ -127,12 +124,13 @@
       padding: $space-5;
     }
 
-    @include tablet {
+    @include desktop {
       grid-column: auto;
-      padding: $space-6;
     }
 
-    @include desktop {
+    // Name left, the figure right: full width on a tablet, the wide first column on a laptop.
+    @include tablet {
+      padding: $space-6;
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
       grid-template-areas:
@@ -156,7 +154,7 @@
 [data-lead] > .stepFigures {
   grid-area: figures;
 
-  @include desktop {
+  @include tablet {
     flex-direction: column;
     align-items: flex-end;
     justify-content: flex-end;
@@ -176,10 +174,14 @@
 
 .stepPos {
   @include data-num;
-  font-size: $fs-2xl;
+  font-size: $fs-xl;
   font-weight: 500;
   line-height: 1;
   color: $text-2;
+
+  @include tablet {
+    font-size: $fs-2xl;
+  }
 
   [data-lead] & {
     font-size: clamp(40px, 9vw, 56px);
@@ -191,7 +193,7 @@
   margin-left: auto;
 
   [data-lead] & {
-    @include desktop {
+    @include tablet {
       margin-left: 0;
     }
   }
@@ -222,10 +224,12 @@
     @include tap-area;
   }
 
-  &:is(a):hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    text-decoration-color: $line-3;
+  &:is(a) {
+    @include hover {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      text-decoration-color: $line-3;
+    }
   }
 }
 
@@ -304,7 +308,7 @@
   grid-template-columns: 34px minmax(0, 1fr) minmax(56px, auto);
   grid-template-areas:
     'pos main rating'
-    'move main bar';
+    'move main rating';
   align-items: center;
   column-gap: $space-3;
   row-gap: $space-1;
@@ -312,14 +316,20 @@
   padding: $space-2-5 $space-4;
   transition: background-color $dur-2 $ease-out;
 
-  &:not(.head):hover {
+  &:not(.head) {
+    @include hover {
+      background: $surface-2;
+    }
+  }
+
+  &:not(.head):active {
     background: $surface-2;
   }
 
   [data-group='teams'] & {
     grid-template-areas:
       'pos main rating'
-      'pos main bar';
+      'pos main rating';
   }
 
   @include tablet {
@@ -401,10 +411,12 @@
     @include tap-area;
   }
 
-  &:is(a):hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    text-decoration-color: $line-3;
+  &:is(a) {
+    @include hover {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      text-decoration-color: $line-3;
+    }
   }
 }
 
@@ -458,14 +470,13 @@
   color: $text-3;
 }
 
+// The rating already says it on a phone; the bar earns its own column from tablet up.
 .cBar {
   grid-area: bar;
-  justify-self: end;
-  width: 56px;
+  display: none;
 
   @include tablet {
-    justify-self: stretch;
-    width: auto;
+    display: block;
   }
 }
 

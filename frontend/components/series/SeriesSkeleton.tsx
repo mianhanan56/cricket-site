@@ -13,7 +13,6 @@ const CARDS = [0, 1, 2, 3, 4, 5, 6];
 function RowSkeleton() {
   return (
     <div className={`${row.row} ${s.inert}`}>
-      <Skeleton className={`${row.format} ${s.format}`} />
       <span className={row.main}>
         <Skeleton variant="title" className={s.name} />
         <Skeleton variant="text" className={s.dates} />
@@ -22,7 +21,6 @@ function RowSkeleton() {
         <Skeleton variant="text" className={s.readout} />
         <Skeleton className={s.rail} />
       </span>
-      <Skeleton variant="chip" className={`${row.chip} ${s.chip}`} />
       <span className={row.go} />
     </div>
   );
@@ -33,13 +31,16 @@ export function SeriesListSkeleton() {
     <div className={list.page} role="status" aria-busy="true" aria-label="Loading series">
       <PageHeader
         titleAs="p"
-        eyebrow="Competitions"
         title="Series"
+        inline
         asideClassName={filter.toolbar}
         aside={
           <>
-            <Skeleton className={s.menu} />
-            <Skeleton className={`${s.menu} ${s.menuWide}`} />
+            <span className={filter.menus}>
+              <Skeleton className={s.menu} />
+              <Skeleton className={`${s.menu} ${s.menuWide}`} />
+            </span>
+            <Skeleton className={s.sheetButton} />
           </>
         }
       />

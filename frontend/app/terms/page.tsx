@@ -14,7 +14,6 @@ const UPDATED = '22 December 2026';
 export default function TermsPage() {
   return (
     <InfoPage
-      eyebrow="Terms"
       title="Terms of use"
       lead={`PulseCrease is free to read and to link to. Copying it by machine is not allowed. Last updated ${UPDATED}.`}
     >
