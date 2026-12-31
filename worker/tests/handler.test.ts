@@ -188,6 +188,53 @@ test("through the site's proxy, each reader is counted by their own address", as
   assert.deepEqual(seen, ['reader:203.0.113.9', 'reader:2001:db8:0:0::/64']);
 });
 
+test('answers the cache lacks have a rate of their own; the costly ones a lower one, and the site itself none', async () => {
+  const over = (...names: string[]) => {
+    const seen: string[] = [];
+    const limiter = (name: string) => ({ limit: async ({ key }: { key: string }) => (seen.push(`${name}:${key}`), { success: !names.includes(name) }) });
+    return { seen, env: { COLD_LIMITER: limiter('cold'), HEAVY_LIMITER: limiter('heavy'), RATE_LIMITER: limiter('all'), WORKER_PROXY_SECRET: SECRET } };
+  };
+  const reader = { 'x-pulse-proxy-secret': SECRET, 'x-pulse-client-ip': '203.0.113.9' };
+
+  const fine = over();
+  assert.equal((await get('/match/info?key=13Q6', { env: fine.env, headers: reader })).status, 200);
+  await settle();
+  assert.deepEqual(fine.seen, ['all:203.0.113.9', 'cold:203.0.113.9']);
+
+  const spent = over('cold', 'heavy');
+  const asked: string[] = [];
+  const RECORDS_BUILDER = { idFromName: () => 'records', get: () => ({ fetch: async (url: string) => (asked.push(url), Response.json({})) }) };
+  const env = { ...spent.env, RECORDS_BUILDER };
+  calls = [];
+  assert.equal((await get('/match/info?key=13Q6', { env, headers: reader })).status, 200, 'a cached answer is not counted');
+  assert.deepEqual(spent.seen, ['all:203.0.113.9']);
+  for (const path of ['/match/info?key=13Q7', '/mapping?t=ZZQ9', '/match/card?key=13Q7', '/match/story?key=13Q7', '/records/rivalry?a=O&b=Q', '/records/year?year=2009']) {
+    const res = await get(path, { env, headers: reader });
+    assert.equal(res.status, 429, path);
+    assert.ok(res.headers.get('Retry-After'), path);
+    await settle();
+  }
+  assert.deepEqual([calls, asked], [[], []], 'nothing went on');
+  assert.deepEqual(spent.seen.filter((s) => !s.startsWith('all')).map((s) => s.split(':')[0]), ['cold', 'cold', 'cold', 'heavy', 'heavy', 'heavy']);
+
+  // Past its time the copy still goes out, but isn't renewed on a spent reader's account.
+  for (const [url, res] of cache) {
+    const headers = new Headers(res.headers);
+    headers.set('x-worker-age-basis', String(Date.now() - 400_000));
+    cache.set(url, new Response(await res.text(), { headers }));
+  }
+  calls = [];
+  const stale = await get('/match/info?key=13Q6', { env, headers: reader });
+  await settle();
+  assert.deepEqual([stale.status, stale.headers.get('X-Worker-Cache'), calls.length], [200, 'STALE', 0]);
+  await get('/match/info?key=13Q6', { env: fine.env, headers: reader });
+  await settle();
+  assert.equal(calls.length, 1);
+
+  // A refusal isn't cached, and the site's own render has no address to count.
+  assert.equal((await get('/match/info?key=13Q7', { env, headers: { 'x-pulse-proxy-secret': SECRET } })).status, 200);
+});
+
 test('an IPv6 reader is one reader, whichever of their addresses they call from', () => {
   for (const ip of ['2001:db8:1:2::1', '2001:DB8:1:2:ffff:eeee:dddd:cccc', '2001:0db8:0001:0002::']) assert.equal(addressBucket(ip), '2001:db8:1:2::/64', ip);
   assert.notEqual(addressBucket('2001:db8:1:3::1'), addressBucket('2001:db8:1:2::1'));

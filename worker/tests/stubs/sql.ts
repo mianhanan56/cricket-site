@@ -19,6 +19,7 @@ export class Sql {
         if (!rows.length) throw new Error('no rows');
         return { ...rows[0] };
       },
+      rowsRead: rows.length,
       rowsWritten,
     };
   }

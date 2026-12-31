@@ -83,7 +83,7 @@ commands inside `frontend/` or `worker/`.
   isn't JSON is a failure too, never cached; answers always go out as JSON with `nosniff`. An
   upstream 400/404 is held 60s in the edge cache (not 401/403/408/429/5xx, which are outages, and never
   over a body being served stale). `RATE_LIMITER` (3000/min per reader) runs before every
-  route. Browsers and server renders both reach the Worker from Vercel's addresses, so `CF-Connecting-IP`
+  route; `COLD_LIMITER` (1000) and `HEAVY_LIMITER` (120: the story, the built records) count only what the edge cache lacks. Browsers and server renders both reach the Worker from Vercel's addresses, so `CF-Connecting-IP`
   is only the key when the `x-pulse-proxy-secret` header is missing or wrong; with it,
   `frontend/middleware.ts` (on `/api/worker/*`, which strips client-sent `x-pulse-*`) forwards the
   reader's IP as `x-pulse-client-ip`. A server-side `apiGet` (secret, no IP) is not limited: one shared
@@ -438,7 +438,7 @@ failure). Patterns must be RegExps — Workbox serialises matchers with `toStrin
 Series leaders (`/series/overview`, Worker TTL 30s) use a 15s revalidate while the series has a
 live match; `hooks/useSeriesLeaders` re-reads them when the match Stats tab or the series page is opened,
 again 8s later, then every 31s while any match in the series is live and for three reads after. The ranking pages (`/series/[id]/stats/[kind]`) are ISR:
-the server hands `StatBoard` the finished matches already summed (`getApiSeriesStatSource`), and
+the server hands `StatBoard` the finished matches already summed (`getApiSeriesStatSource`; final cards are held a day), and
 `hooks/useSeriesStatTable` re-reads on opening (and the schedule on return to the tab) only the schedule and the cards that can still change, then the
 live cards every 30s. The Worker answers with its old copy (up to 5 minutes; 15s for the match list, scorecards and the
 live end of the ball feed, then it waits up to 3s for the upstream: `maxStale` in `worker/src/routes.ts`) while it fetches a new one, hence the
@@ -471,7 +471,7 @@ rendered per request:
   series stats, their OG images): nothing is built ahead, each path renders on first visit and is then
   cached for its shortest fetch `revalidate`. Match 30s, home 60s, fixtures/series 300s, player 3600s
   (scorecards 300s; the browser keeps live figures current).
-- Match head-to-head is `unstable_cache`d per pairing (10 min; an empty corpus throws, so is not cached): it walks the 58-page fixture corpus. Inside `unstable_cache` neither fetches nor a nested `unstable_cache` are cached, so the page holds the corpus in memory (`heldCorpus`, 10 min; not a read with a failed page, via `getApiFixtureRangeChecked`): a new pairing costs no schedule reads (first visit 61 reads / ~1.1s → 3 / ~0.4s).
+- Match head-to-head is `unstable_cache`d per pairing (10 min; an empty corpus throws, so is not cached): it walks the 58-page fixture corpus. Inside `unstable_cache` neither fetches nor a nested `unstable_cache` are cached, so the page holds the corpus in memory (`heldCorpus`, 30 min; not a read with a failed page, via `getApiFixtureRangeChecked`): a new pairing costs no schedule reads (first visit 61 reads / ~1.1s → 3 / ~0.4s).
 - Still dynamic: `/series/[id]` (server-rendered `?tab=` sections and `?team=` squads via Links) and
   `/rankings` (per-filter metadata for SEO), plus `/api/quiz`. Converting `/series/[id]` means rendering
   every section and switching client-side.

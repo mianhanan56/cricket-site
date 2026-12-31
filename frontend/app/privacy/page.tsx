@@ -63,7 +63,7 @@ export default function PrivacyPage() {
           notifications off stay on your device.
         </p>
         <p>
-          So that one network can’t use up the places, turning it on, or changing what you follow or your alerts while it is on,
+          So that one network can’t use up the places, turning it on, changing what you follow or your alerts while it is on, or your browser renewing it,
           also saves a scrambled code made from your IP address, with how many sign-ups and changes came from it that
           day. The code is kept separately from your sign-up, is different every day, and is deleted the next day.
         </p>

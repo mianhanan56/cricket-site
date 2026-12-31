@@ -125,10 +125,10 @@ test('a run sets the next alarm once, whoever joins during it, and a topic new i
   release();
   await run;
   await settle();
-  assert.ok(alarmAt !== null && alarmAt <= Date.now() + 1_000);
+  assert.ok(alarmAt !== null && alarmAt <= Date.now() + 2_000);
   assert.ok(alarmsSet <= 2, `${alarmsSet} alarms set`);
 
-  mock.timers.tick(1_000);
+  mock.timers.tick(2_000);
   alarmAt = null;
   alarmsSet = 0;
   await live.alarm();
@@ -136,6 +136,69 @@ test('a run sets the next alarm once, whoever joins during it, and a topic new i
   assert.ok(alarmAt !== null);
   mock.timers.tick(30_000);
   await Promise.all([...polls, late]);
+});
+
+test('a socket swapping topics over and over wakes the hub no oftener than reading does', async () => {
+  serveList(() => ({ M1: row('1/0(0.1'), M2: row('1/0(0.1') }));
+  const ws = socket();
+  sockets = [ws];
+  const live = hub();
+  const say = (type: string, topic: string) => live.webSocketMessage(ws as never, JSON.stringify({ type, topics: [topic] }));
+  let runs = 0;
+  alarmsSet = 0;
+  for (let i = 0; i < 60; i++) {
+    const [on, off] = i % 2 ? ['card:M1', 'card:M2'] : ['card:M2', 'card:M1'];
+    await say('unsubscribe', off);
+    await say('subscribe', on);
+    if (alarmAt !== null && alarmAt <= Date.now()) {
+      alarmAt = null;
+      runs += 1;
+      await live.alarm();
+    }
+    mock.timers.tick(500);
+  }
+  assert.ok(runs >= 10 && runs <= 16, `${runs} runs in 30s`);
+  assert.ok(alarmsSet <= 2 * runs + 2, `${alarmsSet} alarms set`);
+});
+
+test('nor does one that asks and takes it back each time, with nobody else there', async () => {
+  serveList(() => ({ M1: row('1/0(0.1') }));
+  const ws = socket();
+  sockets = [ws];
+  const live = hub();
+  let runs = 0;
+  for (let i = 0; i < 60; i++) {
+    for (const type of ['subscribe', 'unsubscribe']) await live.webSocketMessage(ws as never, JSON.stringify({ type, topics: ['list'] }));
+    if (alarmAt !== null && alarmAt <= Date.now()) {
+      alarmAt = null;
+      runs += 1;
+      await live.alarm();
+    }
+    mock.timers.tick(500);
+  }
+  assert.ok(runs >= 10 && runs <= 16, `${runs} runs in 30s`);
+});
+
+test('a topic whose read took a while is read again by the next run, not the one after', async () => {
+  serveList(() => ({ M1: row('1/0(0.1') }));
+  sockets = [socket('card:M1')];
+  const live = hub();
+  const answer = globalThis.fetch;
+  const reads: number[] = [];
+  Object.assign(globalThis, {
+    fetch: async (...args: Parameters<typeof fetch>) => {
+      if (String(args[0]).includes('getSC4')) reads.push(Date.now());
+      mock.timers.tick(400);
+      return answer(...args);
+    },
+  });
+  for (let i = 0; i < 5; i++) {
+    alarmAt = null;
+    await live.alarm();
+    mock.timers.tick(Math.max(0, alarmAt! - Date.now()));
+  }
+  assert.equal(reads.length, 5);
+  assert.ok(reads[4] - reads[0] <= 4 * 2_500, `${reads[4] - reads[0]}ms over four gaps`);
 });
 
 test('readers coming back in a quiet spell do not wake the hub early, and one with nothing to follow still leaves an alarm', async () => {

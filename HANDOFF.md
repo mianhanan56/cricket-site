@@ -33,18 +33,11 @@ the data source "the upstream" — never name it (user rule); only `worker/src` 
   until then the averages just don't show.
 - Push alerts (2026-12-28) are built, not deployed: set `VAPID_KEY` once, deploy the Worker (migration `v3`), then the
   site (worker/README › Push alerts). The switch stays hidden until the Worker has the key.
-- Push covers your own alerts too (2026-12-30): sign-ups now send `wants` by key (ARCHITECTURE › Automations), with team
-  and batter 50/100 added. Built, not deployed; the old sign-up format is gone, so the Worker and site go out together.
-- Security pass (2026-12-29) is built, not deployed: `npm install` in `frontend/` first (Next 15.5.31 and patched
-  packages), then Worker before site as always.
-- Match list decoded in the Worker (2026-12-29, step 1 of moving match logic to the server) is live, Worker and site.
-  Alert and live-list fixes after it (2026-12-29) are site only, pushed.
-- Match cards, balls, win probability, graph, key moments and alert moments worked out in the Worker (2026-12-30, the rest of
-  that move) are built, not deployed: Worker first, since the site needs its `/match/card|view|story|events` routes and new
-  live topics (ARCHITECTURE › Match detail).
-- Small fixes (2026-12-29) are pushed: the hourly live hub check needs a Worker deploy, the rest is the site.
-- Alert sign-up limits kept through restarts (2026-12-29) are in the same Worker deploy. Push the site first: its privacy
-  page says what is stored.
+- Live since 2026-12-30, Worker and site: match logic worked out in the Worker, the reader's own alerts by push, the security
+  pass and the sign-up limits kept through restarts. Not tested: a push arriving with the site closed.
+- Second security pass (2026-12-31) is built, not deployed: limits on reads the cache lacks, a daily read budget for the
+  records store, a floor on live reads, checked push renewals, final cards held a day on series stat pages. Push the site first (its privacy page covers renewals), then
+  deploy the Worker.
 - Redesign: home and match centre have had their layout pass; next pages are the user's pick
   (series, fixtures, rankings, teams, players).
 

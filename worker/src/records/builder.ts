@@ -50,6 +50,10 @@ const UPKEEP_OVERLAP_MS = 7 * DAY_MS;
 // Rows written are the free plan's tightest daily limit (100k, account-wide), and LiveHub's
 // alarms spend them too. Past this many in a UTC day the builder waits for the next one.
 const WRITES_PER_DAY = 40_000;
+/** Rows read for requests, of the 5M a day the account shares: past it requests are refused, never the live scores. */
+export const READS_PER_DAY = 1_500_000;
+// Idle, this object is dropped from memory within seconds: a tally is saved once it is worth a write.
+const READS_SAVED_AT = 100;
 /** A finished match with no innings this long after it started was abandoned, not slow to fill. */
 const EMPTY_AFTER_MS = 3 * DAY_MS;
 
@@ -168,8 +172,13 @@ export class RecordsBuilder extends DurableObject<unknown> {
   private sql: SqlStorage;
   /** Rows written this invocation. */
   private written = 0;
+  /** Rows read for requests and not yet in the day's tally. */
+  private read = 0;
   /** What went wrong this tick, for /status. */
   private failures: string[] = [];
+  /** What requests have read since the last run. Rows read are a daily allowance the whole account shares. */
+  private yearsRead: { years: Record<string, number[]>; building: boolean } | null = null;
+  private readonly pairsRead = new Map<string, Row[]>();
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env);
@@ -236,6 +245,25 @@ export class RecordsBuilder extends DurableObject<unknown> {
     return day === dayOf(now) ? Number(n) || 0 : 0;
   }
 
+  private readsToday(now: number): number {
+    const [day, n] = (this.meta('reads') ?? '').split(':');
+    return (day === dayOf(now) ? Number(n) || 0 : 0) + this.read;
+  }
+
+  private saveReads(now: number): void {
+    if (this.read < READS_SAVED_AT) return;
+    this.setMeta('reads', `${dayOf(now)}:${this.readsToday(now)}`);
+    this.read = 0;
+  }
+
+  /** A request's read, counted against the day's. */
+  private rows(query: string, ...bindings: SqlStorageValue[]): Row[] {
+    const cursor = this.sql.exec(query, ...bindings);
+    const rows = cursor.toArray();
+    this.read += cursor.rowsRead;
+    return rows;
+  }
+
   private halted(): string | null {
     const raw = this.meta('halted');
     if (!raw) return null;
@@ -246,6 +274,17 @@ export class RecordsBuilder extends DurableObject<unknown> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     await this.ensureAlarm();
+    if (url.pathname === '/kick') return Response.json({ ok: true });
+    const now = Date.now();
+    if (this.readsToday(now) >= READS_PER_DAY) return Response.json({ error: 'Try again tomorrow' }, { status: 503 });
+    try {
+      return this.answer(url);
+    } finally {
+      this.saveReads(now);
+    }
+  }
+
+  private answer(url: URL): Response {
     const q = url.searchParams;
     switch (url.pathname) {
       case '/year':
@@ -317,6 +356,9 @@ export class RecordsBuilder extends DurableObject<unknown> {
     } catch (err) {
       console.warn('records builder tick failed', describe(err));
     } finally {
+      // Only a run changes the store, so what was read from it stands until the next.
+      this.yearsRead = null;
+      this.pairsRead.clear();
       if (next !== null) await this.ctx.storage.setAlarm(next).catch(() => undefined);
     }
   }
@@ -636,6 +678,10 @@ export class RecordsBuilder extends DurableObject<unknown> {
    * lists keep moving as cards land. -1 is a year finished in all three formats.
    */
   years(): { years: Record<string, number[]>; building: boolean } {
+    return (this.yearsRead ??= this.readYears());
+  }
+
+  private readYears(): { years: Record<string, number[]>; building: boolean } {
     const live = this.finished();
     const ready = this.ready();
     const years: Record<string, number[]> = {};
@@ -662,7 +708,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
 
   /** Per format, the years whose every result is in now. */
   private finished(): { years: Record<string, number[]>; building: boolean } {
-    const rows = this.sql.exec('SELECT format, year, matches, waiting FROM lists WHERE format <> -1').toArray();
+    const rows = this.rows('SELECT format, year, matches, waiting FROM lists WHERE format <> -1');
     const reach = new Map(
       FORMATS.map((f): [number, number] => [f, this.meta(`walked:${f}`) ? -Infinity : this.num(`reach:${f}`) ?? Infinity])
     );
@@ -685,7 +731,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
   private year(format: number, year: number, type: number, page: number): Response {
     const ready = this.years().years[format]?.includes(year);
     if (ready && (type === HIGH_SCORES || type === BEST_BOWLING)) return this.performances(format, year, type, page);
-    const row = ready ? this.sql.exec('SELECT body FROM lists WHERE format = ? AND year = ?', format, year).toArray()[0] : undefined;
+    const row = ready ? this.rows('SELECT body FROM lists WHERE format = ? AND year = ?', format, year)[0] : undefined;
     if (!row) return Response.json({ error: 'Not built' }, { status: 404 });
     const lists = JSON.parse(String(row.body)) as ReturnType<typeof rankYear>;
     const slice = <T>(list: T[] | undefined) => (list ?? []).slice((page - 1) * 10, page * 10);
@@ -699,9 +745,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
   private performances(format: number, year: number, type: number, page: number): Response {
     const formats = format === -1 ? FORMATS : [format];
     const matches = formats.flatMap((f) =>
-      this.sql
-        .exec('SELECT key, format, t, t1, t2, data FROM matches WHERE year = ? AND format = ? AND state = 1', year, f)
-        .toArray()
+      this.rows('SELECT key, format, t, t1, t2, data FROM matches WHERE year = ? AND format = ? AND state = 1', year, f)
         .map((r): YearMatch => ({
           key: String(r.key),
           format: Number(r.format),
@@ -719,6 +763,20 @@ export class RecordsBuilder extends DurableObject<unknown> {
     );
   }
 
+  /** One pair's rows. A made-up pair has none, and isn't kept: there is no end of those. */
+  private pairRows(a: string, b: string): Row[] {
+    const pair = [a, b].sort().join(':');
+    const held = this.pairsRead.get(pair);
+    if (held) return held;
+    const rows = this.rows(
+      `SELECT key, format, t, t1, t2, state, result, data FROM matches
+       WHERE ((t1 = ? AND t2 = ?) OR (t1 = ? AND t2 = ?)) AND state <> 2 ORDER BY t DESC`,
+      a, b, b, a
+    );
+    if (rows.length) this.pairsRead.set(pair, rows);
+    return rows;
+  }
+
   /**
    * Every meeting of two sides, newest first, with the leading run scorers and wicket takers
    * between them. A match with no play is no meeting. `results` is false while the once-over
@@ -726,14 +784,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
    */
   /** With `p`, that player's part instead of the leaders: Compare's player v team. */
   private rivalry(a: string, b: string, p: string | null): Response {
-    const rows = this.sql
-      .exec(
-        `SELECT key, format, t, t1, t2, state, result, data FROM matches
-         WHERE ((t1 = ? AND t2 = ?) OR (t1 = ? AND t2 = ?)) AND state <> 2 ORDER BY t DESC`,
-        a, b, b, a
-      )
-      .toArray();
-    const meetings = rows.map((r) => ({
+    const meetings = this.pairRows(a, b).map((r) => ({
       key: String(r.key),
       format: Number(r.format),
       t: Number(r.t),
@@ -752,10 +803,8 @@ export class RecordsBuilder extends DurableObject<unknown> {
   }
 
   private status() {
-    const sum = this.sql
-      .exec('SELECT SUM(matches) AS counted, SUM(waiting) AS waiting, SUM(stuck) AS stuck, SUM(noplay) AS noplay FROM lists WHERE format <> -1')
-      .one();
-    const teams = this.sql.exec('SELECT intl, COUNT(*) AS n FROM teams GROUP BY intl').toArray();
+    const [sum] = this.rows('SELECT SUM(matches) AS counted, SUM(waiting) AS waiting, SUM(stuck) AS stuck, SUM(noplay) AS noplay FROM lists WHERE format <> -1');
+    const teams = this.rows('SELECT intl, COUNT(*) AS n FROM teams GROUP BY intl');
     const at = (k: string) => this.num(k) || null;
     return {
       epoch: BUILDER_EPOCH,
@@ -764,6 +813,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
       lastError: this.meta('last_error'),
       pausedUntil: at('paused_until'),
       writesToday: this.writesToday(Date.now()),
+      readsToday: this.readsToday(Date.now()),
       formats: Object.fromEntries(
         FORMATS.map((f) => [
           f,
@@ -772,10 +822,8 @@ export class RecordsBuilder extends DurableObject<unknown> {
         ])
       ),
       matches: { counted: Number(sum.counted ?? 0), waiting: Number(sum.waiting ?? 0), stuck: Number(sum.stuck ?? 0), noPlay: Number(sum.noplay ?? 0) },
-      results: {
-        filling: FORMATS.filter((f) => this.filling(f)).map((f) => ({ format: f, page: this.num(`fill:${f}`) })),
-        missing: Number(this.sql.exec('SELECT COUNT(*) AS n FROM matches WHERE state <> 2 AND result IS NULL').one().n ?? 0),
-      },
+      // No count of the results missing: it would read every match, for anyone who asks.
+      results: { filling: FORMATS.filter((f) => this.filling(f)).map((f) => ({ format: f, page: this.num(`fill:${f}`) })) },
       teams: Object.fromEntries(teams.map((r) => [r.intl === null ? 'unchecked' : r.intl ? 'international' : 'other', Number(r.n)])),
       years: this.years().years,
     };

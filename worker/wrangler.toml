@@ -26,6 +26,20 @@ name = "RATE_LIMITER"
 namespace_id = "1001"
 simple = { limit = 3000, period = 60 }
 
+# Per address again, but only for answers the edge cache doesn't have. One batter v bowler
+# comparison is up to ~200 of these, so this is loose for a few readers behind one address.
+[[ratelimits]]
+name = "COLD_LIMITER"
+namespace_id = "1003"
+simple = { limit = 1000, period = 60 }
+
+# The costliest of them: a match's story reads whole innings, and the records store counts
+# every row read against the account's daily allowance.
+[[ratelimits]]
+name = "HEAVY_LIMITER"
+namespace_id = "1004"
+simple = { limit = 120, period = 60 }
+
 # One hub holds every live WebSocket and polls the upstream once for all of them (src/live.ts).
 [[durable_objects.bindings]]
 name = "LIVE_HUB"

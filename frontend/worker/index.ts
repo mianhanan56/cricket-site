@@ -65,9 +65,15 @@ sw.addEventListener('pushsubscriptionchange', (event) => event.waitUntil(renew(e
 async function renew({ oldSubscription, newSubscription }: SubscriptionChangeEvent): Promise<void> {
   if (!oldSubscription) return;
   const next = newSubscription ?? (await sw.registration.pushManager.subscribe(oldSubscription.options as PushSubscriptionOptionsInit));
-  await fetch('/api/worker/push/subscribe', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...next.toJSON(), replaces: oldSubscription.endpoint }),
-  });
+  const swap = () =>
+    fetch('/api/worker/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...next.toJSON(), replaces: oldSubscription.endpoint }),
+    }).then((res) => res.status, () => 0);
+  // The push service was busy, or the network was away. Nothing else tries again until the site is next opened.
+  const status = await swap();
+  if (status !== 0 && status !== 429 && status < 500) return;
+  await new Promise((resolve) => setTimeout(resolve, 10_000));
+  await swap();
 }

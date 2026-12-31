@@ -101,6 +101,11 @@ export default async function SeriesDetailPage(props: {
   const searchParams = await props.searchParams;
   const feedRead = getApiMatchList({ revalidate: LIVE_REVALIDATE }).catch(() => [] as Match[]);
   let scheduleError: unknown = null;
+  // A made-up id stops at the schedule: this page is rendered for every request, so each read more is one anyone can ask for.
+  const ifKnown = <T,>(read: () => Promise<T>, none: T): Promise<T> =>
+    Promise.all([readSchedule(params.id).then(Boolean, () => true), feedRead])
+      .then(([known, list]) => (known || list.some((m) => m.series.id === params.id) ? read() : none))
+      .catch(() => none);
   const [schedule, feed, table, seeded, squadTeams] = await Promise.all([
     readSchedule(params.id).catch((err) => {
       scheduleError = err;
@@ -108,15 +113,17 @@ export default async function SeriesDetailPage(props: {
     }),
     feedRead,
     // Empty for a bilateral tour; the standings section is then absent.
-    getApiSeriesTable(params.id, { revalidate: REVALIDATE }).catch(() => []),
+    ifKnown(() => getApiSeriesTable(params.id, { revalidate: REVALIDATE }), []),
     // Leaders move by the ball while one of the series' matches is in play. Seeded: their names go
     // down with the page, so the browser's first refresh makes no /mapping read.
-    feedRead.then((list) =>
-      getApiSeriesLeadersSeeded(params.id, {
-        revalidate: list.some((m) => m.series.id === params.id && m.status === 'LIVE') ? LIVE_REVALIDATE : REVALIDATE,
-      }).catch(() => null)
+    ifKnown(
+      async () =>
+        getApiSeriesLeadersSeeded(params.id, {
+          revalidate: (await feedRead).some((m) => m.series.id === params.id && m.status === 'LIVE') ? LIVE_REVALIDATE : REVALIDATE,
+        }),
+      null
     ),
-    getApiSeriesSquadTeams(params.id, { revalidate: 3600 }).catch(() => []),
+    ifKnown(() => getApiSeriesSquadTeams(params.id, { revalidate: 3600 }), []),
   ]);
   const leaders = seeded?.leaders ?? null;
 

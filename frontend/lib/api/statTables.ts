@@ -13,8 +13,10 @@ const STAT_MATCH_CAP = 80;
 
 const STAT_FETCH_WIDTH = 8;
 
-/** For finished cards, which never change. A live card is read at the scorecard's own pace. */
+/** For a card that can still be corrected. A live card is read at the scorecard's own pace. */
 const STAT_REVALIDATE = 900;
+/** For a final card: a page reads up to STAT_MATCH_CAP, and anyone can open every series' page. */
+const SETTLED_REVALIDATE = 86_400;
 
 const perOverOf = (match: SeriesScheduleMatch): number =>
   match.format === 'HUNDRED' ? HUNDRED_BALLS_PER_OVER : DEFAULT_BALLS_PER_OVER;
@@ -320,16 +322,20 @@ export async function getApiSeriesStatSource(
   const started = counted.filter((m) => m.status !== 'UPCOMING');
   const played = started.slice(-STAT_MATCH_CAP);
 
+  const now = Date.now();
   const cards = await inWidth(played, STAT_FETCH_WIDTH, async (match) => {
-    const card = await getApiScorecard(match.matchKey as string, {
-      revalidate: match.status === 'LIVE' ? 15 : STAT_REVALIDATE,
-      ballsPerOver: perOverOf(match),
-      signal: opts.signal,
-    }).catch(() => null);
+    const read = (revalidate: number, final = false) =>
+      getApiScorecard(match.matchKey as string, { revalidate, final, ballsPerOver: perOverOf(match), signal: opts.signal });
+    const card = await (match.status === 'LIVE'
+      ? read(15)
+      : isSettled(match, now)
+        ? // Empty is an abandoned match, or the upstream's lapse: not one to hold for a day.
+          read(SETTLED_REVALIDATE, true).then((innings) => (innings.length ? innings : read(STAT_REVALIDATE)))
+        : read(STAT_REVALIDATE)
+    ).catch(() => null);
     return { match, totals: card && cardTotals(match, card) };
   });
 
-  const now = Date.now();
   const settled: StatTotals[] = [];
   const settledIds = started.slice(0, -STAT_MATCH_CAP).map((m) => m.matchKey as string);
   const open: SeriesStatSource['open'] = [];

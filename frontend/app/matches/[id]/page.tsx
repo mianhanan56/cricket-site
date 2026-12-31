@@ -33,7 +33,7 @@ const REVALIDATE = 30;
 
 // Inside unstable_cache neither fetches nor a nested unstable_cache are cached, so the corpus is
 // held in memory, or every new pairing re-reads 58 schedule pages. A read with a failed page is not held.
-const CORPUS_HOLD_MS = 10 * 60_000;
+const CORPUS_HOLD_MS = 30 * 60_000;
 let corpusHeld: { at: number; corpus: Promise<Fixture[]> } | null = null;
 
 function heldCorpus(): Promise<Fixture[]> {

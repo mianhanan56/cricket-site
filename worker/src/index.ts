@@ -48,6 +48,10 @@ export interface Env {
   VAPID_KEY?: string;
   /** Per-address request ceiling (wrangler.toml `ratelimits`). Absent in a deploy without the binding. */
   RATE_LIMITER?: RateLimit;
+  /** The same for answers the edge cache doesn't have, each a call to the upstream. */
+  COLD_LIMITER?: RateLimit;
+  /** And for those that cost most: whole innings read for the story, and the records store. */
+  HEAVY_LIMITER?: RateLimit;
   /**
    * Shared with the site (`wrangler secret put`): proves a call came through it. When set, data
    * routes refuse anything without it, and the client-IP header is trusted only with it.
@@ -92,11 +96,12 @@ export default {
     const bucket = rateBucket(request, env);
     if (bucket.limiter) {
       const { success } = await bucket.limiter.limit({ key: bucket.key });
-      if (!success) {
-        cors.set('Retry-After', String(RETRY_AFTER_SECONDS));
-        return json({ error: 'Too many requests' }, 429, cors);
-      }
+      if (!success) return tooMany(cors);
     }
+    const allow = (limiter?: RateLimit): Allow => async () =>
+      !bucket.limiter || !limiter || (await limiter.limit({ key: bucket.key })).success;
+    const cold = allow(env.COLD_LIMITER);
+    const heavy = allow(env.HEAVY_LIMITER);
     // WebSockets skip CORS, so the origin allowlist is enforced here by hand.
     if (url.pathname === '/live') {
       const hub = env.LIVE_HUB.get(env.LIVE_HUB.idFromName('live'));
@@ -129,10 +134,10 @@ export default {
     if (url.pathname === '/matches/list') return serveMatchList(env, cors, ctx);
 
     const part = MATCH_PARTS[url.pathname];
-    if (part) return serveMatchPart(url, part, env, cors, ctx);
+    if (part) return serveMatchPart(url, part, env, cors, ctx, part.heavy ? heavy : cold);
 
     const built = BUILT[url.pathname];
-    if (built) return serveBuilt(url, built, env, cors, ctx);
+    if (built) return serveBuilt(url, built, env, cors, ctx, heavy);
 
     const route = matchRoute(url.pathname);
     if (!route) return json({ error: 'Not found' }, 404, cors);
@@ -146,8 +151,8 @@ export default {
     }
 
     return route.match === '/mapping'
-      ? serveMapping(route, params, cors, ctx)
-      : serve(route, params, cors, ctx);
+      ? serveMapping(route, params, cors, ctx, cold)
+      : serve(route, params, cors, ctx, cold);
   },
 
   // Hourly: one that stopped scheduling itself (an alarm lost to an outage) starts again.
@@ -250,7 +255,7 @@ const BUILT: Record<string, { params: Record<string, ParamSpec>; ttl: (p: Record
     },
     ttl: () => 3600,
   },
-  '/records/status': { params: {}, ttl: () => 60 },
+  '/records/status': { params: {}, ttl: () => 300 },
 };
 
 async function serveBuilt(
@@ -258,7 +263,8 @@ async function serveBuilt(
   spec: (typeof BUILT)[string],
   env: Env,
   cors: Headers,
-  ctx: ExecutionContext
+  ctx: ExecutionContext,
+  allow: Allow
 ): Promise<Response> {
   let params: Record<string, ParamValue>;
   try {
@@ -275,6 +281,7 @@ async function serveBuilt(
   const cached = await caches.default.match(cacheKey);
   if (cached?.headers.has(NOT_BUILT_HEADER)) return json({ error: 'Not found' }, 404, cors);
   if (cached) return withHeaders(cached, cors, 'HIT', ttl);
+  if (!(await allow())) return tooMany(cors);
 
   let res: Response;
   try {
@@ -311,6 +318,15 @@ function rateBucket(request: Request, env: Env): { limiter?: RateLimit; key: str
   return { limiter: env.RATE_LIMITER, key: addressBucket(client) };
 }
 
+/** Counts one costly answer against whoever is asking; false once they are over their rate. */
+type Allow = () => Promise<boolean>;
+
+function tooMany(cors: Headers): Response {
+  const headers = new Headers(cors);
+  headers.set('Retry-After', String(RETRY_AFTER_SECONDS));
+  return json({ error: 'Too many requests' }, 429, headers);
+}
+
 function fromSite(request: Request, env: Env): boolean {
   const sent = request.headers.get(PROXY_SECRET_HEADER);
   return Boolean(env.WORKER_PROXY_SECRET && sent && sameSecret(sent, env.WORKER_PROXY_SECRET));
@@ -341,11 +357,12 @@ function serve(
   route: RouteDef,
   params: Record<string, ParamValue>,
   cors: Headers,
-  ctx: ExecutionContext
+  ctx: ExecutionContext,
+  allow?: Allow
 ): Promise<Response> {
   const cacheKey = cacheKeyOf(route, params);
   const read = (holdRefusal: boolean) => fetchAndStore(cacheKey, route, params, ctx, holdRefusal);
-  return throughCache(cacheKey, { ttl: route.ttl, maxStale: route.maxStale?.(params) }, read, cors, ctx);
+  return throughCache(cacheKey, { ttl: route.ttl, maxStale: route.maxStale?.(params) }, read, cors, ctx, allow);
 }
 
 /** Fresh hit, stale-while-refresh, or a miss. `read` must join callers that arrive together. */
@@ -354,7 +371,8 @@ async function throughCache(
   { ttl, maxStale = Infinity }: { ttl: number; maxStale?: number },
   read: (holdRefusal: boolean) => Promise<FetchOutcome>,
   cors: Headers,
-  ctx: ExecutionContext
+  ctx: ExecutionContext,
+  allow?: Allow
 ): Promise<Response> {
   const cached = await caches.default.match(cacheKey);
   if (cached) {
@@ -368,6 +386,8 @@ async function throughCache(
     // never makes a user wait on the upstream round-trip. Single-flighted, so
     // the whole readership arriving inside one expired window costs one
     // upstream call rather than one each.
+    // Over their rate, a reader gets the copy there is, or warming many keys would be a way round it.
+    if (allow && !inFlight.has(cacheKey.url) && !(await allow())) return withHeaders(cached, cors, 'STALE', ttl);
     // A refusal here must not replace the body being served.
     const refresh = read(false);
     ctx.waitUntil(refresh);
@@ -381,6 +401,7 @@ async function throughCache(
   // A cold miss is single-flighted too, and for the same reason: without it,
   // every reader arriving before the first body lands goes upstream
   // separately. Joining callers get the same outcome, upstream status included.
+  if (allow && !(await allow())) return tooMany(cors);
   const outcome = await read(true);
   if (!outcome.ok) return upstreamError(outcome.status, cors);
 
@@ -448,6 +469,7 @@ interface MatchPart {
   listed: boolean;
   /** An unreadable list fails it, rather than standing for a match that has left the list. */
   strict?: boolean;
+  heavy?: boolean;
   ttl?: number;
   build(params: Record<string, ParamValue>, part: PartContext): Promise<unknown>;
 }
@@ -490,6 +512,7 @@ const MATCH_PARTS: Record<string, MatchPart> = {
   '/match/story': {
     params: { key: MATCH_KEY, format: FORMAT },
     listed: true,
+    heavy: true,
     build: async (p, { match, reads, ctx }) => {
       const key = String(p.key);
       const about = match ?? formatOf(p.format as MatchFormat);
@@ -519,7 +542,14 @@ class ReadError extends Error {
   }
 }
 
-function serveMatchPart(url: URL, part: MatchPart, env: Env, cors: Headers, ctx: ExecutionContext): Promise<Response> | Response {
+function serveMatchPart(
+  url: URL,
+  part: MatchPart,
+  env: Env,
+  cors: Headers,
+  ctx: ExecutionContext,
+  allow: Allow
+): Promise<Response> | Response {
   let params: Record<string, ParamValue>;
   try {
     params = readParams(part, url.searchParams);
@@ -541,7 +571,7 @@ function serveMatchPart(url: URL, part: MatchPart, env: Env, cors: Headers, ctx:
         throw err;
       }
     });
-  return throughCache(cacheKey, { ttl, maxStale: CARD_ROUTE.maxStale?.({}) }, read, cors, ctx);
+  return throughCache(cacheKey, { ttl, maxStale: CARD_ROUTE.maxStale?.({}) }, read, cors, ctx, allow);
 }
 
 /** Null as well while the list can't be read: a card is worth showing without it. */
@@ -688,7 +718,8 @@ async function serveMapping(
   route: RouteDef,
   params: Record<string, ParamValue>,
   cors: Headers,
-  ctx: ExecutionContext
+  ctx: ExecutionContext,
+  allow: Allow
 ): Promise<Response> {
   const { held, rest } = splitKnown(params);
   const shape = SHAPES[route.match] ?? ((v: unknown) => v);
@@ -697,7 +728,7 @@ async function serveMapping(
     return withHeaders(new Response(body, { headers: { 'Content-Type': 'application/json' } }), cors, 'MEMORY', route.ttl);
   }
 
-  const res = await serve(route, rest, cors, ctx);
+  const res = await serve(route, rest, cors, ctx, allow);
   if (!res.ok) return res;
 
   const fetched = (await res.json().catch(() => null)) as Partial<Mapping> | null;

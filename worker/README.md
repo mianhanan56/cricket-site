@@ -377,6 +377,11 @@ front of the Worker, which means serving it from a custom domain instead of
 `workers.dev`. If a deploy rejects the binding, remove the `[[ratelimits]]` block —
 the code runs without it.
 
+Two lower limits count only what the edge cache can't answer or has to renew, since made-up keys
+miss it every time: `COLD_LIMITER` (1000 a minute: every route that calls the upstream) and `HEAVY_LIMITER` (120 a
+minute: `/match/story` and `/records/year|years|rivalry|status`). One batter v bowler comparison is up to ~200
+cold reads, so don't set the first much lower. The site's own renders are not counted.
+
 ### Rate limits and the site lock
 
 Browsers reach the Worker through the site's `/api/worker` rewrite and server renders
@@ -477,7 +482,7 @@ held per address and 5,000 in all. A held request keeps the object awake, so qui
 
 Cost: while anyone is connected, the hub wakes on an alarm about every 2s, which
 is up to ~43k alarms a day, a row written each, and close to continuous Durable Object duration. A run sets the
-next alarm once, as it ends (one held up past 3s sets it early as well). The hourly cron sets a lost one again
+next alarm once, as it ends (one held up past 3s sets it early as well), and runs start at least 2s apart, however often sockets swap topics. The hourly cron sets a lost one again
 while sockets are subscribed. The total
 fits the free plan's daily limits but not with much room; watch the Durable
 Objects usage graph after deploying. `/matches/list` adds a call to the hub whenever a match shows a
@@ -497,7 +502,7 @@ break or stumps: about one every 20s in each Cloudflare location, plus one each 
   failed sends and of today's changes. Only while the reader's switch is on. An address the push service calls gone
   (404/410), or refuses ten times running, is deleted.
 - **Addresses:** only Google's, Mozilla's, Apple's and Microsoft's push hosts (`src/push/rules.ts`), since the hub
-  posts to whatever it holds. A new one is sent "Alerts are on" first and stored only if that is accepted.
+  posts to whatever it holds. A new one, or one swapped in by `replaces`, is sent "Alerts are on" first and stored only if that is accepted.
 - **Limits:** 30 requests a minute and 100 sign-ups and 400 changes a day an address (kept under an HMAC of the address and the day, keyed with `VAPID_KEY`; deleted the next day, by the hourly cron or the next sign-up), 40
   changes a day a browser, 4,000 changes a day in all (~6 rows each), since
   the free plan's 100k rows written a day are shared with the live hub and the records builder.
@@ -539,7 +544,7 @@ The upstream has no per-year records, so a Durable Object (`src/records/builder.
 | `/records/year` | 1d past years, 10m this year | `year`, `format` (-1 all, 1 ODI, 2 T20I, 3 Test), `type` (as `/records/top`), `page` 1–10 → `{batting}` or `{bowling}` in `/records/top`'s row shape, plus `notOuts`, `highScoreNotOut`, `innings`, `balls`, `runs`, `bestBowling`. 404 until the year is finished (held 60s). Years only: `type` 7 highest scores → `{innings}`, 8 best bowling → `{figures}`, a row an innings with `opponent`, `match`, `nth`, `format`, `date` |
 | `/records/rivalry` | 1h | `a`, `b` — team keys → the two sides' meetings and their leading batters and bowlers, for Compare; with `p` (a player of `a`), that player's totals per format and figure in each match instead of the leaders |
 | `/records/years` | 10m | `{years: {"-1": [...], "1": [...], "2": [...], "3": [...]}, building}` — the finished years per format, newest first |
-| `/records/status` | 1m | progress: walk and upkeep per format, matches counted/waiting/stuck/no play, team checks, writes today, halt reason, last error |
+| `/records/status` | 5m | progress: walk and upkeep per format, matches counted/waiting/stuck/no play, team checks, writes today, halt reason, last error |
 
 How it works, one alarm every 5 minutes, 40 upstream calls at most (the free plan allows 50):
 
@@ -566,6 +571,10 @@ How it works, one alarm every 5 minutes, 40 upstream calls at most (the free pla
    asked. A match keeps each player's best innings and totals, so a Test's other innings is the
    difference; `balls`, `fours` and `sixes` are null there. `date` is the start in UTC+5 (local
    date from New Zealand to England; a night game in the Americas can read a day late).
+
+Rows read are a daily allowance too (5M, account-wide). What requests read (the years, each pair's
+meetings) is held in memory until the next run, or until the object sleeps, and is tallied: past 1.5M a
+UTC day (`READS_PER_DAY`) requests get a 502 and the live scores keep the rest.
 
 A year is finished for a format when the walk has passed its 1 January and none of its matches
 is still waiting. After the walk, an hourly upkeep per format reads back from today until it is a

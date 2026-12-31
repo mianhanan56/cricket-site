@@ -218,7 +218,8 @@ export class PushHub extends DurableObject<HubEnv> {
     }
     const asked = readSignUp(body);
     if (!asked) return Response.json({ error: 'Bad request' }, { status: 400 });
-    return 'replaces' in asked ? this.renew(asked) : this.signUp(asked, request.headers.get(PUSH_ADDRESS_HEADER) ?? '');
+    const address = request.headers.get(PUSH_ADDRESS_HEADER) ?? '';
+    return 'replaces' in asked ? this.renew(asked, address) : this.signUp(asked, address);
   }
 
   private async signUp(asked: SignUp, address: string): Promise<Response> {
@@ -261,8 +262,7 @@ export class PushHub extends DurableObject<HubEnv> {
     if (tally.changes >= CHANGES_PER_ADDRESS) return Response.json({ error: 'Too many changes' }, { status: 429 });
     const spent = this.spend();
     if (spent) return spent;
-    tally.changes++;
-    this.rows('INSERT INTO tallies (day, code, joins, changes) VALUES (?, ?, ?, ?) ON CONFLICT(day, code) DO UPDATE SET joins = excluded.joins, changes = excluded.changes', day, code, tally.joins, tally.changes);
+    this.countChange(day, code, tally);
     if (row) {
       this.rows('UPDATE subs SET p256dh = ?, auth = ?, wants = ?, failures = 0, day = ?, changes = ? WHERE id = ?', p256dh, auth, wants, ...changesOn(row), Number(row.id));
     } else {
@@ -299,6 +299,11 @@ export class PushHub extends DurableObject<HubEnv> {
     return tally;
   }
 
+  private countChange(day: number, code: string, tally: Tally): void {
+    tally.changes++;
+    this.rows('INSERT INTO tallies (day, code, joins, changes) VALUES (?, ?, ?, ?) ON CONFLICT(day, code) DO UPDATE SET joins = excluded.joins, changes = excluded.changes', day, code, tally.joins, tally.changes);
+  }
+
   private overused(row: Row | undefined): Response | null {
     const over = row && changesOn(row)[1] > CHANGES_PER_BROWSER;
     return over ? Response.json({ error: 'Too many changes' }, { status: 429 }) : null;
@@ -313,12 +318,29 @@ export class PushHub extends DurableObject<HubEnv> {
     return null;
   }
 
-  private renew({ endpoint, p256dh, auth, replaces }: Renewal): Response {
-    const row = this.rows('SELECT * FROM subs WHERE endpoint = ?', replaces)[0];
-    if (!row) return Response.json({ error: 'Not found' }, { status: 404 });
+  private async renew({ endpoint, p256dh, auth, replaces }: Renewal, address: string): Promise<Response> {
+    const held = () => this.rows('SELECT * FROM subs WHERE endpoint = ?', replaces)[0];
+    const day = today();
+    const code = await addressCode(address, day, this.env.VAPID_KEY ?? '');
+    const tally = this.tallyOf(day, code);
     // Not against everyone's allowance: nothing tries again for a browser refused here.
-    const refused = this.overused(row);
-    if (refused) return refused;
+    const refusal = (row: Row | undefined) =>
+      row
+        ? (this.overused(row) ?? (tally.changes >= CHANGES_PER_ADDRESS ? Response.json({ error: 'Too many changes' }, { status: 429 }) : null))
+        : Response.json({ error: 'Not found' }, { status: 404 });
+    const early = refusal(held());
+    if (early) return early;
+    // Asked as at a sign-up: moved to a made-up address, a place would be taken for good and the old one free to sign up again.
+    if (endpoint !== replaces) {
+      const { sent } = await this.send({ endpoint, p256dh, auth }, JSON.stringify(WELCOME), 10 * 60, 'on');
+      if (sent === 'again') return Response.json({ error: 'Try again' }, { status: 503 });
+      if (sent !== 'ok') return Response.json({ error: 'Address refused' }, { status: 410 });
+    }
+    // Read again: it may have been dropped or moved during the send.
+    const row = held();
+    const late = refusal(row);
+    if (late || !row) return late!;
+    this.countChange(day, code, tally);
     const other = this.rows('SELECT id FROM subs WHERE endpoint = ? AND id != ?', endpoint, Number(row.id))[0];
     if (other) this.drop(Number(other.id), endpoint);
     this.rows('UPDATE subs SET endpoint = ?, p256dh = ?, auth = ?, failures = 0, day = ?, changes = ? WHERE id = ?', endpoint, p256dh, auth, ...changesOn(row), Number(row.id));

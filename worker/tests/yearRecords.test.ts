@@ -2,7 +2,7 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readCard, type PlayerMatch } from '../src/records/card';
 import { bestBowling, highScores, packMatch, rankRivalry, rankYear, unpackMatch } from '../src/records/totals';
-import { fixtureMatch, RecordsBuilder } from '../src/records/builder';
+import { fixtureMatch, READS_PER_DAY, RecordsBuilder } from '../src/records/builder';
 import { Sql } from './stubs/sql';
 
 // A 1950 Test as the upstream sends it (trimmed): Australia (Q) v England (S).
@@ -399,6 +399,53 @@ test('a rivalry lists every meeting with play, newest first, and ranks the playe
   assert.deepEqual([none.player.totals, none.player.matches], [{}, []], 'never played them');
 });
 
+test('asking again reads nothing more from the store until its next run', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const sql = new Sql();
+  const { b } = builder(sql);
+  await walk(b, t);
+  let reads = 0;
+  const exec = sql.exec.bind(sql);
+  sql.exec = (query: string, ...bindings: unknown[]) => {
+    if (/FROM (matches|lists)/.test(query)) reads += 1;
+    return exec(query, ...bindings);
+  };
+
+  const first = await ask(b, '/rivalry?a=S&b=Q');
+  assert.ok(first.meetings.length > 0);
+  assert.equal(reads, 2, 'the pair and the years');
+  for (const p of ['BCN', 'ZZZ', 'A1', 'A2']) await ask(b, `/rivalry?a=Q&b=S&p=${p}`);
+  assert.deepEqual(await ask(b, '/rivalry?a=S&b=Q'), first);
+  await ask(b, '/years');
+  assert.equal(reads, 2);
+
+  await b.alarm();
+  reads = 0;
+  await ask(b, '/rivalry?a=S&b=Q');
+  assert.equal(reads, 2, 'read anew after a run');
+});
+
+test("requests past the day's rows are refused, over restarts too, and answered again the next day", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const sql = new Sql();
+  await walk(builder(sql).b, t);
+  const status = async (b: RecordsBuilder, path: string) => (await b.fetch(new Request(`https://records${path}`))).status;
+  const day = new Date(Date.now()).toISOString().slice(0, 10);
+
+  // An answer that costs many rows leaves its mark for the next instance.
+  const exec = sql.exec.bind(sql);
+  sql.exec = (query: string, ...bindings: unknown[]) => ({ ...exec(query, ...bindings), rowsRead: 500 });
+  await ask(builder(sql).b, '/rivalry?a=S&b=Q');
+  assert.ok(Number(String(exec("SELECT v FROM meta WHERE k = 'reads'").one().v).split(':')[1]) >= 1_000);
+
+  exec("UPDATE meta SET v = ? WHERE k = 'reads'", `${day}:${READS_PER_DAY}`);
+  const { b } = builder(sql);
+  for (const path of ['/rivalry?a=S&b=Q', '/years', '/status', '/year?format=3&year=1950&type=0&page=1']) assert.equal(await status(b, path), 503, path);
+  assert.equal(await status(b, '/kick'), 200, 'the schedule is still looked after');
+  t.mock.timers.tick(DAY);
+  assert.equal(await status(b, '/rivalry?a=S&b=Q'), 200);
+});
+
 test('a store from before results gets them from one more read of each list, then says so', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
   // The v1 store: no result column, no schema mark.
@@ -419,7 +466,7 @@ test('a store from before results gets them from one more read of each list, the
   const { b } = builder(sql);
   assert.equal(sql.exec("SELECT v FROM meta WHERE k = 'schema'").one().v, '2');
   assert.equal((await ask(b, '/rivalry?a=Q&b=S')).results, false);
-  assert.equal((await ask(b, '/status')).results.missing, 1);
+  assert.equal((await ask(b, '/status')).results.filling.length, 3);
 
   await walk(b, t);
   assert.equal(sql.exec("SELECT result FROM matches WHERE key = 'T2'").one().result, 'Australia won by 6 wickets');

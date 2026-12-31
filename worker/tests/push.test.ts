@@ -584,7 +584,7 @@ test('an address swapped while a send to the old one fails is kept', async (t) =
   await h.run();
   pass(30 * SECOND);
   list.M1 = raw({ j: '95/5(19.3' });
-  answer = async () => (await h.post('/subscribe', { endpoint: endpoint(9), keys: KEYS, replaces: endpoint(1) }), 410);
+  answer = async (url) => (url === endpoint(9) ? 201 : (await h.post('/subscribe', { endpoint: endpoint(9), keys: KEYS, replaces: endpoint(1) }), 410));
   await h.run();
   assert.deepEqual(h.subs().map((s) => s.endpoint), [endpoint(9)]);
 });
@@ -766,6 +766,25 @@ test('a browser that swaps its address keeps what it follows', async (t) => {
   assert.equal(await h.post('/subscribe', { endpoint: endpoint(9), keys: KEYS, replaces: endpoint(1) }), 204);
   assert.deepEqual(h.subs().map((s) => [s.endpoint, s.wants]), [[endpoint(9), stored({ 't:T1': 7 })]]);
   assert.equal(await h.post('/subscribe', { endpoint: endpoint(8), keys: KEYS, replaces: endpoint(1) }), 404);
+});
+
+test('a swap to an address no browser is behind is refused, and counts against its sender', async (t) => {
+  clock(t);
+  const h = await hub();
+  await h.post('/subscribe', signUp());
+  const swap = (n: number, from = 1) => h.post('/subscribe', { endpoint: endpoint(n), keys: KEYS, replaces: endpoint(from) });
+  answer = (url) => (url === endpoint(9) ? 404 : 201);
+  assert.equal(await swap(9), 410);
+  answer = () => 503;
+  assert.equal(await swap(9), 503);
+  assert.deepEqual(h.subs().map((s) => s.endpoint), [endpoint(1)], 'the sign-up stays where it was');
+
+  answer = () => 201;
+  assert.equal(await swap(8), 204);
+  assert.equal(h.sql.exec('SELECT changes FROM tallies').one().changes, 2);
+  h.sql.exec('UPDATE subs SET changes = 0');
+  for (let i = 0; i < CHANGES_PER_BROWSER; i++) await swap(i % 2 ? 8 : 7, i % 2 ? 7 : 8);
+  assert.equal(await swap(6, 8), 429, 'one browser, however it moves about');
 });
 
 test('any match, one match, or one player: each alert reaches only those who want it there', async (t) => {

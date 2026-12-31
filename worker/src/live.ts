@@ -63,6 +63,8 @@ const KNOWN_RETRY_MS = 5_000;
 // every two seconds all night.
 const FAST_MS = 2_000;
 const QUIET_MS = 10_000;
+/** A topic due this soon is read with the run at hand. */
+const EARLY_MS = 1_000;
 const IDLE_MS = 30_000;
 const MAX_RETRY_MS = 60_000;
 const BREAKS_KEY = 'breaks';
@@ -198,6 +200,8 @@ export class LiveHub extends DurableObject<unknown> {
   private playRead: Promise<void> | null = null;
   /** An alarm run is under way, and will set the next one as it ends. */
   private running = false;
+  /** When the last run began. */
+  private ranAt = 0;
   private readonly waiters = new Set<Waiter>();
   /** Topics that moved since the waiters were last answered. */
   private readonly moved = new Set<string>();
@@ -431,7 +435,8 @@ export class LiveHub extends DurableObject<unknown> {
     const soon = Date.now() + FAST_MS;
     const next = this.nextDue();
     // No sooner than something is due, or each reader coming back in a quiet spell costs a run that reads nothing.
-    await this.armAlarm(fetchNow ? Date.now() : Number.isFinite(next) ? Math.max(soon, next) : soon);
+    // Nor within FAST_MS of the last run: each is rows written, and a socket can swap topics many times a second.
+    await this.armAlarm(fetchNow ? Math.max(Date.now(), this.ranAt + FAST_MS) : Number.isFinite(next) ? Math.max(soon, next) : soon);
   }
 
   async webSocketClose(ws: WebSocket, code: number): Promise<void> {
@@ -460,6 +465,7 @@ export class LiveHub extends DurableObject<unknown> {
   async alarm(): Promise<void> {
     const wanted = this.wantedTopics();
     const now = Date.now();
+    this.ranAt = now;
     for (const [topic, state] of this.topics) {
       if (wanted.has(topic) || state.leasedUntil > now) continue;
       this.topics.delete(topic);
@@ -478,6 +484,8 @@ export class LiveHub extends DurableObject<unknown> {
       if (parsed && this.topics.size < MAX_TOPICS) this.topics.set(topic, newTopic(parsed.kind, parsed.key));
     }
 
+    // Due a moment from now is due now: runs are FAST_MS apart, and a topic just missed would wait out another.
+    for (const s of this.topics.values()) if (!s.failures && !s.refreshing && s.due <= now + EARLY_MS) s.due = Math.min(s.due, now);
     // Due together, so one upstream read serves both.
     const lists = [...this.topics.values()].filter((s) => !s.key);
     if (lists.some((s) => s.due <= now)) for (const s of lists) if (!s.failures) s.due = Math.min(s.due, now);
@@ -525,7 +533,7 @@ export class LiveHub extends DurableObject<unknown> {
 
   private async armNext(): Promise<void> {
     const next = this.nextDue();
-    if (Number.isFinite(next)) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1_000));
+    if (Number.isFinite(next)) await this.ctx.storage.setAlarm(Math.max(next, this.ranAt + FAST_MS, Date.now() + 1_000));
   }
 
   private full(address: string): boolean {

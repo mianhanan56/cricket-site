@@ -104,6 +104,38 @@ describe('series stat tables on a tour', () => {
     assert.equal(table?.matchesCounted, 2);
   });
 
+  it('holds a final card for a day, under an address of its own', async (t) => {
+    t.after(() => mock.restoreAll());
+    const now = Date.now();
+    const held: Record<string, unknown> = {};
+    mock.method(globalThis, 'fetch', async (input: string, init?: { next?: { revalidate?: number } }) => {
+      const key = /match\/card\?key=(\w+)/.exec(input)?.[1];
+      if (key) held[key] = { final: input.includes('final=1'), revalidate: init?.next?.revalidate };
+      const rows = [row('F1', '1', now - 10 * day, 2), row('F2', '2', now - 2 * day, 2), row('F3', '3', now - day, 1)];
+      return Response.json(input.includes('/series/matches') ? { all: rows } : key ? [batted(10, 10)] : {});
+    });
+
+    const schedule = await getApiSeriesSchedule('TS3');
+    await getApiSeriesStatSource(schedule?.matches ?? []);
+    assert.deepEqual(held, {
+      F1: { final: true, revalidate: 86_400 },
+      F2: { final: false, revalidate: 900 },
+      F3: { final: false, revalidate: 15 },
+    });
+  });
+
+  it('reads an empty final card again rather than holding it for a day', async (t) => {
+    t.after(() => mock.restoreAll());
+    stubFetch((url) => {
+      if (url.includes('/series/matches')) return { status: 200, body: { all: [row('E1', '1', Date.now() - 10 * day, 2)] } };
+      return url.includes('/match/card') ? { status: 200, body: url.includes('final=1') ? [] : [batted(40, 30)] } : null;
+    });
+
+    const schedule = await getApiSeriesSchedule('TS4');
+    const source = await getApiSeriesStatSource(schedule?.matches ?? []);
+    assert.equal(sourceTotals(source).players[0]?.bat.runs, 40);
+  });
+
   it('keeps matches past the cap from being read again', async (t) => {
     t.after(() => mock.restoreAll());
     const now = Date.now();
