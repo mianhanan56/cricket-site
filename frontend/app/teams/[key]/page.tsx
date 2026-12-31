@@ -15,7 +15,6 @@ import TeamResults from './TeamResults';
 import FollowButton from '../../../components/follow/FollowButton';
 import ShareButton from '@/components/ui/ShareButton';
 import styles from './team.module.scss';
-import { venueText } from '@/lib/venue';
 import { meetingFormat } from '@/lib/seriesFormat';
 import { pageMeta } from '@/lib/seo';
 import JsonLd from '@/components/seo/JsonLd';
@@ -63,32 +62,6 @@ const RESULTS_SHOWN = 8;
 const rankingsHref = (r: TeamRankingPosition) =>
   `/rankings?group=teams&format=${r.format.toLowerCase()}&gender=${r.gender.toLowerCase()}`;
 
-
-/** The club's own colours as an SVG wash — attributes, not inline style. */
-function ColourWash({ primary, secondary }: { primary: string | null; secondary: string | null }) {
-  if (!primary && !secondary) return null;
-  return (
-    <svg className={styles.wash} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-      <defs>
-        {primary && (
-          <radialGradient id="team-wash-p" cx="0.08" cy="0" r="0.75">
-            <stop offset="0" stopColor={primary} stopOpacity="0.34" />
-            <stop offset="1" stopColor={primary} stopOpacity="0" />
-          </radialGradient>
-        )}
-        {secondary && (
-          <radialGradient id="team-wash-s" cx="0.96" cy="1" r="0.6">
-            <stop offset="0" stopColor={secondary} stopOpacity="0.22" />
-            <stop offset="1" stopColor={secondary} stopOpacity="0" />
-          </radialGradient>
-        )}
-      </defs>
-      {primary && <rect width="100" height="100" fill="url(#team-wash-p)" />}
-      {secondary && <rect width="100" height="100" fill="url(#team-wash-s)" />}
-    </svg>
-  );
-}
-
 function FormStrip({ form }: { form: Array<'W' | 'L' | 'N'> }) {
   return (
     <span className={styles.form}>
@@ -132,8 +105,6 @@ function ResultRow({ match, teamKey }: { match: HeadToHeadMatch; teamKey: string
           {opponent && <span className={styles.opponent}>v {opponent.shortName}</span>}
           <LocalTime iso={match.startTime} format="date" />
           <span className={styles.fmt}>{meetingFormat(match)}</span>
-          <span className={styles.series}>{match.series}</span>
-          <span className={styles.venue}>{venueText(match.venue)}</span>
         </span>
       </span>
     </>
@@ -157,11 +128,8 @@ export default async function TeamPage(props: { params: Promise<{ key: string }>
   const profile = await loadTeam(params.key);
   if (!profile) notFound();
 
-  const { team, colors, rankings, upcoming, recent, form, squad, squadSeries } = profile;
+  const { team, rankings, upcoming, recent, form, squad, squadSeries } = profile;
 
-  // Counted over the strip itself, so the caption describes the pills beside it; N is neither.
-  const won = form.filter((f) => f === 'W').length;
-  const lost = form.filter((f) => f === 'L').length;
   const hasStrip = rankings.length > 0 || form.length > 0;
   const groups = squadGroups(squad);
 
@@ -173,12 +141,9 @@ export default async function TeamPage(props: { params: Promise<{ key: string }>
       </div>
 
       <header className={styles.hero}>
-        <ColourWash primary={colors.primary} secondary={colors.secondary} />
-
         <div className={styles.heroMain}>
           <TeamBadge name={team.name} shortName={team.shortName} logo={team.logo} size="xl" className={styles.crest} />
           <div className={styles.heroText}>
-            <span className={styles.eyebrow}>{team.shortName}</span>
             <h1 className={styles.title}>{team.name}</h1>
           </div>
           <div className={styles.heroAction}>
@@ -206,9 +171,6 @@ export default async function TeamPage(props: { params: Promise<{ key: string }>
               <div className={`${styles.cell} ${styles.formCell}`}>
                 <span className={styles.cellLabel}>Form</span>
                 <FormStrip form={form} />
-                <span className={styles.cellSub}>
-                  {won}–{lost} in last {form.length}
-                </span>
               </div>
             )}
           </div>

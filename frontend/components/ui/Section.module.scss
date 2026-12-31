@@ -30,14 +30,6 @@
   }
 }
 
-.titleSm {
-  display: inline-flex;
-  align-items: center;
-  gap: $space-2;
-  font-size: $fs-lg;
-  font-weight: 700;
-}
-
 // A tally, not a footnote: a pill centred on the heading.
 .count {
   @include data-num;

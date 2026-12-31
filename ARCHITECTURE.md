@@ -640,7 +640,10 @@ imported only by the route, so none of it ships to the browser:
   `eyebrow` labels are sentence case, not uppercase mono. Radii 4/8/14/20: every card is `$r-md`
   (14) with 16px padding on phones, `$r-lg` is for sheets and dialogs only. Controls are
   `$control-h` (36px). Pill tabs (`Segmented`, the match tabs) share `pill-track` / `pill-option` /
-  `pill-option-on` on `--control-track` / `--control-on`.
+  `pill-option-on` on `--control-track` / `--control-on`. Flags and crests are `TeamBadge` everywhere
+  (round, as on Home), never a page's own crest box. `SectionHead` has one look; `level` only picks
+  h2/h3. Format labels are the `chip` mixin (20px tall in rows). On phones a list of rows (results,
+  teams, rankings, players) is one list card with divided rows, not a stack of cards.
 - `PageHeader`: its `eyebrow` (sentence case, the `eyebrow` mixin) only names what the title doesn't
   (series name, "ICC rankings", "Records", "Search"); never a label that repeats or describes the page.
   `inline` keeps a small aside (the phone filter button) beside the title on phones.
@@ -673,10 +676,10 @@ imported only by the route, so none of it ships to the browser:
   explanatory/provenance captions beside labels.
 - Filters on phones (< 768px): each page keeps its inline `Segmented` filters for tablet and up
   (hidden with `phone-only`) and renders `components/ui/FilterSheet` beside them — a "Filters"
-  button with an active count and removable chips, opening a bottom sheet with Reset / Apply. Used
-  on Home (competition only; status tabs stay visible), Fixtures (format, competition; the week
-  strip stays), Series, Rankings and Records (no chips — the title states the selection), Players (search stays)
-  and match Commentary.
+  button with an active count, opening a bottom sheet with Reset / Apply. Used on Home (competition
+  only; status tabs stay visible) and match Commentary with removable chips beside the button; on
+  Fixtures (the week strip stays), Series, Rankings, Records and Players (search stays) the button
+  sits beside the page title, so no chips (they crushed the title at 360px).
 - Heading dropdowns (2026-10-22, Rankings joined 2026-10-23 on the user's ask): page-level choices
   are `components/ui/FilterMenu` dropdowns ("Format · All ▾", `$control-h` tall) in a `.menus` span
   in the `PageHeader inline` aside, hidden on phones, where the `FilterSheet` button sits in the same
@@ -689,6 +692,9 @@ imported only by the route, so none of it ships to the browser:
   Player rows carry a crest: live rows from their team key (`RankingEntry.crest`), the bundled
   snapshot by country name against the team lists ("India" on a women's list → "India Women"), else
   initials; movement shows only when a rank changed; the row rating bars are tablet-up only.
+  Players: Gender · Role · Format, named in the title ("Women's ODI Batters"), with the name search
+  under the heading; each section shows ten
+  and a "N more batters" button opens the rest.
   Records: Record · Format · Team · Period (no Period on a team's list), each pick its own page;
   `PageHeader stacked` keeps the menus under its long titles until `wide`.
 - Sharing: `components/ui/ShareButton` on match (`compact`, icon only), player, team, series and records

@@ -36,15 +36,17 @@ export default async function PlayersPage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Ranked players" />
       {rows.length ? (
         <PlayersDirectory rows={rows} />
       ) : (
-        <EmptyState
-          icon="player"
-          title="Rankings are unavailable right now"
-          action={{ label: 'Open rankings', href: '/rankings' }}
-        />
+        <>
+          <PageHeader title="Men's Ranked Players" />
+          <EmptyState
+            icon="player"
+            title="Rankings are unavailable right now"
+            action={{ label: 'Open rankings', href: '/rankings' }}
+          />
+        </>
       )}
     </div>
   );

@@ -291,6 +291,7 @@ export default function FixturesFilter({
               value={{ gender, format, type }}
               defaults={{ gender: 'all', format: 'all', type: 'all' }}
               onApply={(next) => setQuery(next)}
+              chips={false}
             />
           </>
         }

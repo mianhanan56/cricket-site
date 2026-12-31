@@ -12,7 +12,6 @@ import Icon from '@/components/ui/Icon';
 import FollowButton from '@/components/follow/FollowButton';
 import styles from './teams.module.scss';
 
-
 function TeamTile({ team }: { team: DirectoryTeam }) {
   return (
     <li className={styles.tile}>
@@ -26,7 +25,7 @@ function TeamTile({ team }: { team: DirectoryTeam }) {
               const rank = team.ranks.find((r) => r.format === f);
               return (
                 rank && (
-                  <span key={f} className={`${styles.rank} ${rank.position === team.best.position ? styles.top : ''}`}>
+                  <span key={f} className={styles.rank}>
                     <span className={styles.rankFmt}>{RANKING_FORMAT_LABEL[f]}</span>
                     <b>#{rank.position}</b>
                   </span>
@@ -63,26 +62,22 @@ export default function TeamsDirectory({ men, women }: { men: DirectoryTeam[]; w
 
   return (
     <div className={styles.page}>
-      <PageHeader
-        title="International teams"
-        aside={
-          total > 0 && (
-            <label className={styles.filter}>
-              <Icon name="search" size={16} />
-              <span className={styles.srOnly}>Filter teams by name</span>
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter teams"
-                autoComplete="off"
-                spellCheck={false}
-                className={styles.filterInput}
-              />
-            </label>
-          )
-        }
-      />
+      <PageHeader title="International teams" />
+      {total > 0 && (
+        <label className={styles.filter}>
+          <Icon name="search" size={16} />
+          <span className={styles.srOnly}>Filter teams by name</span>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter teams"
+            autoComplete="off"
+            spellCheck={false}
+            className={styles.filterInput}
+          />
+        </label>
+      )}
 
       {total === 0 ? (
         <EmptyState icon="teams" title="No teams to show" action={{ label: 'Open rankings', href: '/rankings' }} />

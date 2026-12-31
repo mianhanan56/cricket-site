@@ -25,7 +25,7 @@ export function SectionHead({
   const H = level === 2 ? 'h2' : 'h3';
   return (
     <div className={styles.head}>
-      <H id={id} className={level === 2 ? styles.title : styles.titleSm}>
+      <H id={id} className={styles.title}>
         {title}
         {count !== undefined && <span className={styles.count}>{count}</span>}
       </H>

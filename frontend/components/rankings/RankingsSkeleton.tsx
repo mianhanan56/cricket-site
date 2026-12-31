@@ -33,6 +33,7 @@ export default function RankingsSkeleton() {
             <li key={i} className={`${rk.step} ${s.inert}`} data-lead={i === 0 ? '' : undefined}>
               <div className={rk.stepTop}>
                 <Skeleton className={i === 0 ? s.posLg : s.pos} />
+                <Skeleton variant="circle" className={`${rk.stepCrest} ${i === 0 ? s.crestLg : s.crest}`} />
               </div>
               <div className={rk.stepBody}>
                 <Skeleton variant="title" width="70" />
@@ -51,6 +52,7 @@ export default function RankingsSkeleton() {
             {ROWS.map((i) => (
               <div className={s.row} key={i}>
                 <Skeleton variant="body" width="60" />
+                <Skeleton variant="circle" className={s.crestSm} />
                 <Skeleton variant="body" width={i % 3 === 0 ? '60' : i % 3 === 1 ? '80' : '50'} />
                 <Skeleton variant="body" width="100" />
               </div>

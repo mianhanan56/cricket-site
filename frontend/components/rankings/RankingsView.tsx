@@ -17,7 +17,7 @@ import { PageHeader } from '../ui/Section';
 import FilterMenu, { type FilterMenuOption } from '../ui/FilterMenu';
 import FilterSheet from '../ui/FilterSheet';
 import EmptyState from '../ui/EmptyState';
-import RankingCrest from './RankingCrest';
+import TeamBadge from '../ui/TeamBadge';
 import styles from './RankingsView.module.scss';
 
 const GENDERS: readonly FilterMenuOption<Gender>[] = [
@@ -245,14 +245,13 @@ export default function RankingsView({ data, teams, asOf, initial }: RankingsVie
                   </span>
                   <Movement places={row.movement} />
                   {row.crest && (
-                    <span className={styles.stepCrest}>
-                      <RankingCrest
-                        name={row.country ?? row.title}
-                        shortName={row.crest.shortName}
-                        logo={row.crest.logo}
-                        size={i === 0 ? 'lg' : 'sm'}
-                      />
-                    </span>
+                    <TeamBadge
+                      name={row.country ?? row.title}
+                      shortName={row.crest.shortName}
+                      logo={row.crest.logo}
+                      size={i === 0 ? 'lg' : 'md'}
+                      className={styles.stepCrest}
+                    />
                   )}
                 </div>
 
@@ -311,7 +310,7 @@ export default function RankingsView({ data, teams, asOf, initial }: RankingsVie
                     )}
                     <span className={styles.cMain}>
                       {row.crest && (
-                        <RankingCrest name={row.country ?? row.title} shortName={row.crest.shortName} logo={row.crest.logo} />
+                        <TeamBadge name={row.country ?? row.title} shortName={row.crest.shortName} logo={row.crest.logo} size="sm" />
                       )}
                       <span className={styles.nameStack}>
                         <Name row={row} className={styles.name} />

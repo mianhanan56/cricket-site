@@ -35,7 +35,7 @@ export default function FilterSheet<V extends Values>({
   onApply: (next: V) => void;
   /** Repairs combinations that can't exist, e.g. women's Test rankings. */
   normalize?: (draft: V) => NoInfer<V>;
-  /** Off where the page title already spells out the selection. */
+  /** Off beside a page title (no room there); the lit button carries the count. */
   chips?: boolean;
   className?: string;
 }) {

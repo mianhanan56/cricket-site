@@ -65,17 +65,9 @@
 }
 
 .format {
-  display: inline-flex;
-  align-items: center;
+  @include chip;
   height: 20px;
   padding-inline: $space-1-5;
-  white-space: nowrap;
-  border-radius: $r-xs;
-  border: 1px solid $line-2;
-  @include data-num;
-  font-size: $fs-2xs;
-  font-weight: 600;
-  letter-spacing: $tracking-label;
   color: $text-2;
 }
 

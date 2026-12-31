@@ -21,21 +21,11 @@
 
 .hero {
   @include panel;
-  position: relative;
   overflow: hidden;
   margin-top: $space-4;
 }
 
-.wash {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
 .heroMain {
-  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-areas:
@@ -69,15 +59,6 @@
   min-width: 0;
 }
 
-.eyebrow {
-  font-family: $font-mono;
-  font-size: $fs-xs;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: $signal-text;
-}
-
 .title {
   font-size: $fs-h1;
   font-stretch: $stretch-display;
@@ -99,7 +80,6 @@
 
 // Hairline data strip; negative margins let wrapped cells share one rule.
 .strip {
-  position: relative;
   display: flex;
   flex-wrap: wrap;
   overflow: hidden;
@@ -119,8 +99,10 @@
   transition: background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:is(a):hover {
-    background: color-mix(in oklab, var(--surface-2) 80%, transparent);
+  &:is(a) {
+    @include hover {
+      background: color-mix(in oklab, var(--surface-2) 80%, transparent);
+    }
   }
 
   @include tablet {
@@ -204,12 +186,6 @@
   }
 }
 
-.shown {
-  @include data-num;
-  font-size: $fs-sm;
-  color: $text-3;
-}
-
 .showAll {
   @include button-secondary;
   width: 100%;
@@ -244,14 +220,32 @@
 .resultRow {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
+  align-items: center;
   gap: $space-3;
   padding: $space-4;
   transition: background-color $dur-2 $ease-out;
   @include focus-ring;
 
-  &:is(a):hover {
-    background: $surface-2;
+  &:is(a) {
+    @include hover {
+      background: $surface-2;
+    }
+  }
+
+  &:focus-visible {
+    outline-offset: -2px;
+  }
+
+  li:first-child > & {
+    border-radius: $r-md $r-md 0 0;
+  }
+
+  li:last-child > & {
+    border-radius: 0 0 $r-md $r-md;
+  }
+
+  li:only-child > & {
+    border-radius: $r-md;
   }
 
   @include tablet {
@@ -263,34 +257,32 @@
 .resultMain {
   display: flex;
   flex-direction: column;
-  gap: $space-1-5;
+  gap: $space-1;
   min-width: 0;
 }
 
 .resultText {
-  font-stretch: $stretch-display;
-  font-weight: 700;
   font-size: $fs-base;
+  font-weight: 500;
   line-height: $leading-snug;
-  letter-spacing: 0.01em;
-  text-transform: uppercase;
   color: $text-2;
   @include fluid-text;
 }
 
 .winner {
-  font-weight: 800;
+  font-weight: 700;
   color: $text;
 }
 
 .resultMeta {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: $space-1 $space-3;
+  align-items: center;
+  gap: $space-3;
+  min-width: 0;
   font-size: $fs-sm;
   color: $text-3;
-  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 .opponent {
@@ -299,16 +291,11 @@
 }
 
 .fmt {
-  @include data-num;
-  font-size: $fs-2xs;
-  font-weight: 600;
-  letter-spacing: $tracking-label;
+  @include chip;
+  flex-shrink: 0;
+  height: 20px;
+  padding-inline: $space-1-5;
   color: $text-2;
-}
-
-.series,
-.venue {
-  @include fluid-text;
 }
 
 // ---------------------------------------------------------------- Squad

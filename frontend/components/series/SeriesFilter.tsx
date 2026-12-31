@@ -109,6 +109,7 @@ export default function SeriesFilter({ title, matches, totals }: SeriesFilterPro
               value={{ status, type }}
               defaults={{ status: 'all', type: 'all' }}
               onApply={(next) => setQuery(next)}
+              chips={false}
             />
           </>
         }

@@ -40,6 +40,18 @@
   height: 48px;
 }
 
+.crestSm {
+  width: 28px;
+}
+
+.crest {
+  width: 36px;
+}
+
+.crestLg {
+  width: 52px;
+}
+
 .rating {
   width: 64px;
   height: 26px;
@@ -57,7 +69,7 @@
 
 .row {
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) 56px;
+  grid-template-columns: 34px 28px minmax(0, 1fr) 56px;
   gap: $space-3;
   align-items: center;
   min-height: 60px;
@@ -68,7 +80,7 @@
   }
 
   @include tablet {
-    grid-template-columns: 44px minmax(0, 1fr) 64px;
+    grid-template-columns: 44px 28px minmax(0, 1fr) 64px;
     min-height: 52px;
     padding-inline: $space-5;
   }

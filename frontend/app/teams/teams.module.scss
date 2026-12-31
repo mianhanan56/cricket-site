@@ -14,7 +14,8 @@
   align-items: center;
   gap: $space-2;
   width: 100%;
-  height: 42px;
+  height: $control-h;
+  margin-bottom: $space-6;
   padding-inline: $space-3;
   border-radius: $r-sm;
   background: $surface;
@@ -26,8 +27,8 @@
     border-color: $signal-mark;
   }
 
-  @include tablet {
-    width: 280px;
+  @include sm {
+    max-width: 360px;
   }
 }
 
@@ -63,30 +64,45 @@
 .grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: $space-2;
   list-style: none;
 
-  @include sm {
+  // Phones read the teams as one list card, like the result and fixture lists.
+  @include phone-only {
+    overflow: hidden;
+    @include panel;
+
+    > li + li {
+      border-top: 1px solid $line;
+    }
+  }
+
+  @include tablet {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: $space-3;
   }
 
   @include desktop {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: $space-3;
-  }
-
-  @include wide {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
 .tile {
-  @include panel;
-  @include panel-interactive;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   min-width: 0;
+  transition: background-color $dur-2 $ease-out;
+
+  @include phone-only {
+    @include hover {
+      background: $surface-2;
+    }
+  }
+
+  @include tablet {
+    @include panel;
+    @include panel-interactive;
+  }
 }
 
 .tileLink {
@@ -95,9 +111,29 @@
   align-items: center;
   gap: $space-3;
   min-width: 0;
-  padding: $space-3 $space-2 $space-3 $space-3;
+  padding: $space-3 $space-2 $space-3 $space-4;
   border-radius: $r-md;
   @include focus-ring;
+
+  @include phone-only {
+    border-radius: 0;
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+
+    .tile:first-child & {
+      border-top-left-radius: $r-md;
+    }
+
+    .tile:last-child & {
+      border-bottom-left-radius: $r-md;
+    }
+  }
+
+  @include tablet {
+    padding-left: $space-3;
+  }
 }
 
 .tileText {
@@ -120,7 +156,7 @@
   gap: $space-1;
 }
 
-// Format and position as one small two-part chip; the side's best format is tinted.
+// Format and position as one small two-part chip.
 .rank {
   @include data-num;
   display: inline-flex;
@@ -153,16 +189,21 @@
   color: $text-3;
 }
 
-.top {
-  border-color: color-mix(in oklab, var(--signal) 45%, var(--line-2));
-
-  b {
-    background: $signal-soft;
-    border-left-color: color-mix(in oklab, var(--signal) 45%, var(--line-2));
-    color: $signal-text;
-  }
-}
-
 .follow {
   margin-right: $space-2;
+}
+
+.skCrest {
+  width: 36px;
+}
+
+.skFilter {
+  width: 100%;
+  height: $control-h;
+  margin-bottom: $space-6;
+  border-radius: $r-sm;
+
+  @include sm {
+    max-width: 360px;
+  }
 }

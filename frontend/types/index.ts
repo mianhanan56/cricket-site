@@ -1176,17 +1176,6 @@ export interface VenueProfile {
 // Teams
 // ---------------------------------------------------------------------------
 
-/**
- * The upstream's own colours for a side, off the mapping response. Three values, and the
- * useful one is not the first: `cc` arrives as "0-#8F65E6" — a leading mode flag
- * and a hex — while `uc` and `dc` are plain hex. They are what makes a team page
- * look like that team rather than like the site's accent again.
- */
-export interface TeamColors {
-  primary: string | null;
-  secondary: string | null;
-}
-
 export interface TeamRankingPosition {
   format: RankingFormat;
   gender: RankingGender;
@@ -1196,7 +1185,6 @@ export interface TeamRankingPosition {
 
 export interface TeamProfile {
   team: ITeam;
-  colors: TeamColors;
   /** ICC position per format, where the side is ranked at all. */
   rankings: TeamRankingPosition[];
   /** Scheduled matches, soonest first. */

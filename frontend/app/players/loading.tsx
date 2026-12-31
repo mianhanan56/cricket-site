@@ -1,4 +1,5 @@
 import Skeleton, { stagger } from '@/components/ui/Skeleton';
+import { PageHeader } from '@/components/ui/Section';
 import dir from '@/components/player/PlayersDirectory.module.scss';
 import styles from './players.module.scss';
 
@@ -7,19 +8,24 @@ const ROWS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 export default function Loading() {
   return (
     <div className={styles.page} role="status" aria-busy="true" aria-label="Loading players">
-      <div className={styles.skHead}>
-        <Skeleton variant="text" className={styles.skEyebrow} />
-        <Skeleton className={styles.skTitle} />
-      </div>
+      <PageHeader
+        titleAs="p"
+        title="Men's Ranked Players"
+        inline
+        asideClassName={dir.toolbar}
+        aside={
+          <>
+            <span className={dir.menus}>
+              <Skeleton className={styles.skMenu} />
+              <Skeleton className={styles.skMenu} />
+              <Skeleton className={styles.skMenu} />
+            </span>
+            <Skeleton className={styles.skSheet} />
+          </>
+        }
+      />
       <div className={dir.root}>
-        <div className={dir.controls}>
-          <div className={dir.filters}>
-            <Skeleton className={styles.skGender} />
-            <Skeleton className={styles.skRole} />
-            <Skeleton className={styles.skFormat} />
-          </div>
-          <Skeleton className={styles.skSearch} />
-        </div>
+        <Skeleton className={styles.skSearch} />
         <div className={dir.sections}>
           <div>
             <Skeleton variant="title" className={styles.skSectionTitle} />
@@ -27,7 +33,7 @@ export default function Loading() {
               {ROWS.map((i) => (
                 <div key={i} className={dir.row}>
                   <Skeleton className={styles.skRank} />
-                  <Skeleton variant="circle" size="26" className={dir.crest} />
+                  <Skeleton variant="circle" className={`${dir.crest} ${styles.skCrest}`} />
                   <Skeleton variant="body" width="70" className={styles.skName} />
                   <Skeleton variant="body" className={styles.skRating} />
                 </div>

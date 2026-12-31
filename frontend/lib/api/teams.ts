@@ -1,12 +1,12 @@
-// A team page from four sources: /mapping (names, colours), /team/matches (its
+// A team page from four sources: /mapping (names), /team/matches (its
 // scheduled matches), the fixtures corpus (what it has played) and /rankings.
 // Squads are named per series, so the side's nearest competition is found first.
-import type { HeadToHeadMatch, Match, RankingFormat, RankingGender, TeamColors, TeamProfile, TeamRankingPosition } from '@/types';
+import type { HeadToHeadMatch, Match, RankingFormat, RankingGender, TeamProfile, TeamRankingPosition } from '@/types';
 import { attributeResult } from './attribution';
 import { apiGet, type FetchOpts } from './client';
 import { scheduleFormat, scheduleStatus } from './codes';
 import { getApiFixtureRange, type Fixture } from './fixtures';
-import { cleanKey, isKey, resolveKeys, seriesRef, toTeam, type ApiMapEntry } from './names';
+import { cleanKey, isKey, resolveKeys, seriesRef, toTeam } from './names';
 import { getApiTeamRankings, type ApiTeamRankingsResponse } from './rankings';
 import { parseScheduledMatchId, scheduledMatchId, type ApiSeriesMatch } from './schedule';
 import { getApiTeamSquad } from './squads';
@@ -26,19 +26,6 @@ export function getApiTeamMatches(
     `/team/matches?key=${encodeURIComponent(cleanKey(teamKey))}`,
     { revalidate: 300, ...opts }
   );
-}
-
-/** "0-#8F65E6" → "#8F65E6". The leading digit is a mode flag for the upstream's own gradients. */
-function parseTeamColor(raw: string | undefined): string | null {
-  const hex = /#[0-9a-f]{3,8}/i.exec(raw ?? '')?.[0];
-  return hex ?? null;
-}
-
-function teamColors(entry: ApiMapEntry | undefined): TeamColors {
-  return {
-    primary: parseTeamColor(entry?.primaryColor),
-    secondary: parseTeamColor(entry?.secondaryColor),
-  };
 }
 
 const RANKING_FORMATS: Array<['test' | 'odi' | 't20', RankingFormat]> = [
@@ -198,7 +185,6 @@ export async function getApiTeamProfile(
 
   return {
     team,
-    colors: teamColors(entry),
     rankings,
     upcoming,
     recent,
