@@ -7,7 +7,8 @@
 // A match counts when its fixture row is a finished Test, ODI or T20I (`fo` is blank on most
 // older rows) and both sides are international teams by the upstream's own records, which
 // leaves out A sides, XIs, U19 and the women's sides that appear in the men's list.
-// "T20" adds the main franchise and domestic T20 competitions to the T20Is (T20_COMPETITIONS).
+// "T20" adds the competitions with official T20 status to the T20Is, as Cricinfo counts them:
+// the main leagues (T20_COMPETITIONS), official series from the mixed bag by name, and The Hundred.
 
 import { DurableObject } from 'cloudflare:workers';
 import type { ParamValue, RouteDef } from '../routes';
@@ -33,18 +34,39 @@ export const FORMATS = [3, 1, 2] as const;
 export const LEAGUES = 6;
 /** Published code of T20Is and those matches together. */
 export const T20 = 20;
+/** The Hundred's own list (the upstream's `ft` 5). Its matches are stored as LEAGUES. */
+export const HUNDRED = 5;
 const T20_PARTS = [2, LEAGUES];
-const WALKED = [...FORMATS, LEAGUES];
+/** The lists T20 is read from: a T20 year is complete once all three have passed it. */
+const T20_WALKS = [2, LEAGUES, HUNDRED];
+const WALKED = [...FORMATS, LEAGUES, HUNDRED];
 // Fixture `st` codes with official T20 status: IPL 5, BBL 6, CPL 7, BPL 9, PSL 11, T20 Blast 20,
-// SA20 24, ILT20 25, MLC 28, Super Smash 29, LPL 31, Syed Mushtaq Ali 39. Left out: 27 (warm-ups,
-// legends and minor leagues mixed in), 4, 16 and 17 (Indian state leagues), 8, 30.
+// SA20 24, ILT20 25, MLC 28, Super Smash 29, LPL 31, Syed Mushtaq Ali 39. Left out: 4, 16 and 17
+// (Indian state leagues), 8 (Nepal), 30.
 const T20_COMPETITIONS = new Set([5, 6, 7, 9, 11, 20, 24, 25, 28, 29, 31, 39]);
+// Domestic cups, A sides and minor leagues alike; only the official series by name count.
+const MIXED = 27;
+const THE_HUNDRED = 18;
+// Checked against Cricinfo's 2026 T20 tallies; Pakistan's qualifiers and Sharjah Hundred are not official.
+const OFFICIAL_SERIES = new RegExp(
+  '\\b(CSA (T20 Challenge|Pro T20|Provincial T20)|Pakistan National T20|National T20 Cup|Champions T20 Cup|' +
+    'Shpageeza|Afghanistan National T20|Qosh Tepa|National Cricket League T20|Bangladesh T20 Cup|SLC T20|' +
+    'Zimbabwe Domestic T20|Inter-Provincial (T20|Twenty20)|Super Smash|Global Super League|Global T20 Canada|' +
+    'Champions League (T20|Twenty20)|Emerging Asia Cup|Asia Cup Rising Stars|England Lions)\\b|' +
+    '\\b(England|Australia|South Africa|India|Pakistan|Sri Lanka|West Indies|New Zealand|Bangladesh|Zimbabwe|Afghanistan|Ireland) A\\b',
+  'i'
+);
+const NOT_OFFICIAL = /qualifier|women|legend|warm|veteran|masters/i;
+const SERIES_MISSES = 3;
+const SERIES_MISS_GAP_MS = 60 * 60_000;
+export const officialSeries = (name: string) => OFFICIAL_SERIES.test(name) && !NOT_OFFICIAL.test(name);
 const LABELS = new Set(['', 'null', 'Test', 'ODI', 'T20I']);
 const FIRST_YEAR = 1877;
 // Where each format's list runs out (Tests from Dec 1949, ODIs 1971, T20Is 2005): an empty page
 // before then is a hiccup, not the end, unless it keeps coming back.
 const WALK_ENDS: Record<number, number> = {
   3: Date.UTC(1953, 0, 1), 1: Date.UTC(1975, 0, 1), 2: Date.UTC(2006, 0, 1), [LEAGUES]: Date.UTC(2004, 0, 1),
+  [HUNDRED]: Date.UTC(2021, 7, 1),
 };
 const EMPTY_PAGES_TO_END = 3;
 /** Empty pages count towards the end of a walk at most this often, so a brief outage of `[]` can't end it. */
@@ -79,9 +101,11 @@ const EMPTY_AFTER_MS = 3 * DAY_MS;
 
 const FIXTURES: RouteDef = { match: 'records:fixtures', base: 'stats', path: '/fixture/getFixture', method: 'POST', ttl: 0,
   buildBody: (p) => ({
-    tl: p.format === LEAGUES ? [5, 2, 0] : [5, p.format, 7], page: p.page, wise: '1', type: '0', lang: 'en', formatType: '',
+    tl: p.format === LEAGUES ? [5, 2, 0] : p.format === HUNDRED ? [5, HUNDRED, 0] : [5, p.format, 7], page: p.page, wise: '1', type: '0', lang: 'en', formatType: '',
   }) };
 const CARD: RouteDef = { match: 'records:card', base: 'php', path: '/getSC4', method: 'GET', ttl: 0 };
+const SERIES: RouteDef = { match: 'records:series', base: 'oc', path: '/mapping/getHomeMapData', method: 'POST', ttl: 0,
+  headers: { type: 'home' }, buildBody: (p) => ({ s: p.keys, lc: 'en' }) };
 const TEAM_QUERY =
   'query getFinalData($team: String) { getFinalData(ty: 0, sea: "-1", stid: 1, is_t: 0, v: "-1", tf: $team, ' +
   'gst: 1, gnvt: 1, gfs: 1, page: 1, f: -1) { Bt { fk } } }';
@@ -174,13 +198,25 @@ export interface FixtureRow {
   t?: unknown;
   result?: unknown;
   st?: unknown;
+  sf?: unknown;
 }
 
-/** A finished international-format match from a fixture row, or null. Year is the local start date's. */
-export function fixtureMatch(row: FixtureRow, format: number) {
+/** A league row the walk can't place without its series' name. */
+export const needsSeries = (row: FixtureRow): row is FixtureRow & { sf: string } =>
+  row.ft === 2 && row.fo === 'T20' && Number(row.st) === MIXED && typeof row.sf === 'string' && !!row.sf;
+
+/**
+ * A finished match from a row of `list`'s fixtures, or null. Year is the local start date's.
+ * `official` says whether a mixed-bag series counts.
+ */
+export function fixtureMatch(row: FixtureRow, list: number, official: (series: string) => boolean = () => false) {
   if (typeof row.mf !== 'string' || !row.mf || row.status !== 2) return null;
-  if (format === LEAGUES) {
-    if (row.ft !== 2 || row.fo !== 'T20' || !T20_COMPETITIONS.has(Number(row.st))) return null;
+  const format = list === HUNDRED ? LEAGUES : list;
+  if (list === HUNDRED) {
+    if (row.ft !== HUNDRED || Number(row.st) !== THE_HUNDRED) return null;
+  } else if (list === LEAGUES) {
+    if (row.ft !== 2 || row.fo !== 'T20') return null;
+    if (!T20_COMPETITIONS.has(Number(row.st)) && !(needsSeries(row) && official(row.sf))) return null;
   } else if (row.ft !== format || !LABELS.has(row.fo === undefined || row.fo === null ? '' : String(row.fo))) {
     return null;
   }
@@ -207,6 +243,8 @@ export class RecordsBuilder extends DurableObject<unknown> {
   private failures: string[] = [];
   /** Whether the leagues' walk and cards may still write today. */
   private leagueRoom = true;
+  /** Mixed-bag series names by key, loaded on first use. */
+  private seriesNames: Map<string, string> | null = null;
   /** What requests have read since the last run. Rows read are a daily allowance the whole account shares. */
   private yearsRead: Years | null = null;
   private readonly pairsRead = new Map<string, Row[]>();
@@ -227,8 +265,19 @@ export class RecordsBuilder extends DurableObject<unknown> {
       CREATE TABLE IF NOT EXISTS lists (
         format INTEGER, year INTEGER, matches INTEGER, waiting INTEGER, stuck INTEGER, noplay INTEGER, body TEXT,
         PRIMARY KEY (format, year));
+      CREATE TABLE IF NOT EXISTS series (key TEXT PRIMARY KEY, name TEXT, misses INTEGER DEFAULT 0, missed_at INTEGER DEFAULT 0);
     `);
-    if (this.meta('schema') !== '2') this.migrate();
+    const schema = Number(this.meta('schema') ?? 0);
+    if (schema < 2) this.migrate();
+    if (schema < 3) this.migrateOfficial();
+  }
+
+  /** v3: the leagues' list is walked again for the official mixed-bag series it skipped; stored matches stay. */
+  private migrateOfficial(): void {
+    for (const k of ['walk', 'reach', 'walked', 'empties', 'empty_at', 'up', 'upmax', 'upkeep_at']) this.setMeta(`${k}:${LEAGUES}`, null);
+    this.setMeta('t20_all_at', null);
+    this.setMeta('t20_all_due', null);
+    this.setMeta('schema', 3);
   }
 
   /** v2: each match's result sentence, and an index for one pair of sides' meetings. */
@@ -421,9 +470,11 @@ export class RecordsBuilder extends DurableObject<unknown> {
       const walking = !this.meta(`walked:${f}`);
       const upkeepDue = (this.num(`upkeep_at:${f}`) ?? 0) <= now;
       const from = walking ? this.num(`walk:${f}`) ?? 0 : this.num(`up:${f}`) ?? (upkeepDue ? 0 : null);
-      if (from === null || (f === LEAGUES && walking && !this.leagueRoom)) continue;
+      if (from === null || ((f === LEAGUES || f === HUNDRED) && walking && !this.leagueRoom)) continue;
       const pages = walking && f === LEAGUES ? LEAGUE_WALK_PAGES : PAGES_PER_FORMAT;
-      for (let i = 0; i < pages && jobs.length < budget.left; i++) jobs.push({ format: f, page: from - i, walking });
+      // One call is kept back for the names of any new mixed-bag series the leagues' pages bring.
+      const room = f === LEAGUES || f === HUNDRED ? budget.left - 1 : budget.left;
+      for (let i = 0; i < pages && jobs.length < room; i++) jobs.push({ format: f, page: from - i, walking });
     }
     if (!jobs.length) return;
     budget.left -= jobs.length;
@@ -433,6 +484,8 @@ export class RecordsBuilder extends DurableObject<unknown> {
 
     // Pages are taken in order per format: each format stops at its first failed or empty page.
     const stopped = new Set<number>();
+    // On a halt the names can't be asked for, so no league page is taken without them.
+    if (halt || !(await this.nameSeries(jobs, results, budget, now))) stopped.add(LEAGUES);
     results.forEach((r, i) => {
       const { format, page, walking } = jobs[i];
       if (stopped.has(format)) return;
@@ -447,6 +500,71 @@ export class RecordsBuilder extends DurableObject<unknown> {
       if (!more) stopped.add(format);
     });
     if (halt) throw halt;
+  }
+
+  private series(): Map<string, string> {
+    this.seriesNames ??= new Map(this.sql.exec('SELECT key, name FROM series WHERE name IS NOT NULL').toArray().map((r) => [String(r.key), String(r.name)]));
+    return this.seriesNames;
+  }
+
+  /**
+   * Looks up the names of the mixed-bag series on this tick's league pages that aren't stored yet.
+   * False while any is unnamed: the pages are read again next tick rather than taken without them.
+   */
+  private async nameSeries(
+    jobs: Array<{ format: number }>,
+    results: Array<Outcome<unknown> | undefined>,
+    budget: Budget,
+    now: number,
+  ): Promise<boolean> {
+    const known = this.series();
+    const keys = new Set<string>();
+    results.forEach((r, i) => {
+      if (jobs[i].format !== LEAGUES || !r?.ok || !Array.isArray(r.value)) return;
+      for (const row of r.value as FixtureRow[]) if (needsSeries(row) && !known.has(row.sf)) keys.add(row.sf);
+    });
+    if (!keys.size) return true;
+    budget.left -= 1;
+    const asked = [...keys].slice(0, 99);
+    // A series already named rides along, a different one each time: an answer that names nothing is
+    // an outage, not news of dead keys.
+    const named = [...known].filter(([, name]) => name);
+    const canary = named.length ? named[Math.floor(Math.random() * named.length)][0] : undefined;
+    let found: Array<{ f_key?: unknown; n?: unknown }> = [];
+    try {
+      const body = (await read(SERIES, { keys: canary ? [...asked, canary] : asked })) as { s?: unknown };
+      if (Array.isArray(body?.s)) found = body.s;
+    } catch (err) {
+      if (stops(err)) throw err;
+      this.failures.push(`series: ${describe(err)}`);
+      return false;
+    }
+    const names = new Map(found.filter((x) => typeof x.f_key === 'string').map((x) => [String(x.f_key), String(x.n ?? '')]));
+    if (!names.size) {
+      this.failures.push('series: no names');
+      return false;
+    }
+    let open = keys.size > asked.length;
+    for (const key of asked) {
+      const name = names.get(key);
+      if (name !== undefined) {
+        this.run('INSERT OR REPLACE INTO series (key, name) VALUES (?, ?)', key, name);
+        known.set(key, name);
+        continue;
+      }
+      // A key the answers keep leaving out (a removed series) is stored blank after SERIES_MISSES
+      // misses an hour apart, so a passing gap upstream loses nothing and a dead key can't stall the walk.
+      const row = this.sql.exec('SELECT misses, missed_at FROM series WHERE key = ?', key).toArray()[0];
+      let misses = Number(row?.misses ?? 0);
+      if (now - Number(row?.missed_at ?? 0) >= SERIES_MISS_GAP_MS) {
+        misses += 1;
+        const blank = misses >= SERIES_MISSES ? '' : null;
+        this.run('INSERT OR REPLACE INTO series (key, name, misses, missed_at) VALUES (?, ?, ?, ?)', key, blank, misses, now);
+      }
+      if (misses >= SERIES_MISSES) known.set(key, '');
+      else open = true;
+    }
+    return !open;
   }
 
   /** One page of the first walk. False when the walk stops here (its end, or a page to retry). */
@@ -569,7 +687,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
     let earliest = Infinity;
     for (const row of rows) {
       if (typeof row.t === 'number') earliest = Math.min(earliest, row.t);
-      const m = fixtureMatch(row, format);
+      const m = fixtureMatch(row, format, (sf) => officialSeries(this.series().get(sf) ?? ''));
       if (!m) continue;
       newest = Math.max(newest, m.t);
       if (this.insert(m, touched)) oldest = Math.min(oldest, m.t);
@@ -704,7 +822,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
 
   /** Both of T20's lists read back to their start and no card still to come: all-time can't miss a season. */
   private t20Complete(): boolean {
-    if (!T20_PARTS.every((f) => this.meta(`walked:${f}`))) return false;
+    if (!T20_WALKS.every((f) => this.meta(`walked:${f}`))) return false;
     const waiting = this.sql.exec(
       `SELECT 1 FROM matches WHERE state = 0 AND format IN (${T20_PARTS.join(',')}) AND tries < ? LIMIT 1`, RETRY_MS.length
     ).toArray();
@@ -781,7 +899,7 @@ export class RecordsBuilder extends DurableObject<unknown> {
     for (const r of rows) {
       const f = Number(r.format);
       const y = Number(r.year);
-      const parts = f === T20 ? T20_PARTS : [f];
+      const parts = f === T20 ? T20_WALKS : [f];
       if (Number(r.waiting) > 0 || !parts.every((p) => listedTo(p, y))) {
         if (f !== T20) open.add(y);
       } else if (Number(r.matches) > 0) done.get(f)?.add(y);

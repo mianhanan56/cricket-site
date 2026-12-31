@@ -4,7 +4,7 @@ import type { Team } from '@/types';
 import { apiGet, type FetchOpts } from './client';
 import { playerImageUrl, resolveKeys, toTeam, type NameCache } from './names';
 
-/** `t20` is every T20 with official status: T20Is and the main leagues together. */
+/** `t20` is every T20 with official status: T20Is, the leagues, domestic cups, A sides and The Hundred. */
 export type RecordFormat = 'all' | 'test' | 'odi' | 't20i' | 't20';
 /** 'all-time' or a calendar year. */
 export type RecordPeriod = 'all-time' | number;

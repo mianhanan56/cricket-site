@@ -352,7 +352,7 @@ News was removed from the site (user, 2026-11-19): no `/news` pages, nav/footer 
 
 ## Records
 
-`/records/[format]/[type]/[period]`: international leaders, plus `t20` (T20Is with the main leagues,
+`/records/[format]/[type]/[period]`: international leaders, plus `t20` (T20Is with every official T20 competition, as Cricinfo counts them,
 built by the Worker: worker/README › Year records builder). `format` all/test/odi/t20i/t20, `type`
 most-runs/-wickets/-hundreds/-fifties/-sixes/-fours, plus highest-scores and best-bowling (years only), `period` `all-time` or a year. Slugs, labels and
 `parsePeriod` in `lib/records.ts`; `/records`, `/records/:format` and `/records/:format/:type`

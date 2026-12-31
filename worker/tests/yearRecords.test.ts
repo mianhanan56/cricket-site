@@ -2,7 +2,7 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readCard, type PlayerMatch } from '../src/records/card';
 import { bestBowling, highScores, packMatch, rankRivalry, rankYear, Tally, unpackMatch } from '../src/records/totals';
-import { fixtureMatch, LEAGUES, READS_PER_DAY, RecordsBuilder } from '../src/records/builder';
+import { fixtureMatch, HUNDRED, LEAGUES, officialSeries, READS_PER_DAY, RecordsBuilder } from '../src/records/builder';
 import { Sql } from './stubs/sql';
 
 // A 1950 Test as the upstream sends it (trimmed): Australia (Q) v England (S).
@@ -123,6 +123,27 @@ test('a league row counts only from a competition with T20 status, never a warm-
     assert.equal(fixtureMatch({ ...row, ...bad }, LEAGUES), null, JSON.stringify(bad));
   }
   assert.equal(fixtureMatch(row, 2), null, 'and never as a T20I');
+
+  const mixed = { ...row, st: 27, sf: 'S1' };
+  assert.equal(fixtureMatch(mixed, LEAGUES, (sf) => sf === 'S1')?.key, 'L9', 'a mixed-bag row counts when its series is official');
+  assert.equal(fixtureMatch({ ...mixed, fo: 'Match' }, LEAGUES, () => true), null);
+
+  const hundred = { ...row, ft: 5, fo: undefined, st: 18, date: '8/5/2025', t: Date.UTC(2025, 7, 5) };
+  assert.deepEqual([fixtureMatch(hundred, HUNDRED)?.format, fixtureMatch(hundred, HUNDRED)?.year], [LEAGUES, 2025]);
+  assert.equal(fixtureMatch({ ...hundred, st: 27 }, HUNDRED), null, 'Sharjah Hundred is not The Hundred');
+});
+
+test('a mixed-bag series counts by name only with official T20 status', () => {
+  for (const name of [
+    'CSA T20 Challenge 2023', 'CSA Pro T20 Cup 2026', 'Pakistan National T20 2026', 'National T20 Cup Silver 2026',
+    'Champions T20 Cup 2025', 'Shpageeza Cricket League 2026', 'Afghanistan National T20 Cup 2026', 'Global Super League 2026',
+    'Ireland Inter-Provincial Twenty20 Trophy 2026', 'England A vs Pakistan A in UAE 2026', 'West Indies A tour of Nepal 2025',
+    "Men’s T20 Emerging Asia Cup 2024", 'Global T20 Canada 2026', 'Bangladesh T20 Cup 2026', 'England Lions v India A 2026',
+  ]) assert.ok(officialSeries(name), name);
+  for (const name of [
+    'Delhi Premier T20 League 2026', 'National T20 Qualifiers 2026', 'Legends League Cricket 2026', 'Hong Kong A tour of Malaysia 2026',
+    'T20 World Cup Warm up 2026', 'European T20 Premier League 2026', 'Oman D20 League 2026', 'Big Cricket League 2026', '',
+  ]) assert.ok(!officialSeries(name), name);
 });
 
 // The builder against an in-memory SQLite and a scripted upstream.
@@ -135,15 +156,24 @@ let pages: Record<string, unknown[]>;
 let cards: Record<string, () => Response>;
 let teams: Record<string, number>;
 let calls: string[];
+let series: Record<string, string>;
+let seriesDown: boolean;
+let busy: Set<string>;
 
 Object.assign(globalThis, {
   fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
     if (url.includes('/fixture/getFixture')) {
-      const list = body.tl[2] === 0 ? 'L' : body.tl[1];
+      const list = body.tl[2] === 0 ? (body.tl[1] === HUNDRED ? 'H' : 'L') : body.tl[1];
       calls.push(`page ${list} ${body.page}`);
+      if (busy.has(`${list}:${body.page}`)) return new Response('slow down', { status: 429 });
       return Response.json(pages[`${list}:${body.page}`] ?? []);
+    }
+    if (url.includes('/mapping/getHomeMapData')) {
+      calls.push(`series ${body.s.join(',')}`);
+      if (seriesDown) return new Response('busy', { status: 503 });
+      return Response.json({ s: body.s.filter((k: string) => k in series).map((k: string) => ({ f_key: k, n: series[k] })) });
     }
     if (url.includes('/graphql')) {
       calls.push(`team ${body.variables.team}`);
@@ -186,21 +216,31 @@ const ask = async (b: RecordsBuilder, path: string) => (await b.fetch(new Reques
 beforeEach(() => {
   calls = [];
   teams = { Q: 5, S: 5, '1MB': 0 };
+  series = { S1: 'Delhi Premier T20 League 2025', S2: 'CSA T20 Challenge 2025' };
+  seriesDown = false;
+  busy = new Set();
   pages = {
     '3:0': [fixture('T1', 'Q', 'S', '12/1/2026'), fixture('T0', 'Q', 'S', '12/30/2026', { status: 0 })],
     '3:-1': [fixture('W1', '1MB', 'S', '11/20/2025'), fixture('T2', 'Q', 'S', '11/25/2025'), fixture('A1', 'Q', 'S', '11/1/2025', { fo: 'Multi Day' })],
     '1:-1': [fixture('O1', 'Q', 'S', '10/5/2025', { ft: 1, fo: 'ODI' })],
     '2:-1': [fixture('I1', 'Q', 'S', '9/5/2025', { ft: 2, fo: 'T20I' })],
-    // The leagues' list: an IPL match, one from the mixed bag (27) and an IPL warm-up.
+    // The leagues' list: an IPL match, a minor league and an official cup from the mixed bag (27), and an IPL warm-up.
     'L:-1': [
       fixture('L1', 'Q', 'S', '8/5/2025', { ft: 2, fo: 'T20', st: 5 }),
-      fixture('L2', 'Q', 'S', '8/6/2025', { ft: 2, fo: 'T20', st: 27 }),
+      fixture('L2', 'Q', 'S', '8/6/2025', { ft: 2, fo: 'T20', st: 27, sf: 'S1' }),
       fixture('L3', 'Q', 'S', '8/7/2025', { ft: 2, fo: 'Match', st: 5 }),
+      fixture('L5', 'Q', 'S', '8/8/2025', { ft: 2, fo: 'T20', st: 27, sf: 'S2' }),
+    ],
+    // The Hundred's list, with a Sharjah Hundred match.
+    'H:-1': [
+      fixture('H1', 'Q', 'S', '8/9/2025', { ft: 5, fo: undefined, st: 18 }),
+      fixture('H2', 'Q', 'S', '8/10/2025', { ft: 5, fo: undefined, st: 27 }),
     ],
   };
   cards = {
     T1: () => Response.json(CARD_1950), T2: () => Response.json(CARD_1950), O1: () => Response.json(CARD_1950),
-    I1: () => Response.json(CARD_1950), L1: () => Response.json(CARD_1950),
+    I1: () => Response.json(CARD_1950), L1: () => Response.json(CARD_1950), L5: () => Response.json(CARD_1950),
+    H1: () => Response.json(CARD_1950),
   };
 });
 
@@ -230,15 +270,18 @@ test('the builder lists, checks the sides, reads the cards and serves finished y
   assert.deepEqual([...new Set(high.map((r: { format: number }) => r.format))].sort(), [1, 2, 3]);
   assert.equal((await ask(b, '/year?format=3&year=2025&type=8&page=1')).figures[0].match, 'T2');
 
-  // T20 is the T20I and the IPL match; the mixed-bag league and the warm-up are never read.
-  assert.ok(calls.includes('card L1') && !calls.includes('card L2') && !calls.includes('card L3'));
+  // T20 is the T20I, the IPL match, the official cup and The Hundred; the minor league, the warm-up
+  // and Sharjah Hundred are never read. The series names are looked up once.
+  for (const k of ['card L1', 'card L5', 'card H1']) assert.ok(calls.includes(k), k);
+  for (const k of ['card L2', 'card L3', 'card H2']) assert.ok(!calls.includes(k), k);
+  assert.deepEqual(calls.filter((c) => c.startsWith('series')), ['series S1,S2']);
   assert.ok(!calls.some((c) => c.startsWith('team') && c !== 'team Q' && c !== 'team S' && c !== 'team 1MB'));
-  assert.equal((await ask(b, '/year?format=20&year=2025&type=0&page=1')).batting[0].matches, 2);
+  assert.equal((await ask(b, '/year?format=20&year=2025&type=0&page=1')).batting[0].matches, 4);
   assert.equal((await ask(b, '/year?format=-1&year=2025&type=0&page=1')).batting[0].matches, 3, 'internationals only');
-  assert.equal((await ask(b, '/t20?type=0&page=1')).batting[0].matches, 2);
+  assert.equal((await ask(b, '/t20?type=0&page=1')).batting[0].matches, 4);
   assert.deepEqual(
     [...new Set((await ask(b, '/year?format=20&year=2025&type=7&page=1')).innings.map((r: { match: string }) => r.match))].sort(),
-    ['I1', 'L1']
+    ['H1', 'I1', 'L1', 'L5']
   );
   assert.ok(!(await ask(b, '/rivalry?a=Q&b=S')).meetings.some((m: { key: string }) => m.key === 'L1'), 'a league match is no meeting');
 
@@ -249,7 +292,7 @@ test('the builder lists, checks the sides, reads the cards and serves finished y
   pages['3:0'].push(fixture('T3', 'Q', 'S', '12/20/2026'));
   cards.T3 = () => Response.json(CARD_1950);
   await b.alarm();
-  assert.equal(calls.filter((c) => c.startsWith('page')).length, 16, 'four pages a list, read together');
+  assert.equal(calls.filter((c) => c.startsWith('page')).length, 20, 'four pages a list, read together');
   assert.ok(calls.includes('card T3'));
   assert.equal((await ask(b, '/year?format=3&year=2026&type=0&page=1')).batting[0].matches, 2);
 });
@@ -302,7 +345,91 @@ test('past its league allowance the walk and cards of the leagues wait, the inte
   sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('writes', '2026-12-22:30000')");
   await b.alarm();
   assert.ok(calls.includes('page 3 0'));
-  assert.ok(!calls.some((c) => c.startsWith('page L') || c === 'card L1'));
+  assert.ok(!calls.some((c) => c.startsWith('page L') || c.startsWith('page H') || c === 'card L1'));
+});
+
+test('a failed series lookup holds the leagues page back for the next tick', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  seriesDown = true;
+  const { b, sql } = builder();
+  await b.alarm();
+  assert.ok(calls.includes('series S1,S2'));
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM matches WHERE key IN ('L1', 'L5')").one().n, 0, 'nothing taken from the page');
+  assert.match((await ask(b, '/status')).lastError, /series/);
+
+  seriesDown = false;
+  t.mock.timers.setTime(NOW + 5 * 60_000);
+  await b.alarm();
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM matches WHERE key IN ('L1', 'L5')").one().n, 2);
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM matches WHERE key = 'L2'").one().n, 0);
+});
+
+test('a 429 while the pages are read takes no league page without its series names', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  busy.add('L:-2');
+  const { b, sql } = builder();
+  await b.alarm();
+  assert.ok(calls.includes('page L -1'));
+  assert.ok(!calls.some((c) => c.startsWith('series')));
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM matches WHERE key IN ('L1', 'L5')").one().n, 0);
+  assert.equal(sql.exec("SELECT v FROM meta WHERE k = 'walk:6'").toArray()[0]?.v ?? null, null, 'the walk does not move on');
+
+  busy.clear();
+  t.mock.timers.setTime(NOW + 6 * 60 * 60_000);
+  await b.alarm();
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM matches WHERE key IN ('L1', 'L5')").one().n, 2);
+});
+
+test('a series the answers leave out holds the page until three misses an hour apart', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  delete series.S2;
+  const { b, sql } = builder();
+  const taken = () => sql.exec("SELECT key FROM matches WHERE key IN ('L1', 'L5')").toArray().map((r) => r.key);
+  for (const at of [0, 5 * 60_000, 60 * 60_000]) {
+    t.mock.timers.setTime(NOW + at);
+    await b.alarm();
+    assert.deepEqual(taken(), [], `held at +${at / 60_000}m`);
+  }
+  assert.deepEqual(sql.exec("SELECT name, misses FROM series WHERE key = 'S2'").one(), { name: null, misses: 2 });
+  assert.equal(sql.exec("SELECT name FROM series WHERE key = 'S1'").one().name, 'Delhi Premier T20 League 2025', 'a named key is kept');
+
+  calls = [];
+  t.mock.timers.setTime(NOW + 2 * 60 * 60_000);
+  await b.alarm();
+  assert.deepEqual(calls.filter((c) => c.startsWith('series')), ['series S2,S1'], 'a named series rides along');
+  assert.deepEqual(taken(), ['L1'], 'the third miss stores it blank and the page is taken without it');
+});
+
+test('an answer that names nothing is an outage: no key counts a miss', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const named = { ...series };
+  series = {};
+  const { b, sql } = builder();
+  for (const h of [0, 1, 2, 3]) {
+    t.mock.timers.setTime(NOW + h * 60 * 60_000);
+    await b.alarm();
+  }
+  assert.equal(sql.exec('SELECT COUNT(*) AS n FROM series').one().n, 0);
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM matches WHERE key IN ('L1', 'L5')").one().n, 0);
+
+  series = named;
+  t.mock.timers.setTime(NOW + 4 * 60 * 60_000);
+  await b.alarm();
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM matches WHERE key IN ('L1', 'L5')").one().n, 2);
+});
+
+test('v3 walks the leagues again and keeps what is stored', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const { b, sql } = builder();
+  await walk(b, t);
+  assert.ok(sql.exec("SELECT v FROM meta WHERE k = 'walked:6'").toArray().length);
+  sql.exec("UPDATE meta SET v = '2' WHERE k = 'schema'");
+  const again = builder(sql);
+  const meta = (k: string) => sql.exec('SELECT v FROM meta WHERE k = ?', k).toArray()[0]?.v ?? null;
+  assert.deepEqual([meta('walked:6'), meta('walk:6'), meta('t20_all_at'), meta('schema')], [null, null, null, '3']);
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM matches WHERE format = 6 AND state = 1").one().n, 3);
+  assert.deepEqual((await ask(again.b, '/years')).years[20], [2025], 'a published year stays while the walk fills it in');
+  assert.deepEqual((await ask(again.b, '/years')).allTime, [], 'all-time waits for the walk');
 });
 
 test('a tally keeps each player in their latest side, whatever order the matches come in', () => {
@@ -319,7 +446,7 @@ test('a T20 change inside the hour after an all-time build is ranked in once the
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
   const { b, sql } = builder();
   const walked = await walk(b, t);
-  assert.equal((await ask(b, '/t20?type=0&page=1')).batting[0].matches, 2);
+  assert.equal((await ask(b, '/t20?type=0&page=1')).batting[0].matches, 4);
 
   // A new league match lands ten minutes after the last all-time build: too soon to rank again.
   const later = walked + 60 * 60_000;
@@ -329,12 +456,12 @@ test('a T20 change inside the hour after an all-time build is ranked in once the
   t.mock.timers.setTime(later);
   await b.alarm();
   assert.ok(calls.includes('card L4'));
-  assert.equal((await ask(b, '/t20?type=0&page=1')).batting[0].matches, 2);
+  assert.equal((await ask(b, '/t20?type=0&page=1')).batting[0].matches, 4);
 
   // Nothing new after that, yet the next look an hour on ranks it in.
   t.mock.timers.setTime(later + 60 * 60_000);
   await b.alarm();
-  assert.equal((await ask(b, '/t20?type=0&page=1')).batting[0].matches, 3);
+  assert.equal((await ask(b, '/t20?type=0&page=1')).batting[0].matches, 5);
 });
 
 test('a super over is no part of a one-day or T20 record', () => {
@@ -537,7 +664,7 @@ test('a store from before results gets them from one more read of each list, the
   pages['3:-1'][1] = fixture('T2', 'Q', 'S', '11/25/2025', { result: 'Australia won by 6 wickets' });
 
   const { b } = builder(sql);
-  assert.equal(sql.exec("SELECT v FROM meta WHERE k = 'schema'").one().v, '2');
+  assert.equal(sql.exec("SELECT v FROM meta WHERE k = 'schema'").one().v, '3');
   assert.equal((await ask(b, '/rivalry?a=Q&b=S')).results, false);
   assert.equal((await ask(b, '/status')).results.filling.length, 3);
 

@@ -538,7 +538,7 @@ service worker).
 
 The upstream has no per-year records, so a Durable Object (`src/records/builder.ts`,
 `RECORDS_BUILDER`, SQLite) builds them from every men's international scorecard, and T20's (T20Is with
-the main leagues) from those leagues' scorecards too.
+every competition of official T20 status, as Cricinfo counts them) from those scorecards too.
 
 | Route | TTL | Answers |
 | --- | --- | --- |
@@ -561,8 +561,15 @@ How it works, one alarm every 5 minutes, 40 upstream calls at most (the free pla
    T20's leagues are one more list, `tl [5, 2, 0]` (every level), stored as format 6: a row counts
    when `fo` is `T20` and its competition `st` has official T20 status (`T20_COMPETITIONS`: IPL,
    BBL, CPL, BPL, PSL, T20 Blast, SA20, ILT20, MLC, Super Smash, LPL, Syed Mushtaq Ali). Code 27
-   mixes warm-ups, legends and minor leagues, so it is out, with the Indian state leagues. The list
+   mixes official domestic cups and A sides with warm-ups, legends and minor leagues: its rows count
+   by series name (`OFFICIAL_SERIES`, names from `getHomeMapData` once per series, kept in `series`;
+   a failed lookup or a 429 leaves the page for the next tick; a key the answers leave out three
+   times an hour apart is stored blank; an answer that
+   names nothing, not even the named series sent along with it, is an outage). The Indian state
+   leagues are out. The list
    reaches back to the first T20s but is thin before ~2010; its walk reads 8 pages a tick.
+   The Hundred is its own list, `tl [5, 5, 0]` (`st` 18; Sharjah Hundred is 27), from July 2021,
+   stored as format 6 too. Schema v3 walked the leagues' list again for the code-27 rows it had skipped.
 2. **Check the sides.** The men's international list also holds A sides, XIs, U19 and women's
    sides. A team counts when the upstream's own international records list any batting for it
    (`getFinalData` with `tf` = the team): 108 of 145 teams did, 2026-12. League sides aren't checked.
@@ -575,7 +582,7 @@ How it works, one alarm every 5 minutes, 40 upstream calls at most (the free pla
    after three tries it no longer holds its year back (`stuck` in status).
 4. **Rebuild** each year/format a tick touched: top 100 per list, the all-formats year (internationals
    only) and T20's year (formats 2 and 6). T20's all-time lists (stored as year 0) are ranked from
-   every T20 match once both lists have been walked and no card waits, then hourly at most.
+   every T20 match once the three lists have been walked and no card waits, then hourly at most.
    Highest scores and best bowling aren't stored: they are ranked from the year's matches when
    asked. A match keeps each player's best innings and totals, so a Test's other innings is the
    difference; `balls`, `fours` and `sixes` are null there. `date` is the start in UTC+5 (local
@@ -596,7 +603,7 @@ tick; until it is done `/rivalry` says `results: false` and the site hides the w
 pages in a row, 30 min apart, end it early; a page with rows resets that count.
 
 Limits it keeps to: a full build is ~570 pages, ~145 team checks and ~10.6k cards: about a day and a half (28 cards a tick while the walk runs, 40 after).
-T20's leagues add ~820 pages and several thousand cards, about another day.
+T20's leagues add ~820 pages and ~10k cards (~950 a year now), two to three days under the league allowance.
 Rows written are the tightest free-plan limit (100k a day, account-wide, and every LiveHub
 alarm is one), so the builder counts its own and stops for the UTC day at 40k. It is idle
 between alarms with nothing open, so it isn't billed for duration then.
